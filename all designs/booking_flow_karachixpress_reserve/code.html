@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>KarachiXpress Reserve | Booking</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&amp;family=Inter:wght@300;400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        "on-error-container": "#ffdad6",
+                        "error-container": "#93000a",
+                        "surface": "#131313",
+                        "on-primary-fixed": "#002114",
+                        "secondary-fixed": "#ffe08e",
+                        "secondary-fixed-dim": "#ecc246",
+                        "primary-fixed": "#b1f0ce",
+                        "surface-container-high": "#2a2a2a",
+                        "surface-container": "#20201f",
+                        "tertiary-container": "#615f59",
+                        "primary-fixed-dim": "#95d4b3",
+                        "tertiary-fixed": "#e7e2da",
+                        "inverse-primary": "#2c694e",
+                        "primary": "#95d4b3",
+                        "tertiary-fixed-dim": "#cac6be",
+                        "tertiary": "#cac6be",
+                        "surface-container-highest": "#353535",
+                        "on-secondary-fixed": "#241a00",
+                        "inverse-on-surface": "#313030",
+                        "on-tertiary-fixed-variant": "#494741",
+                        "outline": "#8a938c",
+                        "secondary": "#ecc246",
+                        "on-surface-variant": "#bfc9c1",
+                        "on-secondary-container": "#352800",
+                        "on-tertiary-container": "#ded9d1",
+                        "on-background": "#e5e2e1",
+                        "on-secondary": "#3d2e00",
+                        "outline-variant": "#404943",
+                        "error": "#ffb4ab",
+                        "surface-container-low": "#1c1b1b",
+                        "secondary-container": "#b18c09",
+                        "surface-bright": "#393939",
+                        "surface-container-lowest": "#0e0e0e",
+                        "on-tertiary-fixed": "#1d1c17",
+                        "surface-tint": "#95d4b3",
+                        "primary-container": "#2d6a4f",
+                        "surface-dim": "#131313",
+                        "on-tertiary": "#32302b",
+                        "on-primary-container": "#a8e7c5",
+                        "on-primary-fixed-variant": "#0e5138",
+                        "background": "#131313",
+                        "on-primary": "#003824",
+                        "on-surface": "#e5e2e1",
+                        "inverse-surface": "#e5e2e1",
+                        "on-error": "#690005",
+                        "surface-variant": "#353535",
+                        "on-secondary-fixed-variant": "#584400"
+                    },
+                    fontFamily: {
+                        "headline": ["Space Grotesk"],
+                        "body": ["Inter"],
+                        "label": ["Inter"]
+                    },
+                    borderRadius: {"DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem"},
+                },
+            },
+        }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        }
+        body { font-family: 'Inter', sans-serif; }
+        h1, h2, h3 { font-family: 'Space Grotesk', sans-serif; }
+    </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head>
+<body class="bg-surface text-on-surface min-h-screen">
+<!-- Header Navigation -->
+<header class="fixed top-0 w-full flex justify-between items-center px-6 py-4 bg-[#131313]/70 backdrop-blur-xl z-50">
+<div class="text-2xl font-bold text-[#ECC246] tracking-tighter">KarachiXpress Reserve</div>
+<div class="hidden md:flex gap-8 items-center">
+<a class="font-['Space_Grotesk'] tracking-tighter font-bold text-[#95D4B3] border-b-2 border-[#95D4B3] pb-1" href="#">Explore</a>
+<a class="font-['Space_Grotesk'] tracking-tighter font-bold text-[#CAC6BE] hover:text-[#95D4B3] transition-colors" href="#">My Bookings</a>
+<a class="font-['Space_Grotesk'] tracking-tighter font-bold text-[#CAC6BE] hover:text-[#95D4B3] transition-colors" href="#">Profile</a>
+</div>
+<div class="flex items-center gap-4">
+<span class="material-symbols-outlined text-[#CAC6BE]">notifications</span>
+</div>
+</header>
+<main class="pt-24 pb-32 px-4 max-w-[480px] mx-auto">
+<!-- 3-Step Stepper -->
+<div class="flex items-center justify-between mb-12 relative px-2">
+<div class="absolute top-1/2 left-0 w-full h-0.5 bg-surface-container-highest -translate-y-1/2 -z-10"></div>
+<div class="flex flex-col items-center gap-2">
+<div class="w-8 h-8 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center font-bold text-sm ring-4 ring-surface">1</div>
+<span class="text-[10px] font-bold uppercase tracking-widest text-primary">Schedule</span>
+</div>
+<div class="flex flex-col items-center gap-2">
+<div class="w-8 h-8 rounded-full bg-surface-container-highest text-tertiary flex items-center justify-center font-bold text-sm ring-4 ring-surface">2</div>
+<span class="text-[10px] font-bold uppercase tracking-widest text-tertiary/60">Details</span>
+</div>
+<div class="flex flex-col items-center gap-2">
+<div class="w-8 h-8 rounded-full bg-surface-container-highest text-tertiary flex items-center justify-center font-bold text-sm ring-4 ring-surface">3</div>
+<span class="text-[10px] font-bold uppercase tracking-widest text-tertiary/60">Confirm</span>
+</div>
+</div>
+<section class="space-y-8">
+<h1 class="text-4xl font-bold tracking-tighter text-on-surface">Secure Your Table</h1>
+<!-- Step 1: Date & Time Picker -->
+<div class="bg-surface-container-low p-6 rounded-xl border border-outline-variant/15">
+<div class="flex justify-between items-center mb-6">
+<button class="flex-1 pb-3 text-sm font-bold tracking-tight text-primary border-b-2 border-primary">Small Group (2-5)</button>
+<button class="flex-1 pb-3 text-sm font-bold tracking-tight text-tertiary/40 border-b-2 border-transparent">Large Group (5-10)</button>
+</div>
+<div class="mb-6">
+<label class="block text-[10px] uppercase tracking-widest text-tertiary mb-3">Select Date</label>
+<div class="flex gap-3 overflow-x-auto pb-2 scrollbar-hide">
+<div class="flex-shrink-0 w-14 h-20 bg-primary-container rounded-lg flex flex-col items-center justify-center border border-primary/20">
+<span class="text-[10px] uppercase font-bold text-on-primary-container/60">Oct</span>
+<span class="text-xl font-bold text-on-primary-container">24</span>
+<span class="text-[10px] font-medium text-on-primary-container/80">THU</span>
+</div>
+<div class="flex-shrink-0 w-14 h-20 bg-surface-container-highest rounded-lg flex flex-col items-center justify-center border border-outline-variant/10">
+<span class="text-[10px] uppercase font-bold text-tertiary/60">Oct</span>
+<span class="text-xl font-bold text-on-surface">25</span>
+<span class="text-[10px] font-medium text-tertiary/80">FRI</span>
+</div>
+<div class="flex-shrink-0 w-14 h-20 bg-surface-container-highest rounded-lg flex flex-col items-center justify-center border border-outline-variant/10">
+<span class="text-[10px] uppercase font-bold text-tertiary/60">Oct</span>
+<span class="text-xl font-bold text-on-surface">26</span>
+<span class="text-[10px] font-medium text-tertiary/80">SAT</span>
+</div>
+<div class="flex-shrink-0 w-14 h-20 bg-surface-container-highest rounded-lg flex flex-col items-center justify-center border border-outline-variant/10">
+<span class="text-[10px] uppercase font-bold text-tertiary/60">Oct</span>
+<span class="text-xl font-bold text-on-surface">27</span>
+<span class="text-[10px] font-medium text-tertiary/80">SUN</span>
+</div>
+</div>
+</div>
+<div>
+<label class="block text-[10px] uppercase tracking-widest text-tertiary mb-3">Available Times</label>
+<div class="grid grid-cols-3 gap-2">
+<button class="py-3 px-2 rounded-lg bg-primary text-on-primary font-bold text-sm tracking-tight text-center">19:00</button>
+<button class="py-3 px-2 rounded-lg bg-surface-container-highest text-tertiary/30 font-bold text-sm tracking-tight text-center cursor-not-allowed">19:30</button>
+<button class="py-3 px-2 rounded-lg bg-primary-container/20 border border-primary/30 text-primary font-bold text-sm tracking-tight text-center">20:00</button>
+<button class="py-3 px-2 rounded-lg bg-primary-container/20 border border-primary/30 text-primary font-bold text-sm tracking-tight text-center">20:30</button>
+<button class="py-3 px-2 rounded-lg bg-primary-container/20 border border-primary/30 text-primary font-bold text-sm tracking-tight text-center">21:00</button>
+<button class="py-3 px-2 rounded-lg bg-surface-container-highest text-tertiary/30 font-bold text-sm tracking-tight text-center cursor-not-allowed">21:30</button>
+</div>
+</div>
+</div>
+<!-- Step 2: Party Details -->
+<div class="space-y-6">
+<div class="flex flex-col gap-4">
+<label class="block text-[10px] uppercase tracking-widest text-tertiary">Guest Information</label>
+<input class="w-full bg-surface-container-lowest border border-tertiary/20 rounded-lg p-4 text-on-surface placeholder:text-tertiary/30 focus:ring-2 focus:ring-primary focus:outline-none transition-all" placeholder="Full Name" type="text"/>
+<div class="flex gap-4">
+<div class="flex-1 flex items-center justify-between bg-surface-container-lowest border border-tertiary/20 rounded-lg px-4 py-2">
+<button class="w-10 h-10 flex items-center justify-center text-primary"><span class="material-symbols-outlined">remove</span></button>
+<div class="text-center">
+<div class="text-[10px] uppercase text-tertiary/50">Guests</div>
+<div class="text-xl font-bold text-primary">4</div>
+</div>
+<button class="w-10 h-10 flex items-center justify-center text-primary"><span class="material-symbols-outlined">add</span></button>
+</div>
+</div>
+</div>
+<div class="p-4 bg-secondary/10 rounded-lg border border-secondary/20 flex items-center justify-between">
+<span class="text-sm font-medium text-secondary">Pre-payment Deposit</span>
+<span class="text-sm font-bold text-secondary">$10 × 4 guests = $40 CAD</span>
+</div>
+</div>
+<!-- Step 3: Payment & Confirm -->
+<div class="bg-surface-container p-6 rounded-xl border border-outline-variant/15 space-y-6">
+<div>
+<label class="block text-[10px] uppercase tracking-widest text-tertiary mb-3">Card Details</label>
+<div class="bg-surface-container-highest p-4 rounded-lg border border-outline-variant/10 space-y-4">
+<div class="flex items-center gap-3 pb-4 border-b border-outline-variant/10">
+<span class="material-symbols-outlined text-tertiary">credit_card</span>
+<input class="bg-transparent border-none focus:ring-0 w-full text-on-surface placeholder:text-tertiary/30 text-sm" placeholder="Card Number" type="text"/>
+</div>
+<div class="flex gap-4">
+<input class="bg-transparent border-none focus:ring-0 w-1/2 text-on-surface placeholder:text-tertiary/30 text-sm" placeholder="MM/YY" type="text"/>
+<input class="bg-transparent border-none focus:ring-0 w-1/2 text-on-surface placeholder:text-tertiary/30 text-sm" placeholder="CVC" type="text"/>
+</div>
+</div>
+</div>
+<div class="bg-tertiary/5 p-4 rounded-lg border border-tertiary/20">
+<div class="flex justify-between items-start mb-4">
+<div class="space-y-1">
+<h4 class="font-bold text-on-surface">Reservation Summary</h4>
+<p class="text-xs text-tertiary">Thursday, Oct 24 • 19:00</p>
+</div>
+<span class="text-[10px] font-bold py-1 px-2 bg-primary-container text-on-primary-container rounded">CONFIRMED</span>
+</div>
+<div class="flex justify-between text-sm pt-4 border-t border-tertiary/10">
+<span class="text-tertiary">Total Deposit Due</span>
+<span class="font-bold text-on-surface">$40.00 CAD</span>
+</div>
+</div>
+<button class="w-full bg-primary hover:bg-primary-fixed-dim text-on-primary font-bold py-4 rounded-lg transition-all scale-95 active:scale-90 flex items-center justify-center gap-2">
+<span>Confirm Booking</span>
+<span class="material-symbols-outlined">arrow_forward</span>
+</button>
+</div>
+<!-- Success Overlay Hidden (Simulated Context) -->
+<div class="hidden fixed inset-0 z-[60] flex items-center justify-center px-4">
+<div class="absolute inset-0 bg-surface/95 backdrop-blur-sm"></div>
+<div class="relative bg-surface-container-high p-8 rounded-2xl border border-secondary/30 text-center max-w-sm w-full">
+<div class="w-20 h-20 bg-secondary/20 rounded-full flex items-center justify-center mx-auto mb-6">
+<span class="material-symbols-outlined text-secondary text-5xl" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+</div>
+<h2 class="text-3xl font-bold tracking-tighter mb-2">Confirmed!</h2>
+<p class="text-tertiary mb-8">We've saved your spot at the Charcoal Hearth.</p>
+<div class="bg-surface-container-lowest p-4 rounded-lg mb-8">
+<p class="text-[10px] uppercase tracking-widest text-tertiary/50 mb-1">Booking Reference</p>
+<p class="text-2xl font-bold tracking-widest text-secondary">KX-928374</p>
+</div>
+<button class="w-full bg-primary-container text-on-primary-container font-bold py-3 rounded-lg">View My Bookings</button>
+</div>
+</div>
+</section>
+</main>
+<!-- Bottom Navigation Bar -->
+<nav class="fixed bottom-0 left-0 w-full z-50 flex justify-around items-center px-4 pb-safe h-20 bg-[#131313] border-t border-[#CAC6BE]/15 shadow-2xl">
+<a class="flex flex-col items-center justify-center text-[#CAC6BE]/60 p-2 hover:bg-[#131313]" href="#">
+<span class="material-symbols-outlined">home</span>
+<span class="font-['Inter'] text-[10px] uppercase tracking-widest mt-1">Home</span>
+</a>
+<a class="flex flex-col items-center justify-center bg-[#2D6A4F] text-[#95D4B3] rounded-xl p-2 active:scale-90 transition-transform" href="#">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">event_seat</span>
+<span class="font-['Inter'] text-[10px] uppercase tracking-widest mt-1">Reserve</span>
+</a>
+<a class="flex flex-col items-center justify-center text-[#CAC6BE]/60 p-2 hover:bg-[#131313]" href="#">
+<span class="material-symbols-outlined">hourglass_empty</span>
+<span class="font-['Inter'] text-[10px] uppercase tracking-widest mt-1">Waitlist</span>
+</a>
+<a class="flex flex-col items-center justify-center text-[#CAC6BE]/60 p-2 hover:bg-[#131313]" href="#">
+<span class="material-symbols-outlined">person</span>
+<span class="font-['Inter'] text-[10px] uppercase tracking-widest mt-1">Profile</span>
+</a>
+</nav>
+</body></html>

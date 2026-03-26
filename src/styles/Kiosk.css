@@ -1,0 +1,117 @@
+.kiosk-wrapper {
+  flex: 1;
+  background-color: var(--color-background);
+  padding: 2rem;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh; /* Kiosk usually full screen */
+}
+
+.kiosk-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 2rem;
+  padding-bottom: 1rem;
+  border-bottom: 2px solid var(--color-border);
+}
+
+.kiosk-title {
+  font-size: 2.5rem;
+  font-weight: 700;
+  color: var(--color-primary);
+}
+
+.kiosk-time {
+  font-size: 1.5rem;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
+.kiosk-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2rem;
+  flex: 1;
+}
+
+.kiosk-column {
+  background: var(--color-surface);
+  border-radius: var(--radius-xl);
+  padding: 2rem;
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-md);
+}
+
+.kiosk-column-title {
+  font-size: 2rem;
+  font-weight: 600;
+  text-align: center;
+  margin-bottom: 1.5rem;
+  color: var(--color-text);
+  padding-bottom: 1rem;
+  border-bottom: 2px dashed var(--color-border);
+}
+
+.waitlist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.waitlist-card {
+  background: white;
+  padding: 1.5rem;
+  border-radius: var(--radius-lg);
+  display: flex;
+  align-items: center;
+  box-shadow: var(--shadow-sm);
+  border-left: 6px solid var(--color-primary);
+}
+
+.waitlist-card.ready {
+  border-left-color: var(--color-success);
+  background: rgba(43, 138, 62, 0.05);
+}
+
+.waitlist-card.no-show {
+  border-left-color: var(--color-error);
+  background: rgba(201, 42, 42, 0.05);
+  animation: vanish 3s forwards;
+}
+
+@keyframes vanish {
+  0% { opacity: 1; }
+  70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.waitlist-pos {
+  font-size: 2.5rem;
+  font-weight: 700;
+  min-width: 60px;
+  color: var(--color-text);
+}
+
+.waitlist-details {
+  flex: 1;
+  margin-left: 1rem;
+}
+
+.waitlist-name {
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.waitlist-size {
+  font-size: 1.1rem;
+  color: var(--color-text-muted);
+}
+
+.waitlist-empty {
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: 1.25rem;
+  padding: 3rem 0;
+  font-style: italic;
+}

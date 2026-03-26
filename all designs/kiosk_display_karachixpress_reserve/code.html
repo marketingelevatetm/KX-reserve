@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Kiosk Display | KarachiXpress Reserve</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&amp;family=Inter:wght@300;400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        "on-error-container": "#ffdad6",
+                        "error-container": "#93000a",
+                        "surface": "#131313",
+                        "on-primary-fixed": "#002114",
+                        "secondary-fixed": "#ffe08e",
+                        "secondary-fixed-dim": "#ecc246",
+                        "primary-fixed": "#b1f0ce",
+                        "surface-container-high": "#2a2a2a",
+                        "surface-container": "#20201f",
+                        "tertiary-container": "#615f59",
+                        "primary-fixed-dim": "#95d4b3",
+                        "tertiary-fixed": "#e7e2da",
+                        "inverse-primary": "#2c694e",
+                        "primary": "#95d4b3",
+                        "tertiary-fixed-dim": "#cac6be",
+                        "tertiary": "#cac6be",
+                        "surface-container-highest": "#353535",
+                        "on-secondary-fixed": "#241a00",
+                        "inverse-on-surface": "#313030",
+                        "on-tertiary-fixed-variant": "#494741",
+                        "outline": "#8a938c",
+                        "secondary": "#ecc246",
+                        "on-surface-variant": "#bfc9c1",
+                        "on-secondary-container": "#352800",
+                        "on-tertiary-container": "#ded9d1",
+                        "on-background": "#e5e2e1",
+                        "on-secondary": "#3d2e00",
+                        "outline-variant": "#404943",
+                        "error": "#ffb4ab",
+                        "surface-container-low": "#1c1b1b",
+                        "secondary-container": "#b18c09",
+                        "surface-bright": "#393939",
+                        "surface-container-lowest": "#0e0e0e",
+                        "on-tertiary-fixed": "#1d1c17",
+                        "surface-tint": "#95d4b3",
+                        "primary-container": "#2d6a4f",
+                        "surface-dim": "#131313",
+                        "on-tertiary": "#32302b",
+                        "on-primary-container": "#a8e7c5",
+                        "on-primary-fixed-variant": "#0e5138",
+                        "background": "#131313",
+                        "on-primary": "#003824",
+                        "on-surface": "#e5e2e1",
+                        "inverse-surface": "#e5e2e1",
+                        "on-error": "#690005",
+                        "surface-variant": "#353535",
+                        "on-secondary-fixed-variant": "#584400"
+                    },
+                    fontFamily: {
+                        "headline": ["Space Grotesk"],
+                        "body": ["Inter"],
+                        "label": ["Inter"]
+                    },
+                    borderRadius: { "DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem" },
+                },
+            },
+        }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            width: 1024px;
+            height: 768px;
+            margin: 0 auto;
+        }
+        .ready-banner-glow {
+            box-shadow: 0 0 25px rgba(236, 194, 70, 0.3);
+            border: 2px solid #ECC246;
+        }
+    </style>
+</head>
+<body class="bg-surface text-on-surface select-none">
+<!-- Top Navigation / Status Header -->
+<header class="fixed top-0 w-full flex justify-between items-center px-10 py-8 z-50">
+<div class="flex items-center gap-4">
+<img alt="KarachiXpress Logo" class="h-10 w-auto" data-alt="Small elegant brand logo for KarachiXpress featuring golden typography on a dark transparent background" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAIrQQSTgE-iCIQsEvlMkc_sYZsRVRju4Xp81XDuRH9Oo2zgrTErvzEMf0cSOmya7ED475hV4qwiu9W9YLcRZVxQrvvibn8grSAVDCtxh7TR19OMqiAJChummpUA7DSxvwv_NMuLCNz1qJsjnxAg1MFm21zZf74LJ-n8Rhbv7VCHvUf3AICwtU62WIt5ZCIz7iii7u_knfgrbTWPXax_Bbe8h-VfYOxT_CrVLWqLi2eKPDBhYNbpdOm4F-AWuPkoEnTRs2Q7yGxFp0"/>
+<div class="h-6 w-[1px] bg-outline-variant/30"></div>
+<h1 class="font-headline text-xl font-bold tracking-tighter text-secondary">RESERVE DISPLAY</h1>
+</div>
+<div class="flex items-center gap-6">
+<div class="flex items-center gap-2 px-4 py-2 bg-surface-container rounded-xl">
+<span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+<span class="font-headline text-sm font-bold tracking-widest text-primary uppercase">Live Sync</span>
+</div>
+<div class="text-tertiary/50 font-headline font-medium text-lg">19:45</div>
+</div>
+</header>
+<main class="h-screen flex pt-28 pb-10 px-10 gap-8">
+<!-- Small Group Column (1-4 Guests) -->
+<section class="flex-1 flex flex-col gap-6">
+<div class="flex items-baseline justify-between border-b border-outline-variant/10 pb-4 px-2">
+<h2 class="font-headline text-3xl font-bold tracking-tighter text-on-surface">Small Group</h2>
+<span class="font-headline text-sm text-tertiary/40 uppercase tracking-[0.2em]">Table for 1-4</span>
+</div>
+<div class="flex flex-col gap-4 overflow-hidden">
+<!-- Highlighted Ready Item -->
+<div class="ready-banner-glow bg-surface-container-high p-6 rounded-xl flex items-center justify-between relative overflow-hidden">
+<div class="absolute top-0 left-0 w-1 h-full bg-secondary"></div>
+<div class="flex items-center gap-8">
+<span class="font-headline text-6xl font-bold text-primary opacity-90">#1</span>
+<div>
+<h3 class="font-headline text-4xl font-bold text-tertiary tracking-tight">Ahmed</h3>
+<p class="font-body text-xl text-secondary/80 font-medium">Party of 4</p>
+</div>
+</div>
+<div class="flex flex-col items-end">
+<span class="bg-secondary text-on-secondary px-4 py-1 rounded-full text-xs font-bold uppercase tracking-widest mb-2">Table Ready</span>
+<div class="flex gap-1">
+<span class="material-symbols-outlined text-secondary" style="font-variation-settings: 'FILL' 1;">restaurant</span>
+</div>
+</div>
+</div>
+<!-- Waiting List Items -->
+<div class="bg-surface-container-low p-6 rounded-xl flex items-center justify-between opacity-80 border-l-4 border-primary/20">
+<div class="flex items-center gap-8">
+<span class="font-headline text-5xl font-bold text-primary/40">#2</span>
+<div>
+<h3 class="font-headline text-3xl font-bold text-tertiary tracking-tight">Sana</h3>
+<p class="font-body text-lg text-tertiary/50">Party of 2</p>
+</div>
+</div>
+<span class="font-headline text-sm text-tertiary/30 font-bold uppercase tracking-widest">Est: 5m</span>
+</div>
+<div class="bg-surface-container-low p-6 rounded-xl flex items-center justify-between opacity-60 border-l-4 border-primary/10">
+<div class="flex items-center gap-8">
+<span class="font-headline text-5xl font-bold text-primary/20">#3</span>
+<div>
+<h3 class="font-headline text-3xl font-bold text-tertiary tracking-tight">Zain</h3>
+<p class="font-body text-lg text-tertiary/50">Party of 4</p>
+</div>
+</div>
+<span class="font-headline text-sm text-tertiary/20 font-bold uppercase tracking-widest">Est: 15m</span>
+</div>
+<div class="bg-surface-container-low p-6 rounded-xl flex items-center justify-between opacity-40 border-l-4 border-primary/5">
+<div class="flex items-center gap-8">
+<span class="font-headline text-5xl font-bold text-primary/10">#4</span>
+<div>
+<h3 class="font-headline text-3xl font-bold text-tertiary tracking-tight">Fatima</h3>
+<p class="font-body text-lg text-tertiary/50">Party of 1</p>
+</div>
+</div>
+<span class="font-headline text-sm text-tertiary/10 font-bold uppercase tracking-widest">Est: 20m</span>
+</div>
+</div>
+</section>
+<!-- Large Group Column (5+ Guests) -->
+<section class="flex-1 flex flex-col gap-6">
+<div class="flex items-baseline justify-between border-b border-outline-variant/10 pb-4 px-2">
+<h2 class="font-headline text-3xl font-bold tracking-tighter text-on-surface">Large Group</h2>
+<span class="font-headline text-sm text-tertiary/40 uppercase tracking-[0.2em]">Table for 5+</span>
+</div>
+<div class="flex flex-col gap-4 overflow-hidden">
+<!-- Large Group Waiting -->
+<div class="bg-surface-container-low p-6 rounded-xl flex items-center justify-between opacity-90 border-l-4 border-primary-container">
+<div class="flex items-center gap-8">
+<span class="font-headline text-5xl font-bold text-primary/40">#1</span>
+<div>
+<h3 class="font-headline text-3xl font-bold text-tertiary tracking-tight">Kashif</h3>
+<p class="font-body text-lg text-tertiary/50">Party of 8</p>
+</div>
+</div>
+<span class="font-headline text-sm text-tertiary/30 font-bold uppercase tracking-widest">Est: 10m</span>
+</div>
+<div class="bg-surface-container-low p-6 rounded-xl flex items-center justify-between opacity-70 border-l-4 border-primary/20">
+<div class="flex items-center gap-8">
+<span class="font-headline text-5xl font-bold text-primary/30">#2</span>
+<div>
+<h3 class="font-headline text-3xl font-bold text-tertiary tracking-tight">Omar</h3>
+<p class="font-body text-lg text-tertiary/50">Party of 6</p>
+</div>
+</div>
+<span class="font-headline text-sm text-tertiary/20 font-bold uppercase tracking-widest">Est: 25m</span>
+</div>
+<div class="bg-surface-container-low p-6 rounded-xl flex items-center justify-between opacity-50 border-l-4 border-primary/10">
+<div class="flex items-center gap-8">
+<span class="font-headline text-5xl font-bold text-primary/20">#3</span>
+<div>
+<h3 class="font-headline text-3xl font-bold text-tertiary tracking-tight">Bilal</h3>
+<p class="font-body text-lg text-tertiary/50">Party of 12</p>
+</div>
+</div>
+<span class="font-headline text-sm text-tertiary/10 font-bold uppercase tracking-widest">Est: 40m</span>
+</div>
+<!-- Empty state slots for visual rhythm -->
+<div class="border-2 border-dashed border-outline-variant/10 h-28 rounded-xl flex items-center justify-center">
+<span class="font-headline text-xs text-tertiary/10 uppercase tracking-[0.5em]">Waiting for entries</span>
+</div>
+</div>
+</section>
+</main>
+<!-- Bottom Footer Brand Bar -->
+<footer class="fixed bottom-0 w-full h-12 bg-surface-container-lowest border-t border-outline-variant/5 px-10 flex items-center justify-between">
+<div class="text-[10px] font-body text-tertiary/20 uppercase tracking-[0.3em]">
+            KarachiXpress Reserve Boutique System v4.2.0
+        </div>
+<div class="flex gap-4">
+<div class="w-1.5 h-1.5 rounded-full bg-primary/20"></div>
+<div class="w-1.5 h-1.5 rounded-full bg-primary/20"></div>
+<div class="w-1.5 h-1.5 rounded-full bg-primary/20"></div>
+</div>
+</footer>
+<!-- Subtle Texture Overlay -->
+<div class="fixed inset-0 pointer-events-none opacity-[0.03]" data-alt="Subtle dark leather grain texture overlay for tactile depth" style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuB7pLau3Ql-EAINTnRmeRFu62I58LOy-uRolGzmFknho0bUYBTtSI42zwwhjgZ0KYEEmAsFSOJbTv3jM2ei26ITDDw0R40YoR6p-4Q11laJDNZKsh-pM7TpNDtW1JfER7kMkChbiGBJoeema0rbDPYy9GpwnWkVukg1pjTOszAviPoxcVJNR-Qsv-PQe_5ZDe0qkJSnddfcVg4vJzHp32btS4fYZsIRlaNFG7vjbBFkxskpW8dNsAV4X8_1fPkkKJIEkBfz1skBUg8');">
+</div>
+</body></html>

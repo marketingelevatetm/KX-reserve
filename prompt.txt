@@ -1,0 +1,98 @@
+PROMPT:
+Build a complete Restaurant Reservation & Waitlist Management System for KarachiXpress (karachixpress.com) — a Pakistani restaurant group in Toronto. The app should be deployed as a web application using Firebase as the full backend (Firestore database, Firebase Auth, Firebase Cloud Functions for notifications). The UI should be mobile-first, clean, and professional.
+
+SYSTEM OVERVIEW
+There are two distinct modules with separate user flows:
+MODULE 1 — CUSTOMER RESERVATION PORTAL
+Customers can book a table in advance through the public-facing web app or a dedicated page on the website.
+Flow:
+
+Customer selects a date and available time slot
+Customer selects party size bracket: Small (2–5 people) or Large (5–10 people)
+Customer enters name, phone number, and email
+A $10 CAD per person deposit is charged at the time of booking (integrate a Stripe payment flow or placeholder payment step)
+On successful payment, customer receives a confirmation screen with their booking reference number and details
+Customer can cancel or modify their reservation up to 1 hour before the scheduled time (configurable by admin)
+SMS or email confirmation is sent on booking (use Firebase Cloud Functions + Twilio or EmailJS for notifications)
+
+Reservation Rules:
+
+Slots are configured by admin (date, time, capacity per slot, cut-off time)
+If a slot is full, it should show as unavailable
+Each bracket (Small / Large) has its own independent slot capacity
+
+
+MODULE 2 — WALK-IN WAITLIST (ADMIN/STAFF ONLY)
+Walk-in customers cannot add themselves to the waitlist. Only the counter staff or admin can add a walk-in party on their behalf via the admin dashboard.
+Flow:
+
+Staff logs into the admin dashboard
+Staff adds a walk-in party: enters customer name, phone number, and selects party size bracket (2–5 or 5–10)
+The system assigns the party a position in the waitlist for their bracket — e.g., "#3 in the 2–5 people queue"
+The waitlist updates in real time using Firestore listeners
+Staff can mark a party as: Seated, No-Show, or Cancelled
+When a party is marked Seated or removed, all positions below them automatically update
+SMS is sent to the customer's phone when they reach position #1 and again when their table is ready (via Firebase Cloud Functions + Twilio)
+
+
+ADMIN DASHBOARD
+Secure login using Firebase Authentication (email/password). Role: Staff / Super Admin.
+Dashboard features:
+
+Reservations Tab — Calendar/timeline view of all upcoming reservations by date and slot. Actions: Seat, No-Show, Cancel. Filter by date and bracket.
+Waitlist Tab — Live view of both waitlist queues (2–5 and 5–10). Add new walk-in party. Update status. Real-time position display for each party.
+Slot Configuration — Add/edit/remove time slots per date. Set capacity per slot per bracket. Set cut-off times. Open or close specific slots.
+Reporting Tab — Basic daily summary: total covers, no-show count, average wait time per bracket, reservations vs walk-ins ratio.
+Settings — Configure cancellation cut-off window, deposit amount per person, notification templates (SMS/email text).
+
+
+FIREBASE BACKEND STRUCTURE
+Use Firestore with the following collections:
+
+reservations — stores all advance bookings (name, phone, email, date, time slot, bracket, party size, payment status, booking ref, status)
+waitlist — stores walk-in entries (name, phone, bracket, position, status, timestamp)
+slots — stores available time slots (date, time, bracket, capacity, booked count, isOpen, cutOffTime)
+admins — stores admin user records with roles
+settings — global config (deposit amount, cancellation window, notification templates)
+
+Use Firestore real-time listeners for live waitlist updates across all admin sessions.
+Use Firebase Cloud Functions for:
+
+Sending SMS via Twilio on: reservation confirmation, reservation reminder (2 hrs before), waitlist position #1 alert, table ready alert
+Sending email confirmation on reservation booking
+Auto-updating waitlist positions when a party is removed or seated
+
+
+PARTY SIZE BRACKETS
+BracketParty SizeSmall Group2–5 peopleLarge Group5–10 peopleExtended Group (10+)Admin contact prompt only — no self-booking
+Each bracket operates independently with its own queue and slot capacity.
+
+TECH STACK
+
+Frontend: React.js (mobile-first, responsive)
+Backend: Firebase (Firestore, Auth, Cloud Functions)
+Payments: Stripe (reservation deposit — $10 CAD/person)
+SMS: Twilio via Firebase Cloud Functions
+Email: EmailJS or Firebase + SendGrid
+Hosting: Firebase Hosting at subdomain reserve.karachixpress.com
+Auth: Firebase Authentication (admin login only — customer portal is public)
+
+
+UI / BRANDING
+
+Color palette: deep red, white, and gold (KarachiXpress brand feel — Pakistani restaurant)
+Mobile-first customer portal — clean, minimal, easy to use on a phone
+Admin dashboard — functional, data-dense, table/card layout
+Kiosk view for the walk-in waitlist screen — large text, high contrast, optimized for a counter tablet
+
+
+KEY RULES TO ENFORCE IN THE APP
+
+Walk-in customers cannot self-serve onto the waitlist — only staff can add them
+Reservation deposit of $10 CAD per person is mandatory — no booking confirmed without payment
+Waitlist positions are bracket-specific — Small and Large queues are completely separate
+Admin can override or manually adjust any reservation or waitlist entry
+All real-time waitlist updates must reflect across all open admin sessions without page refresh
+
+
+Build the complete application end-to-end with all screens, Firestore integration, real-time listeners, auth flow, and a working admin dashboard. Include placeholder Twilio and Stripe credentials with clear comments on where to drop in live keys.

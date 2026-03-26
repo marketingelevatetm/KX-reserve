@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>KarachiXpress Reserve — Admin Waitlist</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&amp;family=Inter:wght@300;400;500;600;700&amp;family=Manrope:wght@300;400;500;600;700;800&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        "on-error-container": "#ffdad6",
+                        "error-container": "#93000a",
+                        "surface": "#131313",
+                        "on-primary-fixed": "#3e0a00",
+                        "secondary-fixed": "#ffe08e",
+                        "secondary-fixed-dim": "#ecc246",
+                        "primary-fixed": "#ffdad2",
+                        "surface-container-high": "#2a2a2a",
+                        "surface-container": "#20201f",
+                        "tertiary-container": "#615f59",
+                        "primary-fixed-dim": "#ffb4a2",
+                        "tertiary-fixed": "#e7e2da",
+                        "inverse-primary": "#ff4106",
+                        "primary": "#ff4106",
+                        "tertiary-fixed-dim": "#cac6be",
+                        "tertiary": "#cac6be",
+                        "surface-container-highest": "#353535",
+                        "on-secondary-fixed": "#241a00",
+                        "inverse-on-surface": "#313030",
+                        "on-tertiary-fixed-variant": "#494741",
+                        "outline": "#8a938c",
+                        "secondary": "#ecc246",
+                        "on-surface-variant": "#bfc9c1",
+                        "on-secondary-container": "#352800",
+                        "on-tertiary-container": "#ded9d1",
+                        "on-background": "#e5e2e1",
+                        "on-secondary": "#3d2e00",
+                        "outline-variant": "#404943",
+                        "error": "#ffb4ab",
+                        "surface-container-low": "#1c1b1b",
+                        "secondary-container": "#b18c09",
+                        "surface-bright": "#393939",
+                        "surface-container-lowest": "#0e0e0e",
+                        "on-tertiary-fixed": "#1d1c17",
+                        "surface-tint": "#ff4106",
+                        "primary-container": "#8b1a00",
+                        "surface-dim": "#131313",
+                        "on-tertiary": "#32302b",
+                        "on-primary-container": "#ffdad2",
+                        "on-primary-fixed-variant": "#711100",
+                        "background": "#131313",
+                        "on-primary": "#ffffff",
+                        "on-surface": "#e5e2e1",
+                        "inverse-surface": "#e5e2e1",
+                        "on-error": "#690005",
+                        "surface-variant": "#353535",
+                        "on-secondary-fixed-variant": "#584400"
+                    },
+                    fontFamily: {
+                        "headline": ["Space Grotesk"],
+                        "body": ["Inter"],
+                        "label": ["Manrope"],
+                        "nav": ["Manrope"]
+                    },
+                    borderRadius: { "DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem" },
+                },
+            },
+        }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        }
+        .glow-ember {
+            box-shadow: 0 0 15px rgba(255, 65, 6, 0.15);
+        }
+    </style>
+</head>
+<body class="bg-surface text-on-surface font-body selection:bg-primary selection:text-on-primary overflow-hidden">
+<!-- Sidebar Navigation - Using SideNavBar shared component style -->
+<aside class="h-screen w-64 fixed left-0 top-0 border-r border-[#CAC6BE]/10 bg-[#131313] flex flex-col py-6 z-50 font-['Manrope'] font-medium text-sm">
+<div class="px-6 mb-8">
+<div class="text-[#ff4106] text-xl font-headline font-bold tracking-tighter">
+                KarachiXpress
+            </div>
+<div class="mt-8 flex items-center gap-3">
+<div class="w-10 h-10 rounded-full bg-surface-container-highest flex items-center justify-center border border-outline-variant/20 overflow-hidden">
+<img alt="Admin User Profile" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCesB-6n2MIKlGsVtTQeDoRMiQ93dQxv0tZeGHfZVICo9AJAaI1S2MnVPTG3SGi7sYUBy7rKQ0EuWNKfXxkUZUnGhr4mQoiD3pkut6qT7wBt_9jcDZSVP8WjjAfaBtMMtKya303sQFuMbqpnTk9e6AqJA9D6-Hmm-RilDUelhfTJkyQA9o0C9gCpOP9rr7f2fToEO-kcmheOdSw6Ioc8F0D4-aDRSVpNYlTjVjmO50X8jvSN855FgPwNnugueZRyZ3FdtQaBnivOfA"/>
+</div>
+<div>
+<p class="text-on-surface font-headline font-bold text-sm tracking-tight">Admin Portal</p>
+<p class="text-tertiary text-xs opacity-70">KarachiXpress HQ</p>
+</div>
+</div>
+</div>
+<nav class="flex-1 space-y-1">
+<a class="flex items-center gap-3 mx-2 px-4 py-3 rounded-sm text-[#e5e2e1] hover:bg-[#1c1b1b] transition-all duration-200 ease-in-out" href="#">
+<span class="material-symbols-outlined text-lg">dashboard</span>
+<span>Dashboard</span>
+</a>
+<a class="flex items-center gap-3 mx-2 px-4 py-3 rounded-sm text-[#e5e2e1] hover:bg-[#1c1b1b] transition-all duration-200 ease-in-out" href="#">
+<span class="material-symbols-outlined text-lg">event_seat</span>
+<span>Live Bookings</span>
+</a>
+<a class="flex items-center gap-3 bg-[#ff4106] text-white rounded-sm mx-2 px-4 py-3 transition-all duration-200 ease-in-out" href="#">
+<span class="material-symbols-outlined text-lg">format_list_bulleted</span>
+<span>Waitlist</span>
+</a>
+<a class="flex items-center gap-3 mx-2 px-4 py-3 rounded-sm text-[#e5e2e1] hover:bg-[#1c1b1b] transition-all duration-200 ease-in-out" href="#">
+<span class="material-symbols-outlined text-lg">layers</span>
+<span>Floor Plan</span>
+</a>
+<a class="flex items-center gap-3 mx-2 px-4 py-3 rounded-sm text-[#e5e2e1] hover:bg-[#1c1b1b] transition-all duration-200 ease-in-out" href="#">
+<span class="material-symbols-outlined text-lg">restaurant_menu</span>
+<span>Menu Editor</span>
+</a>
+<a class="flex items-center gap-3 mx-2 px-4 py-3 rounded-sm text-[#e5e2e1] hover:bg-[#1c1b1b] transition-all duration-200 ease-in-out" href="#">
+<span class="material-symbols-outlined text-lg">monitoring</span>
+<span>Analytics</span>
+</a>
+</nav>
+<div class="mt-auto space-y-1 pt-6 border-t border-[#CAC6BE]/10">
+<div class="px-6 mb-4">
+<button class="w-full bg-[#ff4106] text-white py-3 rounded-xl font-headline font-bold text-sm hover:brightness-110 transition-all flex items-center justify-center gap-2">
+<span class="material-symbols-outlined text-sm">add</span>
+                    Add Walk-in
+                </button>
+</div>
+<a class="flex items-center gap-3 mx-2 px-4 py-3 rounded-sm text-[#e5e2e1] hover:bg-[#1c1b1b] transition-all duration-200 ease-in-out" href="#">
+<span class="material-symbols-outlined text-lg">settings</span>
+<span>Settings</span>
+</a>
+<a class="flex items-center gap-3 mx-2 px-4 py-3 rounded-sm text-[#e5e2e1] hover:bg-[#1c1b1b] text-error hover:text-error transition-all duration-200 ease-in-out" href="#">
+<span class="material-symbols-outlined text-lg">logout</span>
+<span>Logout</span>
+</a>
+</div>
+</aside>
+<!-- Main Content Area -->
+<main class="ml-64 min-h-screen bg-surface flex flex-col relative">
+<!-- Header Section -->
+<header class="p-8 flex justify-between items-end">
+<div>
+<h1 class="text-4xl font-headline font-extrabold tracking-tighter text-on-surface">Waitlist Management</h1>
+<p class="text-tertiary mt-2 font-body text-sm uppercase tracking-widest opacity-60">Real-Time Queue View • Friday Night Peak</p>
+</div>
+<div class="flex gap-4">
+<div class="bg-surface-container-low px-4 py-2 rounded-xl border border-outline-variant/10 flex items-center gap-4">
+<div class="text-right">
+<p class="text-[10px] uppercase tracking-tighter text-tertiary font-bold">Total Wait</p>
+<p class="text-secondary font-headline font-bold">14 Parties</p>
+</div>
+<div class="w-px h-8 bg-outline-variant/20"></div>
+<div class="text-right">
+<p class="text-[10px] uppercase tracking-tighter text-tertiary font-bold">Est. Time</p>
+<p class="text-primary font-headline font-bold">45–60 min</p>
+</div>
+</div>
+</div>
+</header>
+<!-- Waitlist Grid -->
+<div class="flex-1 px-8 pb-12 grid grid-cols-2 gap-0">
+<!-- Column 1: 2–5 Queue -->
+<section class="pr-8 border-r border-outline-variant/15">
+<div class="flex items-center justify-between mb-8 sticky top-0 bg-surface/90 backdrop-blur-md py-2 z-10">
+<h2 class="font-headline text-xl font-bold text-on-surface flex items-center gap-3">
+<span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+                        2–5 Queue
+                    </h2>
+<span class="text-xs font-body font-medium bg-surface-container px-3 py-1 rounded-full text-tertiary border border-outline-variant/20">8 Pending</span>
+</div>
+<div class="space-y-4">
+<!-- Position #1: Ready to Seat (Karachi Ember Theme) -->
+<div class="group relative bg-surface-container border border-primary/30 rounded-xl p-5 glow-ember transition-all duration-300 hover:bg-surface-container-high">
+<div class="absolute -top-3 right-5 bg-primary text-white px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest shadow-lg">
+                            Ready to Seat
+                        </div>
+<div class="flex items-center gap-6">
+<div class="text-5xl font-headline font-extrabold text-primary tracking-tighter">01</div>
+<div class="flex-1">
+<h3 class="text-lg font-headline font-bold text-tertiary">Aaliyah Khan</h3>
+<p class="text-sm text-tertiary/60 font-medium">Party of 4 • 25 min wait</p>
+</div>
+<div class="flex items-center gap-2">
+<button class="bg-primary text-white px-5 py-2.5 rounded-xl font-headline font-extrabold text-xs uppercase tracking-tight hover:brightness-110 transition-all active:scale-95">Seat</button>
+<button class="bg-error-container/20 text-error p-2.5 rounded-xl hover:bg-error-container/40 transition-all">
+<span class="material-symbols-outlined text-lg">close</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Regular Items -->
+<div class="bg-surface-container-low border border-outline-variant/5 rounded-xl p-5 transition-all duration-300 hover:bg-surface-container">
+<div class="flex items-center gap-6">
+<div class="text-4xl font-headline font-extrabold text-primary/40 tracking-tighter">02</div>
+<div class="flex-1">
+<h3 class="text-lg font-headline font-bold text-tertiary">Zayn Malik</h3>
+<p class="text-sm text-tertiary/60 font-medium">Party of 2 • 40 min wait</p>
+</div>
+<div class="flex items-center gap-2">
+<button class="bg-primary/10 text-primary px-5 py-2.5 rounded-xl font-headline font-extrabold text-xs uppercase tracking-tight hover:bg-primary/20 transition-all">Notify</button>
+<button class="bg-surface-container-highest text-tertiary p-2.5 rounded-xl hover:text-error transition-all">
+<span class="material-symbols-outlined text-lg">delete</span>
+</button>
+</div>
+</div>
+</div>
+<div class="bg-surface-container-low border border-outline-variant/5 rounded-xl p-5 transition-all duration-300 hover:bg-surface-container">
+<div class="flex items-center gap-6">
+<div class="text-4xl font-headline font-extrabold text-primary/40 tracking-tighter">03</div>
+<div class="flex-1">
+<h3 class="text-lg font-headline font-bold text-tertiary">Sara Ahmed</h3>
+<p class="text-sm text-tertiary/60 font-medium">Party of 3 • 45 min wait</p>
+</div>
+<div class="flex items-center gap-2">
+<button class="bg-primary/10 text-primary px-5 py-2.5 rounded-xl font-headline font-extrabold text-xs uppercase tracking-tight hover:bg-primary/20 transition-all">Notify</button>
+<button class="bg-surface-container-highest text-tertiary p-2.5 rounded-xl hover:text-error transition-all">
+<span class="material-symbols-outlined text-lg">delete</span>
+</button>
+</div>
+</div>
+</div>
+<div class="bg-surface-container-low border border-outline-variant/5 rounded-xl p-5 transition-all duration-300 hover:bg-surface-container">
+<div class="flex items-center gap-6">
+<div class="text-4xl font-headline font-extrabold text-primary/40 tracking-tighter">04</div>
+<div class="flex-1">
+<h3 class="text-lg font-headline font-bold text-tertiary">Omar Farooq</h3>
+<p class="text-sm text-tertiary/60 font-medium">Party of 5 • 55 min wait</p>
+</div>
+<div class="flex items-center gap-2">
+<button class="bg-primary/10 text-primary px-5 py-2.5 rounded-xl font-headline font-extrabold text-xs uppercase tracking-tight hover:bg-primary/20 transition-all">Notify</button>
+<button class="bg-surface-container-highest text-tertiary p-2.5 rounded-xl hover:text-error transition-all">
+<span class="material-symbols-outlined text-lg">delete</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+</section>
+<!-- Column 2: 5–10 Queue -->
+<section class="pl-8">
+<div class="flex items-center justify-between mb-8 sticky top-0 bg-surface/90 backdrop-blur-md py-2 z-10">
+<h2 class="font-headline text-xl font-bold text-on-surface flex items-center gap-3">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+                        5–10 Queue
+                    </h2>
+<span class="text-xs font-body font-medium bg-surface-container px-3 py-1 rounded-full text-tertiary border border-outline-variant/20">6 Pending</span>
+</div>
+<div class="space-y-4">
+<!-- Position #1 in large queue -->
+<div class="bg-surface-container-low border border-outline-variant/5 rounded-xl p-5 transition-all duration-300 hover:bg-surface-container">
+<div class="flex items-center gap-6">
+<div class="text-4xl font-headline font-extrabold text-primary tracking-tighter">01</div>
+<div class="flex-1">
+<h3 class="text-lg font-headline font-bold text-tertiary">Bilal Siddiqui</h3>
+<p class="text-sm text-tertiary/60 font-medium">Party of 8 • 50 min wait</p>
+</div>
+<div class="flex items-center gap-2">
+<button class="bg-primary text-white px-5 py-2.5 rounded-xl font-headline font-extrabold text-xs uppercase tracking-tight hover:brightness-110 transition-all">Seat</button>
+<button class="bg-error-container/20 text-error p-2.5 rounded-xl hover:bg-error-container/40 transition-all">
+<span class="material-symbols-outlined text-lg">close</span>
+</button>
+</div>
+</div>
+</div>
+<div class="bg-surface-container-low border border-outline-variant/5 rounded-xl p-5 transition-all duration-300 hover:bg-surface-container opacity-80">
+<div class="flex items-center gap-6">
+<div class="text-4xl font-headline font-extrabold text-primary/40 tracking-tighter">02</div>
+<div class="flex-1">
+<h3 class="text-lg font-headline font-bold text-tertiary">Fatima Sheikh</h3>
+<p class="text-sm text-tertiary/60 font-medium">Party of 6 • 65 min wait</p>
+</div>
+<div class="flex items-center gap-2">
+<button class="bg-primary/10 text-primary px-5 py-2.5 rounded-xl font-headline font-extrabold text-xs uppercase tracking-tight hover:bg-primary/20 transition-all">Notify</button>
+<button class="bg-surface-container-highest text-tertiary p-2.5 rounded-xl hover:text-error transition-all">
+<span class="material-symbols-outlined text-lg">delete</span>
+</button>
+</div>
+</div>
+</div>
+<div class="bg-surface-container-low border border-outline-variant/5 rounded-xl p-5 transition-all duration-300 hover:bg-surface-container opacity-80">
+<div class="flex items-center gap-6">
+<div class="text-4xl font-headline font-extrabold text-primary/40 tracking-tighter">03</div>
+<div class="flex-1">
+<h3 class="text-lg font-headline font-bold text-tertiary">Hamza Ali</h3>
+<p class="text-sm text-tertiary/60 font-medium">Party of 10 • 80 min wait</p>
+</div>
+<div class="flex items-center gap-2">
+<button class="bg-primary/10 text-primary px-5 py-2.5 rounded-xl font-headline font-extrabold text-xs uppercase tracking-tight hover:bg-primary/20 transition-all">Notify</button>
+<button class="bg-surface-container-highest text-tertiary p-2.5 rounded-xl hover:text-error transition-all">
+<span class="material-symbols-outlined text-lg">delete</span>
+</button>
+</div>
+</div>
+</div>
+<div class="border-2 border-dashed border-outline-variant/10 rounded-xl p-8 flex flex-col items-center justify-center text-tertiary/20">
+<span class="material-symbols-outlined text-3xl mb-2">groups</span>
+<p class="font-headline font-bold text-sm tracking-widest uppercase">Next Large Table Priority</p>
+</div>
+</div>
+</section>
+</div>
+<!-- Floating Action Button - Karachi Ember style -->
+<button class="fixed bottom-10 right-10 bg-[#ff4106] text-white flex items-center gap-3 px-8 py-5 rounded-full shadow-[0_20px_40px_rgba(0,0,0,0.4)] hover:scale-105 transition-transform duration-300 active:scale-95 group z-50">
+<span class="material-symbols-outlined group-hover:rotate-90 transition-transform duration-300">add</span>
+<span class="font-headline font-extrabold uppercase tracking-widest text-sm">Add Walk-In</span>
+</button>
+<!-- Dynamic Update Toast -->
+<div class="fixed bottom-10 left-1/2 -translate-x-1/2 bg-surface-container-highest border border-outline-variant/20 px-6 py-3 rounded-2xl flex items-center gap-4 shadow-2xl z-40 backdrop-blur-xl">
+<span class="flex h-2 w-2 relative">
+<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
+<span class="relative inline-flex rounded-full h-2 w-2 bg-primary"></span>
+</span>
+<p class="text-xs font-bold text-tertiary tracking-tight">Live Updates Enabled • Last update 2s ago</p>
+</div>
+</main>
+</body></html>

@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Reservations | KarachiXpress Reserve Admin</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&amp;family=Inter:wght@300;400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    colors: {
+                        "on-error-container": "#ffdad6",
+                        "error-container": "#93000a",
+                        "surface": "#131313",
+                        "on-primary-fixed": "#002114",
+                        "secondary-fixed": "#ffe08e",
+                        "secondary-fixed-dim": "#ecc246",
+                        "primary-fixed": "#b1f0ce",
+                        "surface-container-high": "#2a2a2a",
+                        "surface-container": "#20201f",
+                        "tertiary-container": "#615f59",
+                        "primary-fixed-dim": "#95d4b3",
+                        "tertiary-fixed": "#e7e2da",
+                        "inverse-primary": "#2c694e",
+                        "primary": "#95d4b3",
+                        "tertiary-fixed-dim": "#cac6be",
+                        "tertiary": "#cac6be",
+                        "surface-container-highest": "#353535",
+                        "on-secondary-fixed": "#241a00",
+                        "inverse-on-surface": "#313030",
+                        "on-tertiary-fixed-variant": "#494741",
+                        "outline": "#8a938c",
+                        "secondary": "#ecc246",
+                        "on-surface-variant": "#bfc9c1",
+                        "on-secondary-container": "#352800",
+                        "on-tertiary-container": "#ded9d1",
+                        "on-background": "#e5e2e1",
+                        "on-secondary": "#3d2e00",
+                        "outline-variant": "#404943",
+                        "error": "#ffb4ab",
+                        "surface-container-low": "#1c1b1b",
+                        "secondary-container": "#b18c09",
+                        "surface-bright": "#393939",
+                        "surface-container-lowest": "#0e0e0e",
+                        "on-tertiary-fixed": "#1d1c17",
+                        "surface-tint": "#95d4b3",
+                        "primary-container": "#2d6a4f",
+                        "surface-dim": "#131313",
+                        "on-tertiary": "#32302b",
+                        "on-primary-container": "#a8e7c5",
+                        "on-primary-fixed-variant": "#0e5138",
+                        "background": "#131313",
+                        "on-primary": "#003824",
+                        "on-surface": "#e5e2e1",
+                        "inverse-surface": "#e5e2e1",
+                        "on-error": "#690005",
+                        "surface-variant": "#353535",
+                        "on-secondary-fixed-variant": "#584400"
+                    },
+                    fontFamily: {
+                        "headline": ["Space Grotesk"],
+                        "body": ["Inter"],
+                        "label": ["Inter"]
+                    },
+                    borderRadius: {"DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem"},
+                },
+            },
+        }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+            vertical-align: middle;
+        }
+        body { font-family: 'Inter', sans-serif; }
+        h1, h2, h3, .font-headline { font-family: 'Space Grotesk', sans-serif; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body class="bg-background text-on-background selection:bg-primary selection:text-on-primary">
+<div class="flex min-h-screen">
+<!-- SideNavBar: Authority Source from JSON -->
+<aside class="h-screen w-64 fixed left-0 top-0 border-r border-[#CAC6BE]/10 bg-[#131313] flex flex-col p-6 z-50">
+<div class="text-[#ECC246] text-xl font-bold mb-8 font-headline tracking-tighter">
+                Admin Portal
+                <span class="block text-[10px] text-[#CAC6BE] opacity-60 font-medium tracking-widest uppercase mt-1">KarachiXpress Main</span>
+</div>
+<nav class="flex-1 space-y-2">
+<!-- Dashboard (Inactive) -->
+<a class="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-300 ease-in-out text-[#CAC6BE] opacity-70 hover:bg-[#131313] hover:text-[#95D4B3] font-headline font-medium" href="#">
+<span class="material-symbols-outlined" data-icon="dashboard">dashboard</span>
+<span>Dashboard</span>
+</a>
+<!-- Reservations (Active) -->
+<a class="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-300 ease-in-out text-[#95D4B3] bg-[#2D6A4F]/20 border-r-4 border-[#95D4B3] font-headline font-medium" href="#">
+<span class="material-symbols-outlined" data-icon="calendar_today">calendar_today</span>
+<span>Reservations</span>
+</a>
+<!-- Waitlist (Inactive) -->
+<a class="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-300 ease-in-out text-[#CAC6BE] opacity-70 hover:bg-[#131313] hover:text-[#95D4B3] font-headline font-medium" href="#">
+<span class="material-symbols-outlined" data-icon="format_list_bulleted">format_list_bulleted</span>
+<span>Waitlist</span>
+</a>
+<!-- Floor Plan (Inactive) -->
+<a class="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-300 ease-in-out text-[#CAC6BE] opacity-70 hover:bg-[#131313] hover:text-[#95D4B3] font-headline font-medium" href="#">
+<span class="material-symbols-outlined" data-icon="layers">layers</span>
+<span>Floor Plan</span>
+</a>
+<!-- Settings (Inactive) -->
+<a class="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-300 ease-in-out text-[#CAC6BE] opacity-70 hover:bg-[#131313] hover:text-[#95D4B3] font-headline font-medium" href="#">
+<span class="material-symbols-outlined" data-icon="settings">settings</span>
+<span>Settings</span>
+</a>
+</nav>
+<div class="mt-auto space-y-4">
+<button class="w-full bg-[#2D6A4F] text-[#95D4B3] font-headline font-bold py-3 rounded-xl hover:brightness-110 transition-all">
+                    Add Walk-in
+                </button>
+<div class="pt-4 border-t border-[#CAC6BE]/10 space-y-2">
+<a class="flex items-center gap-3 px-4 py-2 text-[#CAC6BE] opacity-70 hover:text-[#95D4B3] text-sm font-headline font-medium" href="#">
+<span class="material-symbols-outlined text-lg" data-icon="help">help</span>
+<span>Help</span>
+</a>
+<a class="flex items-center gap-3 px-4 py-2 text-[#CAC6BE] opacity-70 hover:text-[#95D4B3] text-sm font-headline font-medium" href="#">
+<span class="material-symbols-outlined text-lg" data-icon="logout">logout</span>
+<span>Logout</span>
+</a>
+</div>
+</div>
+</aside>
+<!-- Main Content Canvas -->
+<main class="flex-1 ml-64 p-8 bg-surface">
+<!-- Header Section -->
+<header class="mb-10 flex justify-between items-end">
+<div class="space-y-1">
+<h1 class="text-4xl font-headline font-bold tracking-tighter text-on-surface">Reservations</h1>
+<p class="text-tertiary text-sm">Managing today's hearth and table flow.</p>
+</div>
+<div class="flex items-center gap-4 bg-surface-container-low p-1 rounded-xl">
+<button class="px-6 py-2 bg-primary text-on-primary rounded-lg font-headline font-bold text-sm tracking-tight transition-all">Active</button>
+<button class="px-6 py-2 text-tertiary hover:text-on-surface rounded-lg font-headline font-bold text-sm tracking-tight transition-all">Completed</button>
+<button class="px-6 py-2 text-tertiary hover:text-on-surface rounded-lg font-headline font-bold text-sm tracking-tight transition-all">Cancelled</button>
+</div>
+</header>
+<!-- Date Selector Pill Row -->
+<div class="flex gap-3 mb-8 overflow-x-auto no-scrollbar pb-2">
+<button class="flex-shrink-0 px-5 py-3 rounded-full bg-primary-container text-on-primary-container border border-primary/20 flex flex-col items-center min-w-[80px]">
+<span class="text-[10px] uppercase tracking-widest font-bold opacity-70">Today</span>
+<span class="text-lg font-headline font-bold">24 OCT</span>
+</button>
+<!-- Ghost Pills -->
+<button class="flex-shrink-0 px-5 py-3 rounded-full bg-surface-container-highest text-tertiary flex flex-col items-center min-w-[80px] hover:bg-surface-bright transition-colors">
+<span class="text-[10px] uppercase tracking-widest font-bold opacity-50">Fri</span>
+<span class="text-lg font-headline font-bold">25 OCT</span>
+</button>
+<button class="flex-shrink-0 px-5 py-3 rounded-full bg-surface-container-highest text-tertiary flex flex-col items-center min-w-[80px] hover:bg-surface-bright transition-colors">
+<span class="text-[10px] uppercase tracking-widest font-bold opacity-50">Sat</span>
+<span class="text-lg font-headline font-bold">26 OCT</span>
+</button>
+<button class="flex-shrink-0 px-5 py-3 rounded-full bg-surface-container-highest text-tertiary flex flex-col items-center min-w-[80px] hover:bg-surface-bright transition-colors">
+<span class="text-[10px] uppercase tracking-widest font-bold opacity-50">Sun</span>
+<span class="text-lg font-headline font-bold">27 OCT</span>
+</button>
+<button class="flex-shrink-0 px-5 py-3 rounded-full bg-surface-container-highest text-tertiary flex flex-col items-center min-w-[80px] hover:bg-surface-bright transition-colors">
+<span class="text-[10px] uppercase tracking-widest font-bold opacity-50">Mon</span>
+<span class="text-lg font-headline font-bold">28 OCT</span>
+</button>
+<button class="flex-shrink-0 px-5 py-3 rounded-full bg-surface-container-highest text-tertiary flex flex-col items-center min-w-[80px] hover:bg-surface-bright transition-colors">
+<span class="text-[10px] uppercase tracking-widest font-bold opacity-50">Tue</span>
+<span class="text-lg font-headline font-bold">29 OCT</span>
+</button>
+<div class="ml-auto flex items-center gap-2">
+<button class="p-3 bg-surface-container rounded-lg text-primary border border-outline-variant/20">
+<span class="material-symbols-outlined" data-icon="calendar_month">calendar_month</span>
+</button>
+</div>
+</div>
+<!-- Stats Grid (Editorial Brutalism) -->
+<div class="grid grid-cols-4 gap-6 mb-8">
+<div class="bg-surface-container-low p-6 rounded-xl border-l-4 border-primary">
+<p class="text-[10px] uppercase tracking-[0.2em] text-tertiary mb-1">Total Covers</p>
+<h3 class="text-3xl font-headline font-bold text-on-surface">142</h3>
+</div>
+<div class="bg-surface-container-low p-6 rounded-xl border-l-4 border-secondary">
+<p class="text-[10px] uppercase tracking-[0.2em] text-tertiary mb-1">V.I.P Tables</p>
+<h3 class="text-3xl font-headline font-bold text-on-surface">04</h3>
+</div>
+<div class="bg-surface-container-low p-6 rounded-xl border-l-4 border-outline-variant">
+<p class="text-[10px] uppercase tracking-[0.2em] text-tertiary mb-1">Turnover Rate</p>
+<h3 class="text-3xl font-headline font-bold text-on-surface">1.8<span class="text-sm opacity-50 ml-1">x/hr</span></h3>
+</div>
+<div class="bg-surface-container-low p-6 rounded-xl border-l-4 border-error">
+<p class="text-[10px] uppercase tracking-[0.2em] text-tertiary mb-1">No Shows</p>
+<h3 class="text-3xl font-headline font-bold text-on-surface">02</h3>
+</div>
+</div>
+<!-- Reservations Table/List Container -->
+<div class="space-y-4">
+<!-- Column Headers -->
+<div class="grid grid-cols-12 px-6 py-2 text-[10px] font-bold uppercase tracking-widest text-tertiary/50">
+<div class="col-span-1">Time</div>
+<div class="col-span-3">Guest Details</div>
+<div class="col-span-2">Party Size</div>
+<div class="col-span-2">Table / Zone</div>
+<div class="col-span-4 text-right">Actions</div>
+</div>
+<!-- Row 1: Large Party -->
+<div class="grid grid-cols-12 items-center bg-surface-container-low hover:bg-surface-container transition-colors px-6 py-5 rounded-xl">
+<div class="col-span-1 font-headline font-bold text-lg text-primary">19:30</div>
+<div class="col-span-3">
+<div class="font-bold text-on-surface">Zainab Al-Farsi</div>
+<div class="text-xs text-tertiary/60">+92 300 8271922</div>
+</div>
+<div class="col-span-2">
+<span class="inline-flex items-center px-3 py-1 rounded-full text-[10px] font-bold bg-secondary-container text-on-secondary-container gap-1">
+<span class="material-symbols-outlined text-[14px]" data-icon="groups">groups</span>
+                            LARGE (8)
+                        </span>
+</div>
+<div class="col-span-2">
+<div class="text-sm font-medium text-on-surface">T-14 <span class="text-tertiary/40">·</span> Patio</div>
+</div>
+<div class="col-span-4 flex justify-end gap-2">
+<button class="px-4 py-2 bg-primary text-on-primary text-xs font-bold rounded-lg hover:brightness-110">Seat</button>
+<button class="px-4 py-2 border border-error/30 text-error text-xs font-bold rounded-lg hover:bg-error/10">No-Show</button>
+<button class="px-4 py-2 bg-surface-container-highest text-tertiary text-xs font-bold rounded-lg hover:bg-surface-bright">Cancel</button>
+</div>
+</div>
+<!-- Row 2: Small Party -->
+<div class="grid grid-cols-12 items-center bg-surface-container-low hover:bg-surface-container transition-colors px-6 py-5 rounded-xl">
+<div class="col-span-1 font-headline font-bold text-lg text-primary">19:45</div>
+<div class="col-span-3">
+<div class="font-bold text-on-surface">Omar Qureshi</div>
+<div class="text-xs text-tertiary/60">+92 321 4455221</div>
+</div>
+<div class="col-span-2">
+<span class="inline-flex items-center px-3 py-1 rounded-full text-[10px] font-bold bg-primary-container text-on-primary-container gap-1">
+<span class="material-symbols-outlined text-[14px]" data-icon="person">person</span>
+                            SMALL (2)
+                        </span>
+</div>
+<div class="col-span-2">
+<div class="text-sm font-medium text-on-surface">B-02 <span class="text-tertiary/40">·</span> Main Hall</div>
+</div>
+<div class="col-span-4 flex justify-end gap-2">
+<button class="px-4 py-2 bg-primary text-on-primary text-xs font-bold rounded-lg hover:brightness-110">Seat</button>
+<button class="px-4 py-2 border border-error/30 text-error text-xs font-bold rounded-lg hover:bg-error/10">No-Show</button>
+<button class="px-4 py-2 bg-surface-container-highest text-tertiary text-xs font-bold rounded-lg hover:bg-surface-bright">Cancel</button>
+</div>
+</div>
+<!-- Row 3: Medium Party -->
+<div class="grid grid-cols-12 items-center bg-surface-container-low hover:bg-surface-container transition-colors px-6 py-5 rounded-xl">
+<div class="col-span-1 font-headline font-bold text-lg text-primary">20:15</div>
+<div class="col-span-3">
+<div class="font-bold text-on-surface">Sara Malik</div>
+<div class="text-xs text-tertiary/60">V.I.P Guest</div>
+</div>
+<div class="col-span-2">
+<span class="inline-flex items-center px-3 py-1 rounded-full text-[10px] font-bold bg-primary-container text-on-primary-container gap-1">
+<span class="material-symbols-outlined text-[14px]" data-icon="groups">groups</span>
+                            SMALL (4)
+                        </span>
+</div>
+<div class="col-span-2">
+<div class="text-sm font-medium text-on-surface">V-01 <span class="text-tertiary/40">·</span> Private</div>
+</div>
+<div class="col-span-4 flex justify-end gap-2">
+<button class="px-4 py-2 bg-primary text-on-primary text-xs font-bold rounded-lg hover:brightness-110">Seat</button>
+<button class="px-4 py-2 border border-error/30 text-error text-xs font-bold rounded-lg hover:bg-error/10">No-Show</button>
+<button class="px-4 py-2 bg-surface-container-highest text-tertiary text-xs font-bold rounded-lg hover:bg-surface-bright">Cancel</button>
+</div>
+</div>
+<!-- Row 4: Large Party -->
+<div class="grid grid-cols-12 items-center bg-surface-container-low hover:bg-surface-container transition-colors px-6 py-5 rounded-xl">
+<div class="col-span-1 font-headline font-bold text-lg text-primary">20:30</div>
+<div class="col-span-3">
+<div class="font-bold text-on-surface">Hamza Baig</div>
+<div class="text-xs text-tertiary/60">+92 345 9900223</div>
+</div>
+<div class="col-span-2">
+<span class="inline-flex items-center px-3 py-1 rounded-full text-[10px] font-bold bg-secondary-container text-on-secondary-container gap-1">
+<span class="material-symbols-outlined text-[14px]" data-icon="groups">groups</span>
+                            LARGE (6)
+                        </span>
+</div>
+<div class="col-span-2">
+<div class="text-sm font-medium text-on-surface">T-08 <span class="text-tertiary/40">·</span> Main Hall</div>
+</div>
+<div class="col-span-4 flex justify-end gap-2">
+<button class="px-4 py-2 bg-primary text-on-primary text-xs font-bold rounded-lg hover:brightness-110">Seat</button>
+<button class="px-4 py-2 border border-error/30 text-error text-xs font-bold rounded-lg hover:bg-error/10">No-Show</button>
+<button class="px-4 py-2 bg-surface-container-highest text-tertiary text-xs font-bold rounded-lg hover:bg-surface-bright">Cancel</button>
+</div>
+</div>
+<!-- Row 5: Small Party -->
+<div class="grid grid-cols-12 items-center bg-surface-container-low hover:bg-surface-container transition-colors px-6 py-5 rounded-xl">
+<div class="col-span-1 font-headline font-bold text-lg text-primary">21:00</div>
+<div class="col-span-3">
+<div class="font-bold text-on-surface">Fatima Shah</div>
+<div class="text-xs text-tertiary/60">+92 333 1122334</div>
+</div>
+<div class="col-span-2">
+<span class="inline-flex items-center px-3 py-1 rounded-full text-[10px] font-bold bg-primary-container text-on-primary-container gap-1">
+<span class="material-symbols-outlined text-[14px]" data-icon="person">person</span>
+                            SMALL (2)
+                        </span>
+</div>
+<div class="col-span-2">
+<div class="text-sm font-medium text-on-surface">B-05 <span class="text-tertiary/40">·</span> Bar Counter</div>
+</div>
+<div class="col-span-4 flex justify-end gap-2">
+<button class="px-4 py-2 bg-primary text-on-primary text-xs font-bold rounded-lg hover:brightness-110">Seat</button>
+<button class="px-4 py-2 border border-error/30 text-error text-xs font-bold rounded-lg hover:bg-error/10">No-Show</button>
+<button class="px-4 py-2 bg-surface-container-highest text-tertiary text-xs font-bold rounded-lg hover:bg-surface-bright">Cancel</button>
+</div>
+</div>
+</div>
+<!-- Empty State / Footer Context -->
+<div class="mt-12 p-8 border border-dashed border-outline-variant/30 rounded-2xl flex flex-col items-center justify-center text-center">
+<span class="material-symbols-outlined text-4xl text-tertiary/20 mb-3" data-icon="restaurant_menu">restaurant_menu</span>
+<p class="text-tertiary text-sm max-w-xs">End of scheduled reservations for this time slot. Use the "Add Walk-in" button for immediate seating.</p>
+</div>
+</main>
+</div>
+</body></html>
