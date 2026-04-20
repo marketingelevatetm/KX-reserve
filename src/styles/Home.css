@@ -5,7 +5,7 @@
 }
 
 .hero-section {
-  background: linear-gradient(rgba(0,0,0,0.6), rgba(0,0,0,0.7)), url('https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&q=80') center/cover;
+  background: linear-gradient(rgba(0,0,0,0.6), rgba(0,0,0,0.7)), url('/main%20image.webp') center/cover;
   padding: 4rem 1.5rem;
   text-align: center;
   color: white;
@@ -13,20 +13,25 @@
 }
 
 .hero-title {
-  font-size: 2.5rem;
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: 4rem;
+  font-weight: normal;
   margin-bottom: 0.5rem;
+  color: var(--color-primary);
+  text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
 }
 
 .hero-subtitle {
-  font-size: 1.1rem;
+  font-size: 1.2rem;
   opacity: 0.9;
   max-width: 500px;
   margin: 0 auto;
+  font-weight: normal;
+  letter-spacing: 0.5px;
 }
 
 .booking-card {
-  background: white;
+  background: var(--color-background);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
   padding: 2rem;
@@ -139,7 +144,8 @@
   cursor: pointer;
   font-weight: 500;
   transition: all var(--transition-fast);
-  background: white;
+  background: var(--color-background);
+  color: var(--color-text);
 }
 
 .time-slot:hover:not(:disabled) {

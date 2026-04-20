@@ -90,7 +90,7 @@
 }
 
 .login-card {
-  background: white;
+  background: var(--color-surface);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
   padding: 3rem;
@@ -101,7 +101,7 @@
 
 /* Data Tables */
 .data-table-container {
-  background: white;
+  background: var(--color-surface);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border);
   overflow: hidden;

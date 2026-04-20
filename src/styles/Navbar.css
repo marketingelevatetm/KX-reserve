@@ -26,10 +26,11 @@
 
 .nav-title {
   color: var(--color-primary);
-  font-weight: 700;
-  font-size: 1.5rem;
+  font-family: var(--font-display);
+  font-weight: normal;
+  font-size: 2rem;
   margin: 0;
-  letter-spacing: -0.03em;
+  letter-spacing: 1px;
 }
 
 .nav-links {

@@ -3,9 +3,9 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { db, auth } from '../firebase';
 import { collection, addDoc, serverTimestamp, query, where, getDocs, onSnapshot, updateDoc, doc } from 'firebase/firestore';
-import { 
-  createUserWithEmailAndPassword, 
-  signInWithEmailAndPassword, 
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
   onAuthStateChanged,
   signOut
 } from 'firebase/auth';
@@ -17,7 +17,7 @@ export default function Home() {
   const router = useRouter();
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
-  
+
   // Auth Form State
   const [isLogin, setIsLogin] = useState(true);
   const [authEmail, setAuthEmail] = useState('');
@@ -66,7 +66,7 @@ export default function Home() {
         const d = { id: doc.id, ...doc.data() };
         if (['pending', 'confirmed'].includes(d.status)) arr.push(d);
       });
-      arr.sort((a,b) => a.timestamp - b.timestamp);
+      arr.sort((a, b) => a.timestamp - b.timestamp);
       setUserReservations(arr);
     });
 
@@ -78,24 +78,24 @@ export default function Home() {
     const fetchSlots = async () => {
       const slotSnap = await getDocs(query(collection(db, 'slots'), where('date', '==', formData.date)));
       const resSnap = await getDocs(query(collection(db, 'reservations'), where('date', '==', formData.date)));
-      
+
       const daySlots = [];
       slotSnap.forEach(doc => daySlots.push({ id: doc.id, ...doc.data() }));
-      
+
       const dayRes = [];
       resSnap.forEach(doc => {
         const d = doc.data();
         if (d.status === 'confirmed') dayRes.push(d);
       });
-      
+
       const finalOptions = [];
       daySlots.forEach(s => {
-         const cap = formData.bracket === 'small' ? s.capSmall : s.capLarge;
-         const booked = dayRes.filter(r => r.time === s.time && r.bracket === formData.bracket).length;
-         
-         if (cap - booked > 0) {
-            finalOptions.push(s.time);
-         }
+        const cap = formData.bracket === 'small' ? s.capSmall : s.capLarge;
+        const booked = dayRes.filter(r => r.time === s.time && r.bracket === formData.bracket).length;
+
+        if (cap - booked > 0) {
+          finalOptions.push(s.time);
+        }
       });
       finalOptions.sort();
       setAvailableSlots(finalOptions);
@@ -104,14 +104,14 @@ export default function Home() {
   }, [formData.date, formData.bracket]);
 
   const handleCancelReservation = async (id) => {
-     if(confirm('Are you sure you want to cancel this request?')) {
-       try {
-         await updateDoc(doc(db, 'reservations', id), { status: 'cancelled' });
-       } catch(err) {
-         console.error(err);
-         alert('Failed to cancel');
-       }
-     }
+    if (confirm('Are you sure you want to cancel this request?')) {
+      try {
+        await updateDoc(doc(db, 'reservations', id), { status: 'cancelled' });
+      } catch (err) {
+        console.error(err);
+        alert('Failed to cancel');
+      }
+    }
   };
 
   const handleAuth = async (e) => {
@@ -138,7 +138,7 @@ export default function Home() {
     setLoading(true);
     try {
       const bookingRef = `KX-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
-      
+
       await addDoc(collection(db, 'reservations'), {
         ...formData,
         userId: user.uid,
@@ -149,7 +149,7 @@ export default function Home() {
         paymentStatus: 'authorized', // Mock pre-authorization
         timestamp: serverTimestamp(),
       });
-      
+
       const queryParams = new URLSearchParams({
         ref: bookingRef,
         date: formData.date,
@@ -167,44 +167,76 @@ export default function Home() {
     }
   };
 
-  if (authLoading) return <div style={{padding:'4rem',textAlign:'center'}}>Loading...</div>;
+  if (authLoading) return <div style={{ padding: '4rem', textAlign: 'center' }}>Loading...</div>;
+
+  const LeftHero = (
+    <div style={{ flex: '1 1 50%', minWidth: '320px', position: 'relative', display: 'flex', flexDirection: 'column', borderRight: '1px solid var(--color-border)' }}>
+      <div className="hero-section" style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '4rem 3rem', margin: 0, minHeight: 'calc(100vh - 80px)' }}>
+        {user && (
+          <div style={{ position: 'absolute', top: '1.5rem', right: '1.5rem', zIndex: 50 }}>
+            <button onClick={() => signOut(auth)} className="btn btn-outline" style={{ borderColor: 'white', color: 'white', padding: '0.4rem 1rem', background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)' }}>
+              <LogOut size={16} /> Sign Out
+            </button>
+          </div>
+        )}
+        <h2 className="hero-title" style={{ textAlign: 'left', fontSize: '4.5rem', lineHeight: 1.1, margin: 0 }}>The Karachi Table</h2>
+        <p className="hero-subtitle" style={{ textAlign: 'left', margin: 0, fontSize: '1.4rem', maxWidth: '400px', marginTop: '1rem' }}>Reserve Your Feast with KarachiXpress</p>
+
+        <div style={{ marginTop: '3.5rem', textAlign: 'left', background: 'rgba(0,0,0,0.6)', padding: '2rem', borderRadius: '1rem', backdropFilter: 'blur(10px)', border: '1px solid rgba(255,255,255,0.1)', maxWidth: '500px' }}>
+          <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '2rem', color: 'var(--color-primary)', marginBottom: '1rem', letterSpacing: '1px' }}>Experience Authentic Spice</h3>
+          <p style={{ fontSize: '1.05rem', color: '#e0e0e0', lineHeight: 1.6, marginBottom: '1.5rem' }}>
+            Join us at the table where tradition meets modern culinary excellence. Relish in the fiery hand-ground spices, smoky charcoal BBQ, and rich curries directly imported from the bustling streets of Karachi to your plate.
+          </p>
+          <div style={{ display: 'flex', gap: '2.5rem' }}>
+            <div>
+              <div style={{ fontSize: '2rem', fontWeight: 'bold', color: 'white' }}>100+</div>
+              <div style={{ fontSize: '0.9rem', color: 'var(--color-primary)', textTransform: 'uppercase', fontWeight: 600 }}>Signature Dishes</div>
+            </div>
+            <div>
+              <div style={{ fontSize: '2rem', fontWeight: 'bold', color: 'white' }}>5★</div>
+              <div style={{ fontSize: '0.9rem', color: 'var(--color-primary)', textTransform: 'uppercase', fontWeight: 600 }}>Customer Rating</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 
   if (!user) {
     return (
-      <div className="home-wrapper">
-        <div className="hero-section">
-          <h2 className="hero-title">Experience True Pakistani Flavors</h2>
-          <p className="hero-subtitle">Sign in to request a table reservation. Returning customers jump the line.</p>
-        </div>
-        <div className="mobile-container">
-          <div className="booking-card animate-fade-in" style={{marginTop: '2rem'}}>
-            <h3 className="title-primary" style={{fontSize: '1.5rem', marginBottom: '1.5rem', textAlign:'center'}}>
-              {isLogin ? 'Sign In' : 'Create Account'}
-            </h3>
-            {authError && <div style={{color: 'var(--color-error)', marginBottom:'1rem', fontSize:'0.85rem', textAlign:'center'}}>{authError}</div>}
-            <form onSubmit={handleAuth}>
-              {!isLogin && (
+      <div className="home-wrapper" style={{ display: 'flex', flexWrap: 'wrap' }}>
+        {LeftHero}
+        <div style={{ flex: '1 1 50%', minWidth: '320px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '4rem 1rem', background: 'var(--color-background)' }}>
+          <div className="mobile-container" style={{ margin: 0, width: '100%', maxWidth: '500px' }}>
+            <div className="booking-card animate-fade-in" style={{ margin: 0 }}>
+              <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem', textAlign: 'center' }}>
+                {isLogin ? 'Sign In' : 'Create Account'}
+              </h3>
+              {authError && <div style={{ color: 'var(--color-error)', marginBottom: '1rem', fontSize: '0.85rem', textAlign: 'center' }}>{authError}</div>}
+              <form onSubmit={handleAuth}>
+                {!isLogin && (
+                  <div className="form-group">
+                    <label className="form-label">Full Name</label>
+                    <input type="text" required className="form-control" value={authName} onChange={e => setAuthName(e.target.value)} />
+                  </div>
+                )}
                 <div className="form-group">
-                  <label className="form-label">Full Name</label>
-                  <input type="text" required className="form-control" value={authName} onChange={e=>setAuthName(e.target.value)} />
+                  <label className="form-label">Email Address</label>
+                  <input type="email" required className="form-control" value={authEmail} onChange={e => setAuthEmail(e.target.value)} />
                 </div>
-              )}
-              <div className="form-group">
-                <label className="form-label">Email Address</label>
-                <input type="email" required className="form-control" value={authEmail} onChange={e=>setAuthEmail(e.target.value)} />
+                <div className="form-group">
+                  <label className="form-label">Password</label>
+                  <input type="password" required className="form-control" value={authPassword} onChange={e => setAuthPassword(e.target.value)} />
+                </div>
+                <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '0.5rem' }}>
+                  {isLogin ? 'Sign In & Book' : 'Create Account'}
+                </button>
+              </form>
+              <div style={{ textAlign: 'center', marginTop: '1.5rem' }}>
+                <button onClick={() => setIsLogin(!isLogin)} style={{ background: 'none', border: 'none', color: 'var(--color-primary)', cursor: 'pointer', fontSize: '0.9rem', textDecoration: 'underline' }}>
+                  {isLogin ? "Don't have an account? Sign up" : "Already have an account? Sign in"}
+                </button>
               </div>
-              <div className="form-group">
-                <label className="form-label">Password</label>
-                <input type="password" required className="form-control" value={authPassword} onChange={e=>setAuthPassword(e.target.value)} />
-              </div>
-              <button type="submit" className="btn btn-primary" style={{width: '100%', marginTop: '0.5rem'}}>
-                {isLogin ? 'Sign In & Book' : 'Create Account'}
-              </button>
-            </form>
-            <div style={{textAlign:'center', marginTop:'1.5rem'}}>
-              <button onClick={()=>setIsLogin(!isLogin)} style={{background:'none',border:'none',color:'var(--color-primary)',cursor:'pointer',fontSize:'0.9rem',textDecoration:'underline'}}>
-                {isLogin ? "Don't have an account? Sign up" : "Already have an account? Sign in"}
-              </button>
             </div>
           </div>
         </div>
@@ -213,113 +245,113 @@ export default function Home() {
   }
 
   const renderStep = () => {
-    switch(step) {
+    switch (step) {
       case 1:
         return (
           <div className="animate-fade-in">
-            <h3 className="title-primary" style={{fontSize: '1.5rem', marginBottom: '1.5rem'}}>Select Party Size</h3>
+            <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Select Party Size</h3>
             <div className="bracket-selector">
-              <div 
+              <div
                 className={`bracket-card ${formData.bracket === 'small' ? 'selected' : ''}`}
-                onClick={() => setFormData({...formData, bracket: 'small', partySize: 2})}
+                onClick={() => setFormData({ ...formData, bracket: 'small', partySize: 2 })}
               >
-                <User size={32} color={formData.bracket === 'small' ? 'var(--color-primary)' : 'var(--color-text-muted)'}/>
+                <User size={32} color={formData.bracket === 'small' ? 'var(--color-primary)' : 'var(--color-text-muted)'} />
                 <div className="bracket-title">Small Group</div>
                 <div className="bracket-desc">2 - 5 people</div>
               </div>
-              <div 
+              <div
                 className={`bracket-card ${formData.bracket === 'large' ? 'selected' : ''}`}
-                onClick={() => setFormData({...formData, bracket: 'large', partySize: 5})}
+                onClick={() => setFormData({ ...formData, bracket: 'large', partySize: 5 })}
               >
-                <Users size={32} color={formData.bracket === 'large' ? 'var(--color-primary)' : 'var(--color-text-muted)'}/>
+                <Users size={32} color={formData.bracket === 'large' ? 'var(--color-primary)' : 'var(--color-text-muted)'} />
                 <div className="bracket-title">Large Group</div>
                 <div className="bracket-desc">5 - 10 people</div>
               </div>
             </div>
-            
+
             {formData.bracket && (
-               <div className="form-group">
-                 <label className="form-label">Exact Party Size</label>
-                 <select 
-                   className="form-control" 
-                   value={formData.partySize} 
-                   onChange={(e) => setFormData({...formData, partySize: parseInt(e.target.value)})}
-                 >
-                   {formData.bracket === 'small' 
-                     ? [...Array(4)].map((_, i) => <option key={i} value={i+2}>{i+2}</option>)
-                     : [...Array(6)].map((_, i) => <option key={i} value={i+5}>{i+5}</option>)
-                   }
-                 </select>
-               </div>
+              <div className="form-group">
+                <label className="form-label">Exact Party Size</label>
+                <select
+                  className="form-control"
+                  value={formData.partySize}
+                  onChange={(e) => setFormData({ ...formData, partySize: parseInt(e.target.value) })}
+                >
+                  {formData.bracket === 'small'
+                    ? [...Array(4)].map((_, i) => <option key={i} value={i + 2}>{i + 2}</option>)
+                    : [...Array(6)].map((_, i) => <option key={i} value={i + 5}>{i + 5}</option>)
+                  }
+                </select>
+              </div>
             )}
           </div>
         );
       case 2:
         return (
           <div className="animate-fade-in">
-             <h3 className="title-primary" style={{fontSize: '1.5rem', marginBottom: '1.5rem'}}>Date & Time</h3>
-             <label className="form-label">Select Date</label>
-             <input type="date" className="date-picker" value={formData.date} onChange={e => setFormData({...formData, date: e.target.value})} min={new Date().toISOString().split('T')[0]} />
-             
-             <label className="form-label">Available Slots</label>
-             <p style={{fontSize:'0.85rem', color:'var(--color-text-muted)', marginBottom:'1rem'}}>Note: Your request will be reviewed by our staff. Approvals block table inventory.</p>
-             <div className="time-slots">
-               {availableSlots.length > 0 ? availableSlots.map(t => (
-                 <button 
-                   key={t}
-                   className={`time-slot ${formData.time === t ? 'selected' : ''}`}
-                   onClick={() => setFormData({...formData, time: t})}
-                 >
-                   {t}
-                 </button>
-               )) : (
-                 <div style={{color: 'var(--color-error)', width: '100%', textAlign: 'center', padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px'}}>No available tables for this date/size. Check waitlist.</div>
-               )}
-             </div>
+            <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Date & Time</h3>
+            <label className="form-label">Select Date</label>
+            <input type="date" className="date-picker" value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} min={new Date().toISOString().split('T')[0]} />
+
+            <label className="form-label">Available Slots</label>
+            <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '1rem' }}>Note: Your request will be reviewed by our staff. Approvals block table inventory.</p>
+            <div className="time-slots">
+              {availableSlots.length > 0 ? availableSlots.map(t => (
+                <button
+                  key={t}
+                  className={`time-slot ${formData.time === t ? 'selected' : ''}`}
+                  onClick={() => setFormData({ ...formData, time: t })}
+                >
+                  {t}
+                </button>
+              )) : (
+                <div style={{ color: 'var(--color-error)', width: '100%', textAlign: 'center', padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px' }}>No available tables for this date/size. Check waitlist.</div>
+              )}
+            </div>
           </div>
         );
       case 3:
         return (
           <div className="animate-fade-in">
-             <h3 className="title-primary" style={{fontSize: '1.5rem', marginBottom: '1.5rem'}}>Contact Details</h3>
-             <div className="form-group">
-               <label className="form-label">Account Email</label>
-               <input type="email" className="form-control" disabled value={user.email} style={{opacity: 0.7, background:'var(--color-surface)'}}/>
-             </div>
-             <div className="form-group">
-               <label className="form-label">Phone Number (Required)</label>
-               <input type="tel" className="form-control" placeholder="+1 (416) 123-4567" value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})} />
-             </div>
+            <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Contact Details</h3>
+            <div className="form-group">
+              <label className="form-label">Account Email</label>
+              <input type="email" className="form-control" disabled value={user.email} style={{ opacity: 0.7, background: 'var(--color-surface)' }} />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Phone Number (Required)</label>
+              <input type="tel" className="form-control" placeholder="+1 (416) 123-4567" value={formData.phone} onChange={e => setFormData({ ...formData, phone: e.target.value })} />
+            </div>
           </div>
         );
       case 4:
         return (
           <div className="animate-fade-in">
-             <h3 className="title-primary" style={{fontSize: '1.5rem', marginBottom: '1.5rem'}}>Review Request</h3>
-             
-             <div className="payment-box">
-               <h4 style={{marginBottom: '1rem', display:'flex', alignItems:'center', gap:'0.5rem'}}><Clock size={20}/> Reservation Request</h4>
-               <div className="payment-row"><span>Date:</span> <strong>{formData.date} at {formData.time}</strong></div>
-               <div className="payment-row"><span>Party Size:</span> <strong>{formData.partySize} Guests</strong></div>
-               <div className="payment-row"><span>Guest Account:</span> <strong>{user.email}</strong></div>
-               
-               <div className="payment-total">
-                 <span>Hold Deposit ($10/person):</span>
-                 <span>${formData.partySize * 10} CAD</span>
-               </div>
-             </div>
+            <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Review Request</h3>
 
-             <div className="payment-box" style={{background: 'rgba(212, 175, 55, 0.1)', borderColor: 'var(--color-secondary)'}}>
-                <h4 style={{display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem', color: '#1a1a1a'}}>
-                  <CreditCard size={20}/> Payment Authorization Mock
-                </h4>
-                <p style={{fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '1rem'}}>
-                  Your card is merely authorized. The final charge confirms ONLY upon table assignment by staff.
-                </p>
-                <div className="form-group">
-                  <input type="text" className="form-control" placeholder="Card Number (Mock)" disabled defaultValue="**** **** **** 4242"/>
-                </div>
-             </div>
+            <div className="payment-box">
+              <h4 style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Clock size={20} /> Reservation Request</h4>
+              <div className="payment-row"><span>Date:</span> <strong>{formData.date} at {formData.time}</strong></div>
+              <div className="payment-row"><span>Party Size:</span> <strong>{formData.partySize} Guests</strong></div>
+              <div className="payment-row"><span>Guest Account:</span> <strong>{user.email}</strong></div>
+
+              <div className="payment-total">
+                <span>Hold Deposit ($10/person):</span>
+                <span>${formData.partySize * 10} CAD</span>
+              </div>
+            </div>
+
+            <div className="payment-box" style={{ background: 'rgba(212, 175, 55, 0.1)', borderColor: 'var(--color-secondary)' }}>
+              <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem', color: '#1a1a1a' }}>
+                <CreditCard size={20} /> Payment Authorization Mock
+              </h4>
+              <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '1rem' }}>
+                Your card is merely authorized. The final charge confirms ONLY upon table assignment by staff.
+              </p>
+              <div className="form-group">
+                <input type="text" className="form-control" placeholder="Card Number (Mock)" disabled defaultValue="**** **** **** 4242" />
+              </div>
+            </div>
           </div>
         );
     }
@@ -333,94 +365,84 @@ export default function Home() {
   };
 
   return (
-    <div className="home-wrapper">
-      <div className="hero-section" style={{paddingBottom: '5rem'}}>
-        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',maxWidth:'1200px',margin:'0 auto',padding:'0 1.5rem'}}>
-          <div></div>
-          {user && (
-            <button onClick={()=>signOut(auth)} className="btn btn-outline" style={{borderColor:'white', color:'white', padding:'0.4rem 1rem'}}>
-               <LogOut size={16}/> Sign Out
-            </button>
-          )}
-        </div>
-        <h2 className="hero-title">Request a Table</h2>
-        <p className="hero-subtitle">Our staff will review and confirm your table assignment shortly.</p>
-      </div>
-
-      <div className="mobile-container">
-        {activeWaitlist && (
-          <div className="booking-card animate-fade-in" style={{marginBottom: '2rem', border: '2px solid var(--color-primary)'}}>
-            <h3 className="title-primary" style={{fontSize: '1.5rem', marginBottom: '1rem', textAlign:'center'}}>Live Waitlist Tracker</h3>
-            {activeWaitlist.status === 'ready' ? (
-               <div style={{background: 'rgba(43, 138, 62, 0.1)', color: 'var(--color-success)', padding: '1rem', borderRadius: '8px', textAlign: 'center', fontWeight: 'bold', fontSize: '1.2rem'}}>
-                 Your table is ready! Please proceed to the host stand.
-               </div>
-            ) : (
-               <div style={{display: 'flex', flexDirection: 'column', gap: '1rem'}}>
-                 <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '1rem', borderBottom: '1px solid var(--color-border)'}}>
-                   <span style={{fontSize: '1.1rem', fontWeight: 600}}>Your Position</span>
-                   <span style={{fontSize: '2rem', fontWeight: 700, color: 'var(--color-primary)'}}>#{activeWaitlist.position}</span>
-                 </div>
-                 <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', textAlign: 'center'}}>
-                   <div style={{background: 'var(--color-surface)', padding: '1rem', borderRadius: '8px'}}>
-                     <div style={{fontSize: '2rem', fontWeight: 700}}>{Math.max(0, activeWaitlist.position - 1)}</div>
-                     <div style={{fontSize: '0.85rem', color: 'var(--color-text-muted)', fontWeight: 600}}>Parties Ahead</div>
-                   </div>
-                   <div style={{background: 'var(--color-surface)', padding: '1rem', borderRadius: '8px'}}>
-                     <div style={{fontSize: '2rem', fontWeight: 700}}>{Math.max(0, (activeWaitlist.position - 1) * 15)}</div>
-                     <div style={{fontSize: '0.85rem', color: 'var(--color-text-muted)', fontWeight: 600}}>Est. Mins Left</div>
-                   </div>
-                 </div>
-               </div>
-            )}
-          </div>
-        )}
-
-        {userReservations.length > 0 && (
-          <div className="booking-card animate-fade-in" style={{marginBottom: '2rem'}}>
-            <h3 className="title-primary" style={{fontSize: '1.5rem', marginBottom: '1rem', textAlign:'center'}}>My Active Requests</h3>
-            <div style={{display: 'flex', flexDirection: 'column', gap: '1rem'}}>
-               {userReservations.map(r => (
-                  <div key={r.id} style={{padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px', borderLeft: r.status === 'confirmed' ? '4px solid var(--color-success)' : '4px solid var(--color-warning)'}}>
-                     <div style={{display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem'}}>
-                        <strong style={{fontFamily: 'monospace'}}>{r.bookingRef}</strong>
-                        <span className={`badge ${r.status === 'confirmed' ? 'badge-success' : 'badge-warning'}`}>{r.status.toUpperCase()}</span>
-                     </div>
-                     <div style={{fontSize: '0.9rem', marginBottom: '1rem'}}>
-                        {r.date} at {r.time} • {r.partySize} Guests
-                     </div>
-                     <button className="btn btn-outline" style={{width: '100%', borderColor: 'var(--color-error)', color: 'var(--color-error)'}} onClick={()=>handleCancelReservation(r.id)}>
-                        Cancel Reservation
-                     </button>
+    <div className="home-wrapper" style={{ display: 'flex', flexWrap: 'wrap' }}>
+      {LeftHero}
+      <div style={{ flex: '1 1 50%', minWidth: '320px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start', padding: '4rem 1rem', background: 'var(--color-background)', height: 'calc(100vh - 80px)', overflowY: 'auto' }}>
+        <div className="mobile-container" style={{ margin: 0, width: '100%', maxWidth: '500px' }}>
+          {activeWaitlist && (
+            <div className="booking-card animate-fade-in" style={{ marginBottom: '2rem', border: '2px solid var(--color-primary)' }}>
+              <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1rem', textAlign: 'center' }}>Live Waitlist Tracker</h3>
+              {activeWaitlist.status === 'ready' ? (
+                <div style={{ background: 'rgba(43, 138, 62, 0.1)', color: 'var(--color-success)', padding: '1rem', borderRadius: '8px', textAlign: 'center', fontWeight: 'bold', fontSize: '1.2rem' }}>
+                  Your table is ready! Please proceed to the host stand.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '1rem', borderBottom: '1px solid var(--color-border)' }}>
+                    <span style={{ fontSize: '1.1rem', fontWeight: 600 }}>Your Position</span>
+                    <span style={{ fontSize: '2rem', fontWeight: 700, color: 'var(--color-primary)' }}>#{activeWaitlist.position}</span>
                   </div>
-               ))}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', textAlign: 'center' }}>
+                    <div style={{ background: 'var(--color-surface)', padding: '1rem', borderRadius: '8px' }}>
+                      <div style={{ fontSize: '2rem', fontWeight: 700 }}>{Math.max(0, activeWaitlist.position - 1)}</div>
+                      <div style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>Parties Ahead</div>
+                    </div>
+                    <div style={{ background: 'var(--color-surface)', padding: '1rem', borderRadius: '8px' }}>
+                      <div style={{ fontSize: '2rem', fontWeight: 700 }}>{Math.max(0, (activeWaitlist.position - 1) * 15)}</div>
+                      <div style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>Est. Mins Left</div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          )}
 
-        <div className="booking-card animate-fade-in">
-          <div className="step-indicator">
-            {[1, 2, 3, 4].map(s => (
-              <div key={s} className={`step ${s === step ? 'active' : ''} ${s < step ? 'completed' : ''}`}>
-                {s < step ? '✓' : s}
+          {userReservations.length > 0 && (
+            <div className="booking-card animate-fade-in" style={{ marginBottom: '2rem' }}>
+              <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1rem', textAlign: 'center' }}>My Active Requests</h3>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                {userReservations.map(r => (
+                  <div key={r.id} style={{ padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px', borderLeft: r.status === 'confirmed' ? '4px solid var(--color-success)' : '4px solid var(--color-warning)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                      <strong style={{ fontFamily: 'monospace' }}>{r.bookingRef}</strong>
+                      <span className={`badge ${r.status === 'confirmed' ? 'badge-success' : 'badge-warning'}`}>{r.status.toUpperCase()}</span>
+                    </div>
+                    <div style={{ fontSize: '0.9rem', marginBottom: '1rem' }}>
+                      {r.date} at {r.time} • {r.partySize} Guests
+                    </div>
+                    <button className="btn btn-outline" style={{ width: '100%', borderColor: 'var(--color-error)', color: 'var(--color-error)' }} onClick={() => handleCancelReservation(r.id)}>
+                      Cancel Reservation
+                    </button>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            </div>
+          )}
 
-          {renderStep()}
+          <div className="booking-card animate-fade-in">
+            <div className="step-indicator">
+              {[1, 2, 3, 4].map(s => (
+                <div key={s} className={`step ${s === step ? 'active' : ''} ${s < step ? 'completed' : ''}`}>
+                  {s < step ? '✓' : s}
+                </div>
+              ))}
+            </div>
 
-          <div className="nav-buttons">
-            {step > 1 ? (
-              <button className="btn btn-outline" onClick={handleBack} disabled={loading}>Back</button>
-            ) : <div></div>}
-            
-            {step < 4 ? (
-              <button className="btn btn-primary" onClick={handleNext} disabled={isNextDisabled()}>Continue</button>
-            ) : (
-              <button className="btn btn-primary" onClick={handleBook} disabled={loading}>
-                {loading ? 'Processing...' : `Submit Request`}
-              </button>
-            )}
+            {renderStep()}
+
+            <div className="nav-buttons">
+              {step > 1 ? (
+                <button className="btn btn-outline" onClick={handleBack} disabled={loading}>Back</button>
+              ) : <div></div>}
+
+              {step < 4 ? (
+                <button className="btn btn-primary" onClick={handleNext} disabled={isNextDisabled()}>Continue</button>
+              ) : (
+                <button className="btn btn-primary" onClick={handleBook} disabled={loading}>
+                  {loading ? 'Processing...' : `Submit Request`}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

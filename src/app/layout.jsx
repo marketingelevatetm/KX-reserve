@@ -8,8 +8,8 @@ import '../styles/Navbar.css';
 import Navbar from '../components/Navbar';
 
 export const metadata = {
-  title: 'KarachiXpress Reserve',
-  description: 'Restaurant Reservation & Waitlist Management System',
+  title: 'The Karachi Table',
+  description: 'Reserve Your Feast with KarachiXpress',
 };
 
 export default function RootLayout({ children }) {
@@ -17,9 +17,6 @@ export default function RootLayout({ children }) {
     <html lang="en">
       <head>
         <link rel="icon" type="image/webp" href="/logo.webp" />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
       </head>
       <body>
         <div id="root-layout">

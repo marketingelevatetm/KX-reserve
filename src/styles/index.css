@@ -1,15 +1,37 @@
+@font-face {
+  font-family: 'The Killer Way';
+  src: url('/fonts/The Killer Way Font/TheKillerWay.otf') format('opentype');
+  font-weight: normal;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: 'Moula';
+  src: url('/fonts/moula/Web-TT/Moula-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: 'Moula';
+  src: url('/fonts/moula/Web-TT/Moula-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+}
+
 :root {
   /* KarachiXpress Brand Palette */
-  --color-primary: #8a151b; /* Deep Red */
-  --color-primary-light: #b01b22;
-  --color-primary-dark: #640f13;
+  --color-primary: #ff4106; /* Orange Red */
+  --color-primary-light: #ff6a3b;
+  --color-primary-dark: #cc3405;
   
-  --color-secondary: #d4af37; /* Gold */
-  --color-secondary-light: #e6c863;
-  --color-secondary-dark: #b39227;
+  --color-secondary: #000000;
+  --color-secondary-light: #333333;
+  --color-secondary-dark: #1a1a1a;
   
-  --color-background: #ffffff;
-  --color-surface: #f8f9fa;
+  /* Light Mode Base Defaults */
+  --color-background: #f8f9fa;
+  --color-surface: #ffffff;
   --color-surface-hover: #f1f3f5;
   
   --color-text: #212529;
@@ -30,7 +52,8 @@
   --glass-blur: 12px;
   
   /* Typography */
-  --font-system: 'Outfit', system-ui, -apple-system, sans-serif;
+  --font-system: 'Moula', system-ui, -apple-system, sans-serif;
+  --font-display: 'The Killer Way', cursive;
   
   /* Radii */
   --radius-sm: 0.375rem;
@@ -45,18 +68,22 @@
   --transition-slow: 350ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* Dark Mode Tokens (Admin Dashboard primarily, or if user prefers) */
 [data-theme="dark"] {
-  --color-background: #0b0f19;
-  --color-surface: #151a28;
-  --color-surface-hover: #1e2436;
+  --color-background: #161616; /* Dark Gray */
+  --color-surface: #1e1e1e;
+  --color-surface-hover: #2a2a2a;
   
-  --color-text: #f8f9fa;
-  --color-text-muted: #adb5bd;
-  --color-border: #2b3040;
-  
-  --glass-bg: rgba(21, 26, 40, 0.75);
+  --color-text: #ffffff;
+  --color-text-muted: #a0a0a0;
+  --color-border: #333333;
+  --color-secondary: #ffffff;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.5), 0 2px 4px -1px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -2px rgba(0, 0, 0, 0.4);
+  --glass-bg: rgba(30, 30, 30, 0.85);
+  --glass-border: rgba(255, 255, 255, 0.1);
 }
+
 
 * {
   margin: 0;
@@ -92,11 +119,12 @@ body {
 }
 
 .title-primary {
-  font-size: 2rem;
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: 2.5rem;
+  font-weight: normal;
   color: var(--color-primary);
   margin-bottom: 0.5rem;
-  letter-spacing: -0.02em;
+  letter-spacing: 1px;
 }
 
 .gradient-text-gold {
