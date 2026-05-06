@@ -5,6 +5,8 @@ import {
   onAuthStateChanged, 
   signOut 
 } from 'firebase/auth';
+import { initializeApp } from 'firebase/app';
+import { getAuth as getSecondaryAuth, createUserWithEmailAndPassword as createSecondaryUser } from 'firebase/auth';
 import { 
   collection, 
   addDoc, 
@@ -18,11 +20,12 @@ import {
   writeBatch,
   getDoc,
   updateDoc,
-  deleteDoc
+  deleteDoc,
+  setDoc
 } from 'firebase/firestore';
-import { auth, db } from '../../firebase';
+import { auth, db, firebaseConfig } from '../../firebase';
 import { 
-  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star
+  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building
 } from 'lucide-react';
 
 export default function AdminDashboard() {
@@ -40,7 +43,7 @@ export default function AdminDashboard() {
           const adminSnap = await getDoc(doc(db, 'admins', u.uid));
           if (adminSnap.exists()) {
             const data = adminSnap.data();
-            setUser(Object.assign(u, { role: data.role || 'staff' }));
+            setUser(Object.assign(u, { role: data.role || 'staff', franchiseId: data.franchiseId }));
           } else {
             // No admin document found, deny access
             await signOut(auth);
@@ -108,12 +111,14 @@ export default function AdminDashboard() {
   }
 
   const renderContent = () => {
+    const fId = user?.franchiseId || 'all';
     switch (activeTab) {
-      case 'waitlist': return <WaitlistTab />;
-      case 'reservations': return <ReservationsTab />;
-      case 'slots': return <SlotsTab />;
+      case 'franchises': return <FranchisesTab />;
+      case 'waitlist': return <WaitlistTab userFranchiseId={fId} />;
+      case 'reservations': return <ReservationsTab userFranchiseId={fId} />;
+      case 'slots': return <SlotsTab userFranchiseId={fId} />;
       case 'reporting': return <PlaceholderTab title="Reporting & Analytics" desc="View daily summaries and returning guest ratio." icon={<BarChart3 size={48} opacity={0.2}/>} />;
-      case 'settings': return <PlaceholderTab title="System Settings" desc="Configure SMS templates, Twilio hooks and Stripe." icon={<Settings size={48} opacity={0.2}/>} />;
+      case 'settings': return <SettingsTab userFranchiseId={fId} />;
       default: return null;
     }
   };
@@ -129,6 +134,9 @@ export default function AdminDashboard() {
           <span className="badge badge-warning" style={{marginTop: '0.5rem'}}>{user.role?.toUpperCase()}</span>
         </div>
         <nav className="admin-nav">
+          {user.role === 'super_admin' && (
+            <button className={`admin-nav-item ${activeTab==='franchises'?'active':''}`} onClick={()=>setActiveTab('franchises')}><Building size={20}/> Franchises & Staff</button>
+          )}
           <button className={`admin-nav-item ${activeTab==='reservations'?'active':''}`} onClick={()=>setActiveTab('reservations')}><CalendarDays size={20}/> Reservations</button>
           <button className={`admin-nav-item ${activeTab==='waitlist'?'active':''}`} onClick={()=>setActiveTab('waitlist')}><List size={20}/> Waitlist Overview</button>
           <button className={`admin-nav-item ${activeTab==='slots'?'active':''}`} onClick={()=>setActiveTab('slots')}><Layers size={20}/> Table Config</button>
@@ -148,40 +156,89 @@ export default function AdminDashboard() {
   );
 }
 
-function WaitlistTab() {
-  const [waitlist, setWaitlist] = useState({ small: [], large: [] });
-  const [newParty, setNewParty] = useState({ name: '', phone: '', email: '', bracket: 'small', partySize: 2 });
+function WaitlistTab({ userFranchiseId }) {
+  const [waitlist, setWaitlist] = useState({});
+  const [historyList, setHistoryList] = useState([]);
+  const [franchises, setFranchises] = useState([]);
+  const [viewHistory, setViewHistory] = useState(false);
+  const [newParty, setNewParty] = useState({ name: '', phone: '', email: '', bracket: 'small', partySize: 2, estWaitTimeMins: 15, franchiseId: '' });
+  const [activeBrackets, setActiveBrackets] = useState([]);
 
   useEffect(() => {
+    if (userFranchiseId === 'all') {
+      const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
+        setFranchises(snap.docs.map(d => ({id: d.id, name: d.data().name})));
+      });
+    }
+
     const q = query(collection(db, 'waitlist'));
     const unsub = onSnapshot(q, (snap) => {
-      const small = [];
-      const large = [];
+      const grouped = {};
+      const historyArr = [];
       snap.forEach(doc => {
         const d = { id: doc.id, ...doc.data() };
+        if (userFranchiseId !== 'all' && d.franchiseId !== userFranchiseId) return;
+        
         if (['waiting', 'ready'].includes(d.status)) {
-          if (d.bracket === 'small') small.push(d);
-          else large.push(d);
+          const bId = d.bracket || 'small';
+          if (!grouped[bId]) grouped[bId] = [];
+          grouped[bId].push(d);
+        } else {
+          historyArr.push(d);
         }
       });
-      small.sort((a,b) => a.position - b.position);
-      large.sort((a,b) => a.position - b.position);
-      setWaitlist({ small, large });
+      
+      for(let key in grouped) {
+         grouped[key].sort((a,b) => a.position - b.position);
+      }
+      historyArr.sort((a,b) => b.timestamp - a.timestamp);
+      setWaitlist(grouped);
+      setHistoryList(historyArr);
     });
     return () => unsub();
   }, []);
 
+  useEffect(() => {
+    const targetFid = userFranchiseId === 'all' ? newParty.franchiseId : userFranchiseId;
+    if (!targetFid) {
+       setActiveBrackets([
+         { id: 'small', name: 'Small Groups', minSize: 2, maxSize: 5 },
+         { id: 'large', name: 'Large Groups', minSize: 5, maxSize: 10 }
+       ]);
+       return;
+    }
+    const unsub = onSnapshot(doc(db, 'franchises', targetFid), docSnap => {
+       if (docSnap.exists()) {
+          const brackets = docSnap.data().partyBrackets || [
+            { id: 'small', name: 'Small Groups', minSize: 2, maxSize: 5 },
+            { id: 'large', name: 'Large Groups', minSize: 5, maxSize: 10 }
+          ];
+          setActiveBrackets(brackets);
+       }
+    });
+    return () => unsub();
+  }, [newParty.franchiseId, userFranchiseId]);
+
   const handleAdd = async (e) => {
     e.preventDefault();
-    const position = waitlist[newParty.bracket].length + 1;
+    if (userFranchiseId === 'all' && !newParty.franchiseId) return alert('Select target branch');
+
+    // Ensure accurate bracket binding
+    const s = parseInt(newParty.partySize);
+    const matchingBracket = activeBrackets.find(b => s >= Number(b.minSize) && s <= Number(b.maxSize)) || activeBrackets[0];
+    const targetBracketId = matchingBracket ? matchingBracket.id : 'small';
+
+    const position = (waitlist[targetBracketId] || []).length + 1;
     try {
       await addDoc(collection(db, 'waitlist'), {
         ...newParty,
+        bracket: targetBracketId,
         position,
         status: 'waiting',
+        franchiseId: userFranchiseId === 'all' ? newParty.franchiseId : userFranchiseId,
         timestamp: serverTimestamp()
       });
-      setNewParty({ name: '', phone: '', email: '', bracket: 'small', partySize: 2 });
+      setNewParty({ name: '', phone: '', email: '', bracket: targetBracketId, partySize: 2, estWaitTimeMins: 15, franchiseId: newParty.franchiseId });
     } catch(err) {
       console.error(err);
       alert('Error adding to waitlist. Setup Firebase correctly.');
@@ -232,7 +289,10 @@ function WaitlistTab() {
           {items.map(p => (
             <tr key={p.id}>
               <td><strong style={{fontSize: '1.2rem'}}>#{p.position}</strong></td>
-              <td style={{fontWeight: 600}}>{p.name}</td>
+              <td style={{fontWeight: 600}}>
+                {p.name}
+                {userFranchiseId === 'all' && <div style={{fontSize:'0.75rem', color:'var(--color-primary)', marginTop: '0.2rem'}}>📍 {franchises.find(f => f.id === p.franchiseId)?.name || (p.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>}
+              </td>
               <td>{p.partySize} Guests</td>
               <td>{p.phone}</td>
               <td>
@@ -257,62 +317,130 @@ function WaitlistTab() {
     <div>
       <div className="dashboard-header">
         <h1 className="dashboard-title">Waitlist Management</h1>
-        <div style={{display:'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--color-text-muted)'}}><Clock size={20}/> Live Updates Active</div>
+        <div style={{display:'flex', alignItems: 'center', gap: '1rem'}}>
+          <button className={`btn ${!viewHistory ? 'btn-primary' : 'btn-outline'}`} onClick={()=>setViewHistory(false)}>Active Queue</button>
+          <button className={`btn ${viewHistory ? 'btn-primary' : 'btn-outline'}`} onClick={()=>setViewHistory(true)}>Backend History</button>
+        </div>
       </div>
       
-      <form className="add-panel" onSubmit={handleAdd} style={{gridTemplateColumns: '1fr 1fr 1fr 1fr auto'}}>
-        <div className="form-group" style={{margin: 0}}>
+      {!viewHistory ? (
+      <>
+      <form className="add-panel" onSubmit={handleAdd} style={{display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'end'}}>
+        <div className="form-group" style={{margin: 0, flex: '1 1 150px'}}>
           <label className="form-label">Customer Name</label>
           <input type="text" required className="form-control" value={newParty.name} onChange={e=>setNewParty({...newParty, name:e.target.value})} placeholder="Walk-in Name" />
         </div>
-        <div className="form-group" style={{margin: 0}}>
+        <div className="form-group" style={{margin: 0, flex: '1 1 150px'}}>
           <label className="form-label">Phone Num</label>
           <input type="tel" required className="form-control" value={newParty.phone} onChange={e=>setNewParty({...newParty, phone:e.target.value})} placeholder="+1..." />
         </div>
-        <div className="form-group" style={{margin: 0}}>
-          <label className="form-label">Email (Optional)</label>
-          <input type="email" className="form-control" value={newParty.email} onChange={e=>setNewParty({...newParty, email:e.target.value})} placeholder="For Tracking" />
+        
+        {userFranchiseId === 'all' && (
+        <div className="form-group" style={{margin: 0, flex: '1 1 150px'}}>
+          <label className="form-label">Branch Assign</label>
+          <select className="form-control" value={newParty.franchiseId} onChange={e=>setNewParty({...newParty, franchiseId: e.target.value})}>
+            <option value="">Select Branch...</option>
+            {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </select>
         </div>
-        <div className="form-group" style={{margin: 0}}>
+        )}
+
+        <div className="form-group" style={{margin: 0, flex: '1 1 150px'}}>
+          <label className="form-label">Wait Time</label>
+          <select className="form-control" value={newParty.estWaitTimeMins} onChange={e=>setNewParty({...newParty, estWaitTimeMins: parseInt(e.target.value)})}>
+            <option value={15}>15 mins</option>
+            <option value={30}>30 mins</option>
+            <option value={45}>45 mins</option>
+            <option value={60}>60 mins</option>
+            <option value={90}>1 hr 30m</option>
+            <option value={120}>2 hours</option>
+          </select>
+        </div>
+        <div className="form-group" style={{margin: 0, flex: '1 1 150px'}}>
           <label className="form-label">Group Size</label>
           <select className="form-control" value={newParty.partySize} onChange={e=>{
             const s = parseInt(e.target.value);
-            setNewParty({...newParty, partySize: s, bracket: s <= 5 ? 'small' : 'large'});
+            const matchingBracket = activeBrackets.find(b => s >= b.minSize && s <= b.maxSize) || activeBrackets[0];
+            setNewParty({...newParty, partySize: s, bracket: matchingBracket ? matchingBracket.id : 'small'});
           }}>
-            {[2,3,4,5,6,7,8,9,10].map(s=><option key={s} value={s}>{s} People</option>)}
+            {Array.from({length: 19}, (_, i) => i + 2).map(s=><option key={s} value={s}>{s} People</option>)}
           </select>
         </div>
-        <button type="submit" className="btn btn-primary">Add Walk-in</button>
+        <button type="submit" className="btn btn-primary" style={{height: 'fit-content'}}>Add Walk-in</button>
       </form>
 
-      <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2rem'}}>
-        <div>
-          <h3 className="title-primary" style={{fontSize: '1.25rem', marginBottom: '1rem'}}>Small Group Queue (2-5)</h3>
-          {renderTable(waitlist.small)}
-        </div>
-        <div>
-          <h3 className="title-primary" style={{fontSize: '1.25rem', marginBottom: '1rem'}}>Large Group Queue (5-10)</h3>
-          {renderTable(waitlist.large)}
-        </div>
+      <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: '2rem'}}>
+        {activeBrackets.map(b => (
+          <div key={b.id}>
+            <h3 className="title-primary" style={{fontSize: '1.25rem', marginBottom: '1rem'}}>{b.name} ({b.minSize}-{b.maxSize})</h3>
+            {renderTable(waitlist[b.id] || [])}
+          </div>
+        ))}
       </div>
+      </>
+      ) : (
+        <div>
+          <h3 className="title-primary" style={{fontSize: '1.25rem', marginBottom: '1rem'}}>Historical Metrics</h3>
+          <div className="data-table-container">
+            <table className="data-table">
+              <thead><tr><th>Name</th><th>Party</th><th>Committed Wait</th><th>Actual Duration</th><th>Final Status</th></tr></thead>
+              <tbody>
+                {historyList.map(h => {
+                  let start = h.timestamp?.toMillis ? h.timestamp.toMillis() : Date.now();
+                  let end = h.statusUpdatedAt?.toMillis ? h.statusUpdatedAt.toMillis() : Date.now();
+                  let diffMins = Math.floor((end - start) / 60000);
+                  return (
+                    <tr key={h.id}>
+                      <td style={{fontWeight: 600}}>
+                        {h.name}
+                        {userFranchiseId === 'all' && <div style={{fontSize:'0.75rem', color:'var(--color-primary)'}}>{franchises.find(f => f.id === h.franchiseId)?.name || (h.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>}
+                      </td>
+                      <td>{h.partySize}</td>
+                      <td>{h.estWaitTimeMins || 15} mins</td>
+                      <td><strong>{diffMins} mins</strong></td>
+                      <td><span className={`badge ${h.status === 'seated' ? 'badge-success' : 'badge-error'}`}>{h.status}</span></td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function ReservationsTab() {
+function ReservationsTab({ userFranchiseId }) {
   const [reservations, setReservations] = useState([]);
   const [returningIds, setReturningIds] = useState(new Set());
+  const [franchises, setFranchises] = useState([]);
+  const [myFranchiseDoc, setMyFranchiseDoc] = useState(null);
   
   // Modal state
   const [acceptTarget, setAcceptTarget] = useState(null);
   const [tableAssigned, setTableAssigned] = useState('');
 
   useEffect(() => {
+    if (userFranchiseId === 'all') {
+      const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
+        setFranchises(snap.docs.map(d => ({id: d.id, name: d.data().name})));
+      });
+    } else {
+      const unsubMyF = onSnapshot(doc(db, 'franchises', userFranchiseId), snap => {
+        if (snap.exists()) setMyFranchiseDoc({ id: snap.id, ...snap.data() });
+      });
+    }
+
     // 1. Snapshot reservations sorted by timestamp
     const q = query(collection(db, 'reservations'), orderBy('timestamp', 'desc'));
     const unsub = onSnapshot(q, (snap) => {
       const arr = [];
-      snap.forEach(doc => arr.push({ id: doc.id, ...doc.data() }));
+      snap.forEach(doc => {
+        const d = { id: doc.id, ...doc.data() };
+        if (userFranchiseId !== 'all' && d.franchiseId !== userFranchiseId) return;
+        arr.push(d);
+      });
       setReservations(arr);
     });
 
@@ -324,7 +452,9 @@ function ReservationsTab() {
         const docsSnap = await getDocs(retQ);
         const userCounts = {};
         docsSnap.forEach(d => {
-           let uid = d.data().userId;
+           const data = d.data();
+           if (userFranchiseId !== 'all' && data.franchiseId !== userFranchiseId) return;
+           let uid = data.userId;
            userCounts[uid] = (userCounts[uid] || 0) + 1;
         });
         const returningSet = new Set(Object.keys(userCounts).filter(k => userCounts[k] >= 1));
@@ -374,10 +504,29 @@ function ReservationsTab() {
     }
   }
 
+  const toggleAutoAccept = async () => {
+    if (!myFranchiseDoc) return;
+    try {
+      await updateDoc(doc(db, 'franchises', myFranchiseDoc.id), {
+        autoAcceptReservations: !myFranchiseDoc.autoAcceptReservations
+      });
+    } catch(err) {
+      console.error(err);
+    }
+  };
+
   return (
     <div>
-      <div className="dashboard-header">
+      <div className="dashboard-header" style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
         <h1 className="dashboard-title">Reservation Requests</h1>
+        {myFranchiseDoc && (
+          <div style={{display: 'flex', alignItems: 'center', gap: '0.5rem'}}>
+            <span style={{fontWeight: 600, color: 'var(--color-text-muted)'}}>Auto-Accept Reservations:</span>
+            <button onClick={toggleAutoAccept} className={`btn ${myFranchiseDoc.autoAcceptReservations ? 'btn-primary' : 'btn-outline'}`} style={{padding: '0.4rem 1rem'}}>
+              {myFranchiseDoc.autoAcceptReservations ? 'ON' : 'OFF'}
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="data-table-container relative">
@@ -404,6 +553,7 @@ function ReservationsTab() {
                       {r.name}
                       {returning && <Star size={14} color="var(--color-secondary)" fill="var(--color-secondary)" title="Returning Customer"/>}
                     </div>
+                    {userFranchiseId === 'all' && <div style={{fontSize: '0.75rem', color: 'var(--color-primary)'}}>📍 {franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>}
                     <div style={{fontSize: '0.8rem', color: 'var(--color-text-muted)'}}>{r.email}</div>
                   </td>
                   <td>
@@ -462,15 +612,27 @@ function ReservationsTab() {
   );
 }
 
-function SlotsTab() {
+function SlotsTab({ userFranchiseId }) {
   const [slots, setSlots] = useState([]);
-  const [newSlot, setNewSlot] = useState({ date: new Date().toISOString().split('T')[0], time: '17:00', capSmall: 5, capLarge: 5 });
+  const [franchises, setFranchises] = useState([]);
+  const [newSlot, setNewSlot] = useState({ date: new Date().toISOString().split('T')[0], startTime: '09:00', endTime: '18:00', capacities: {}, franchiseId: '' });
+  const [activeBrackets, setActiveBrackets] = useState([]);
 
   useEffect(() => {
+    if (userFranchiseId === 'all') {
+      const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
+        setFranchises(snap.docs.map(d => ({id: d.id, ...d.data()})));
+      });
+    }
+
     const q = query(collection(db, 'slots'));
     const unsub = onSnapshot(q, (snap) => {
       const arr = [];
-      snap.forEach(doc => arr.push({ id: doc.id, ...doc.data() }));
+      snap.forEach(doc => {
+        const d = { id: doc.id, ...doc.data() };
+        if (userFranchiseId !== 'all' && d.franchiseId !== userFranchiseId) return;
+        arr.push(d);
+      });
       // Sort locally: date then time
       arr.sort((a,b) => {
         if(a.date !== b.date) return a.date > b.date ? 1 : -1;
@@ -481,17 +643,66 @@ function SlotsTab() {
     return () => unsub();
   }, []);
 
-  const handleAdd = async (e) => {
+  useEffect(() => {
+    const targetFid = userFranchiseId === 'all' ? newSlot.franchiseId : userFranchiseId;
+    if (!targetFid) {
+       setActiveBrackets([]);
+       return;
+    }
+    const unsub = onSnapshot(doc(db, 'franchises', targetFid), docSnap => {
+       if (docSnap.exists()) {
+          const brackets = docSnap.data().partyBrackets || [];
+          setActiveBrackets(brackets);
+          const initCap = {};
+          brackets.forEach(b => initCap[b.id] = newSlot.capacities[b.id] || 5);
+          setNewSlot(prev => ({...prev, capacities: initCap}));
+       }
+    });
+    return () => unsub();
+  }, [newSlot.franchiseId, userFranchiseId]);
+
+  const handleBulkAdd = async (e) => {
     e.preventDefault();
+    if (!newSlot.date || !newSlot.startTime || !newSlot.endTime) return alert("Fill all fields");
+    if (userFranchiseId === 'all' && !newSlot.franchiseId) return alert("Select a target branch for these slots!");
+
+    const [startH, startM] = newSlot.startTime.split(':').map(Number);
+    const [endH, endM] = newSlot.endTime.split(':').map(Number);
+    let currentMins = startH * 60 + startM;
+    const finalMins = endH * 60 + endM;
+
+    if (currentMins >= finalMins) return alert("End time must be after Start time");
+
     try {
-      await addDoc(collection(db, 'slots'), {
-        date: newSlot.date,
-        time: newSlot.time,
-        capSmall: parseInt(newSlot.capSmall),
-        capLarge: parseInt(newSlot.capLarge)
+      const batchList = [];
+      while (currentMins < finalMins) {
+        const h = Math.floor(currentMins / 60).toString().padStart(2, '0');
+        const m = (currentMins % 60).toString().padStart(2, '0');
+        
+        const processedCaps = {};
+        for(const bId in newSlot.capacities) {
+            processedCaps[bId] = parseInt(newSlot.capacities[bId] || 0);
+        }
+
+        batchList.push({
+          date: newSlot.date,
+          time: `${h}:${m}`,
+          capacities: processedCaps,
+          franchiseId: userFranchiseId === 'all' ? newSlot.franchiseId : userFranchiseId
+        });
+        currentMins += 90;
+      }
+      
+      const batch = writeBatch(db);
+      batchList.forEach(slotData => {
+         const ref = doc(collection(db, 'slots'));
+         batch.set(ref, slotData);
       });
-    } catch(err) {
+      await batch.commit();
+
+    } catch (err) {
       console.error(err);
+      alert('Error saving bulk slots: ' + err.message);
     }
   };
 
@@ -510,24 +721,37 @@ function SlotsTab() {
         <div style={{color: 'var(--color-text-muted)'}}>Manage Table Availabilities</div>
       </div>
       
-      <form className="add-panel" onSubmit={handleAdd} style={{gridTemplateColumns: '1fr 1fr 1fr 1fr auto'}}>
+      <form className="add-panel" onSubmit={handleBulkAdd} style={{display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'end'}}>
         <div className="form-group" style={{margin: 0}}>
           <label className="form-label">Date</label>
           <input type="date" required className="form-control" value={newSlot.date} onChange={e=>setNewSlot({...newSlot, date:e.target.value})} />
         </div>
         <div className="form-group" style={{margin: 0}}>
-          <label className="form-label">Time</label>
-          <input type="time" required className="form-control" value={newSlot.time} onChange={e=>setNewSlot({...newSlot, time:e.target.value})} />
+          <label className="form-label">Start Time</label>
+          <input type="time" required className="form-control" value={newSlot.startTime} onChange={e=>setNewSlot({...newSlot, startTime:e.target.value})} />
         </div>
         <div className="form-group" style={{margin: 0}}>
-          <label className="form-label">Small Group Cap (2-5)</label>
-          <input type="number" min="0" required className="form-control" value={newSlot.capSmall} onChange={e=>setNewSlot({...newSlot, capSmall:e.target.value})} />
+          <label className="form-label">End Time</label>
+          <input type="time" required className="form-control" value={newSlot.endTime} onChange={e=>setNewSlot({...newSlot, endTime:e.target.value})} />
         </div>
-        <div className="form-group" style={{margin: 0}}>
-          <label className="form-label">Large Group Cap (5-10)</label>
-          <input type="number" min="0" required className="form-control" value={newSlot.capLarge} onChange={e=>setNewSlot({...newSlot, capLarge:e.target.value})} />
-        </div>
-        <button type="submit" className="btn btn-primary">Create Slot</button>
+        {userFranchiseId === 'all' && (
+          <div className="form-group" style={{margin: 0}}>
+            <label className="form-label">Branch Assign</label>
+            <select className="form-control" value={newSlot.franchiseId} onChange={e=>setNewSlot({...newSlot, franchiseId: e.target.value})}>
+              <option value="">Select Branch...</option>
+              {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+            </select>
+          </div>
+        )}
+        {activeBrackets.length > 0 ? activeBrackets.map(b => (
+          <div className="form-group" style={{margin: 0, minWidth: '100px'}} key={b.id}>
+            <label className="form-label">{b.name} Cap</label>
+            <input type="number" min="0" required className="form-control" value={newSlot.capacities[b.id] || ''} onChange={e => setNewSlot(s => ({...s, capacities: {...s.capacities, [b.id]: e.target.value}}))} />
+          </div>
+        )) : (
+          <div style={{color: 'var(--color-warning)', paddingBottom: '0.5rem'}}>Select branch with active brackets.</div>
+        )}
+        <button type="submit" className="btn btn-primary" style={{height: 'fit-content'}}>Bulk Generate (90m)</button>
       </form>
 
       <div className="data-table-container">
@@ -536,26 +760,348 @@ function SlotsTab() {
             <tr>
               <th>Date</th>
               <th>Time</th>
-              <th>Small Tables (2-5)</th>
-              <th>Large Tables (5-10)</th>
+              {userFranchiseId === 'all' && <th>Branch</th>}
+              <th>Capacity Allocations</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
-            {slots.map(s => (
-              <tr key={s.id}>
-                <td><strong>{s.date}</strong></td>
-                <td>{s.time}</td>
-                <td>{s.capSmall} Tables</td>
-                <td>{s.capLarge} Tables</td>
-                <td>
-                  <button className="action-btn action-cancel" onClick={()=>removeSlot(s.id)}>Remove</button>
-                </td>
-              </tr>
-            ))}
-            {slots.length === 0 && <tr><td colSpan="5" style={{textAlign: 'center', color: 'var(--color-text-muted)'}}>No slots generated. Customers will have no booking options.</td></tr>}
+            {slots.map(s => {
+               const bName = franchises.find(f => f.id === s.franchiseId)?.name || s.franchiseId;
+               return (
+                 <tr key={s.id}>
+                   <td><strong>{s.date}</strong></td>
+                   <td>{s.time}</td>
+                   {userFranchiseId === 'all' && <td>{bName}</td>}
+                   <td>
+                     {s.capacities && Object.entries(s.capacities).map(([k,v]) => {
+                        const bracketName = activeBrackets.find(b => b.id === k)?.name || k.split('_')[1] || 'Group';
+                        return <div key={k}>{bracketName}: <strong>{v}</strong> Tables</div>
+                     })}
+                     {s.capSmall !== undefined && <div>Small: <strong>{s.capSmall}</strong> Tables</div>}
+                     {s.capLarge !== undefined && <div>Large: <strong>{s.capLarge}</strong> Tables</div>}
+                   </td>
+                   <td>
+                     <button className="action-btn action-cancel" onClick={()=>removeSlot(s.id)}>Remove</button>
+                   </td>
+                 </tr>
+               )
+             })}
+            {slots.length === 0 && <tr><td colSpan="6" style={{textAlign: 'center', color: 'var(--color-text-muted)'}}>No slots generated. Customers will have no booking options.</td></tr>}
           </tbody>
         </table>
+      </div>
+    </div>
+  );
+}
+
+function FranchisesTab() {
+  const [franchises, setFranchises] = useState([]);
+  const [staff, setStaff] = useState([]);
+  const [loading, setLoading] = useState(true);
+  
+  const [showAddFranchise, setShowAddFranchise] = useState(false);
+  const [newFranchise, setNewFranchise] = useState({ name: '', location: '', phone: '', email: '' });
+  
+  const [showAddStaff, setShowAddStaff] = useState(false);
+  const [newStaff, setNewStaff] = useState({ email: '', password: '', role: 'franchise_owner', franchiseId: '' });
+
+  useEffect(() => {
+    const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
+      setFranchises(snap.docs.map(d => ({id: d.id, ...d.data()})));
+      setLoading(false);
+    });
+    const unsubS = onSnapshot(collection(db, 'admins'), snap => {
+      setStaff(snap.docs.map(d => ({id: d.id, ...d.data()})));
+    });
+    return () => { unsubF(); unsubS(); };
+  }, []);
+
+  const handleSaveFranchise = async (e) => {
+    e.preventDefault();
+    if(!newFranchise.name) return;
+    try {
+      if (newFranchise.id) {
+        await updateDoc(doc(db, 'franchises', newFranchise.id), {
+          name: newFranchise.name,
+          location: newFranchise.location,
+          phone: newFranchise.phone || '',
+          email: newFranchise.email || ''
+        });
+      } else {
+        await addDoc(collection(db, 'franchises'), {
+          ...newFranchise,
+          createdAt: serverTimestamp()
+        });
+      }
+      setNewFranchise({name: '', location: '', phone: '', email: ''});
+      setShowAddFranchise(false);
+    } catch(err) {
+      console.error(err);
+      alert('Failed to save franchise');
+    }
+  };
+
+  const handleAddStaff = async (e) => {
+    e.preventDefault();
+    if(!newStaff.email || !newStaff.password || !newStaff.franchiseId) return alert('Fill all required fields');
+    
+    try {
+      // Create a secondary app to avoid logging out the super_admin
+      const secondaryApp = initializeApp(firebaseConfig, "SecondaryApp" + Math.random());
+      const secondaryAuth = getSecondaryAuth(secondaryApp);
+      
+      const userCred = await createSecondaryUser(secondaryAuth, newStaff.email, newStaff.password);
+      
+      await setDoc(doc(db, 'admins', userCred.user.uid), {
+        email: newStaff.email,
+        role: newStaff.role,
+        franchiseId: newStaff.franchiseId,
+        createdAt: serverTimestamp()
+      });
+      
+      // Cleanup auth instance
+      await secondaryAuth.signOut();
+      
+      setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseId: '' });
+      setShowAddStaff(false);
+      alert('Staff created successfully.');
+    } catch(err) {
+      console.error(err);
+      alert('Failed to add staff: ' + err.message);
+    }
+  };
+
+  if (loading) return <div>Loading...</div>;
+
+  return (
+    <div className="animate-fade-in">
+      <div className="dashboard-header">
+        <h2 className="dashboard-title">System Franchises</h2>
+        <div style={{display:'flex', gap:'1rem'}}>
+          <button className="btn btn-outline" onClick={() => setShowAddStaff(!showAddStaff)}>+ Add Staff</button>
+          <button className="btn btn-primary" onClick={() => {
+            setNewFranchise({name: '', location: '', phone: '', email: ''});
+            setShowAddFranchise(!showAddFranchise);
+          }}>+ Add Franchise</button>
+        </div>
+      </div>
+
+      {showAddFranchise && (
+        <div className="add-panel" style={{gridTemplateColumns: '1fr 1fr 1fr 1fr auto'}}>
+          <div className="form-group" style={{marginBottom: 0}}>
+            <label className="form-label">Branch Name</label>
+            <input type="text" className="form-control" placeholder="e.g. Clifton Branch" value={newFranchise.name} onChange={e=>setNewFranchise({...newFranchise, name: e.target.value})}/>
+          </div>
+          <div className="form-group" style={{marginBottom: 0}}>
+            <label className="form-label">Location/Address</label>
+            <input type="text" className="form-control" placeholder="e.g. Block 4, Clifton" value={newFranchise.location} onChange={e=>setNewFranchise({...newFranchise, location: e.target.value})}/>
+          </div>
+          <div className="form-group" style={{marginBottom: 0}}>
+            <label className="form-label">Contact Phone</label>
+            <input type="text" className="form-control" placeholder="e.g. 0300-123... " value={newFranchise.phone} onChange={e=>setNewFranchise({...newFranchise, phone: e.target.value})}/>
+          </div>
+          <div className="form-group" style={{marginBottom: 0}}>
+            <label className="form-label">Contact Email</label>
+            <input type="email" className="form-control" placeholder="e.g. info@kx.com" value={newFranchise.email} onChange={e=>setNewFranchise({...newFranchise, email: e.target.value})}/>
+          </div>
+          <button className="btn btn-primary" onClick={handleSaveFranchise}>{newFranchise.id ? 'Update Branch' : 'Save Branch'}</button>
+        </div>
+      )}
+
+      {showAddStaff && (
+        <div className="add-panel" style={{gridTemplateColumns: '1fr 1fr 1fr 1fr auto'}}>
+          <div className="form-group" style={{marginBottom: 0}}>
+            <label className="form-label">Staff Email</label>
+            <input type="email" className="form-control" value={newStaff.email} onChange={e=>setNewStaff({...newStaff, email: e.target.value})}/>
+          </div>
+          <div className="form-group" style={{marginBottom: 0}}>
+            <label className="form-label">Temp Password</label>
+            <input type="password" className="form-control" value={newStaff.password} onChange={e=>setNewStaff({...newStaff, password: e.target.value})}/>
+          </div>
+          <div className="form-group" style={{marginBottom: 0}}>
+            <label className="form-label">Role</label>
+            <select className="form-control" value={newStaff.role} onChange={e=>setNewStaff({...newStaff, role: e.target.value})}>
+              <option value="staff">Branch Staff</option>
+              <option value="franchise_owner">Franchise Owner</option>
+              <option value="super_admin">Super Admin</option>
+            </select>
+          </div>
+          <div className="form-group" style={{marginBottom: 0}}>
+            <label className="form-label">Assign Branch</label>
+            <select className="form-control" value={newStaff.franchiseId} onChange={e=>setNewStaff({...newStaff, franchiseId: e.target.value})}>
+              <option value="">Select Branch...</option>
+              <option value="all">Global (All Branches)</option>
+              {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+            </select>
+          </div>
+          <button className="btn btn-primary" onClick={handleAddStaff}>Create Auth</button>
+        </div>
+      )}
+
+      <div style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:'2rem'}}>
+        {/* Branches List */}
+        <div>
+           <h3 className="title-primary" style={{fontSize: '1.2rem', marginBottom: '1rem'}}>Active Branches ({franchises.length})</h3>
+           <div className="data-table-container" style={{overflowX: 'auto'}}>
+             <table className="data-table" style={{whiteSpace: 'nowrap'}}>
+               <thead><tr><th>Branch</th><th>Location</th><th>Phone</th><th>Email</th><th>Actions</th></tr></thead>
+               <tbody>
+                 {franchises.map(f => (
+                   <tr key={f.id}>
+                     <td style={{fontWeight: 600}}>{f.name}</td>
+                     <td>{f.location}</td>
+                     <td>{f.phone || '-'}</td>
+                     <td>{f.email || '-'}</td>
+                     <td>
+                        <button className="action-btn action-seat" style={{background: 'var(--color-primary)'}} onClick={() => {
+                           setNewFranchise(f);
+                           setShowAddFranchise(true);
+                           window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}>Edit</button>
+                     </td>
+                   </tr>
+                 ))}
+               </tbody>
+             </table>
+           </div>
+        </div>
+
+        {/* Staff List */}
+        <div>
+           <h3 className="title-primary" style={{fontSize: '1.2rem', marginBottom: '1rem'}}>System Access Directory</h3>
+           <div className="data-table-container">
+             <table className="data-table">
+               <thead><tr><th>Account</th><th>Role</th><th>Branch Access</th></tr></thead>
+               <tbody>
+                 {staff.map(s => {
+                   const branch = franchises.find(f => f.id === s.franchiseId);
+                   return (
+                     <tr key={s.id}>
+                       <td>{s.email}</td>
+                       <td><span className={`badge ${s.role === 'super_admin' ? 'badge-primary' : (s.role === 'franchise_owner' ? 'badge-success' : '')}`}>{s.role?.replace('_', ' ')}</span></td>
+                       <td>{branch ? branch.name : s.franchiseId}</td>
+                     </tr>
+                   );
+                 })}
+               </tbody>
+             </table>
+           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SettingsTab({ userFranchiseId }) {
+  const [franchises, setFranchises] = useState([]);
+  const [selectedBranchId, setSelectedBranchId] = useState(userFranchiseId === 'all' ? '' : userFranchiseId);
+  const [brackets, setBrackets] = useState([]);
+  
+  useEffect(() => {
+    if (userFranchiseId === 'all') {
+      const unsub = onSnapshot(collection(db, 'franchises'), snap => {
+        setFranchises(snap.docs.map(d => ({id: d.id, ...d.data()})));
+      });
+      return () => unsub();
+    }
+  }, [userFranchiseId]);
+
+  useEffect(() => {
+    if (!selectedBranchId && userFranchiseId === 'all') {
+      setBrackets([]);
+      return;
+    }
+    const branchToFetch = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
+    const unsub = onSnapshot(doc(db, 'franchises', branchToFetch), docSnap => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        setBrackets(data.partyBrackets || []);
+      }
+    });
+    return () => unsub();
+  }, [selectedBranchId, userFranchiseId]);
+
+  const saveBrackets = async () => {
+    try {
+      const target = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
+      await updateDoc(doc(db, 'franchises', target), {
+        partyBrackets: brackets
+      });
+      alert('Brackets saved successfully!');
+    } catch(err) {
+      console.error(err);
+      alert('Error saving brackets');
+    }
+  };
+
+  const addBracket = () => {
+    setBrackets([...brackets, { id: 'br_' + Date.now(), name: 'New Bracket', minSize: 1, maxSize: 5, advancePrice: 50 }]);
+  };
+
+  const updateBracket = (id, key, val) => {
+    setBrackets(brackets.map(b => b.id === id ? { ...b, [key]: key === 'name' ? val : Number(val) } : b));
+  };
+  
+  const removeBracket = (id) => {
+    setBrackets(brackets.filter(b => b.id !== id));
+  };
+
+  return (
+    <div>
+      <div className="dashboard-header">
+        <h1 className="dashboard-title">System Settings</h1>
+        <p style={{color: 'var(--color-text-muted)'}}>Manage Franchise Party Brackets and Pricing Engine.</p>
+      </div>
+
+      <div className="data-table-container relative" style={{padding: '2rem'}}>
+        {userFranchiseId === 'all' && (
+          <div style={{marginBottom: '2rem', maxWidth: '400px'}}>
+             <label className="form-label">Select Branch to Configure</label>
+             <select className="form-control" value={selectedBranchId} onChange={(e) => setSelectedBranchId(e.target.value)}>
+               <option value="">-- Select Branch --</option>
+               {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+             </select>
+          </div>
+        )}
+
+        {(selectedBranchId || userFranchiseId !== 'all') ? (
+          <div>
+            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem'}}>
+              <h3 className="title-primary" style={{fontSize: '1.2rem'}}>Party Size Brackets</h3>
+              <button className="btn btn-outline" onClick={addBracket}>+ Add Bracket</button>
+            </div>
+            
+            <div style={{display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '2rem'}}>
+              {brackets.map((b, i) => (
+                <div key={b.id} style={{display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr auto', gap: '1rem', alignItems: 'end', background: 'var(--color-surface)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--color-border)'}}>
+                  <div>
+                    <label className="form-label" style={{fontSize: '0.8rem'}}>Bracket Name</label>
+                    <input type="text" className="form-control" value={b.name} onChange={e => updateBracket(b.id, 'name', e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{fontSize: '0.8rem'}}>Min Size</label>
+                    <input type="number" className="form-control" value={b.minSize} onChange={e => updateBracket(b.id, 'minSize', e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{fontSize: '0.8rem'}}>Max Size</label>
+                    <input type="number" className="form-control" value={b.maxSize} onChange={e => updateBracket(b.id, 'maxSize', e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{fontSize: '0.8rem'}}>Advance ($)</label>
+                    <input type="number" className="form-control" value={b.advancePrice} onChange={e => updateBracket(b.id, 'advancePrice', e.target.value)} />
+                  </div>
+                  <button className="btn btn-outline" style={{borderColor: 'var(--color-error)', color: 'var(--color-error)'}} onClick={() => removeBracket(b.id)}>Remove</button>
+                </div>
+              ))}
+              {brackets.length === 0 && <p style={{color: 'var(--color-text-muted)'}}>No brackets defined. Please add one.</p>}
+            </div>
+
+            <button className="btn btn-primary" onClick={saveBrackets} style={{width: '100%', maxWidth: '200px'}}>Save Configuration</button>
+          </div>
+        ) : (
+          <p style={{color: 'var(--color-text-muted)'}}>Please select a branch to configure brackets.</p>
+        )}
       </div>
     </div>
   );

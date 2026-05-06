@@ -26,18 +26,27 @@ export default function Home() {
   const [authError, setAuthError] = useState('');
 
   // Booking Flow State
-  const [step, setStep] = useState(1);
+  const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(false);
   const [activeWaitlist, setActiveWaitlist] = useState(null);
   const [availableSlots, setAvailableSlots] = useState([]);
   const [userReservations, setUserReservations] = useState([]);
+  const [franchises, setFranchises] = useState([]);
   const [formData, setFormData] = useState({
+    franchiseId: '',
     date: new Date().toISOString().split('T')[0],
     bracket: '',
     partySize: 2,
     time: '',
     phone: '',
   });
+
+  useEffect(() => {
+    const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
+      setFranchises(snap.docs.map(d => ({id: d.id, ...d.data()})));
+    });
+    return () => unsubF();
+  }, []);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
@@ -74,36 +83,72 @@ export default function Home() {
   }, [user]);
 
   useEffect(() => {
-    if (!formData.date || !formData.bracket) return;
+    if (!formData.bracket) return;
     const fetchSlots = async () => {
-      const slotSnap = await getDocs(query(collection(db, 'slots'), where('date', '==', formData.date)));
-      const resSnap = await getDocs(query(collection(db, 'reservations'), where('date', '==', formData.date)));
+      const todayStr = new Date().toISOString().split('T')[0];
+      const slotSnap = await getDocs(query(collection(db, 'slots'), where('date', '>=', todayStr)));
+      const resSnap = await getDocs(query(collection(db, 'reservations'), where('date', '>=', todayStr)));
 
       const daySlots = [];
-      slotSnap.forEach(doc => daySlots.push({ id: doc.id, ...doc.data() }));
+      slotSnap.forEach(doc => {
+        const d = doc.data();
+        if (d.franchiseId === formData.franchiseId || d.franchiseId === 'hq' || d.franchiseId === 'all' || !d.franchiseId) daySlots.push({ id: doc.id, ...d });
+      });
 
       const dayRes = [];
       resSnap.forEach(doc => {
         const d = doc.data();
-        if (d.status === 'confirmed') dayRes.push(d);
+        if (d.status === 'confirmed' && (d.franchiseId === formData.franchiseId || d.franchiseId === 'hq' || d.franchiseId === 'all' || !d.franchiseId)) dayRes.push(d);
       });
 
-      const finalOptions = [];
+      const groupedOptions = {};
+      const nowMs = Date.now();
+      
       daySlots.forEach(s => {
-        const cap = formData.bracket === 'small' ? s.capSmall : s.capLarge;
-        const booked = dayRes.filter(r => r.time === s.time && r.bracket === formData.bracket).length;
+        let cap = 0;
+        if (s.capacities && s.capacities[formData.bracket] !== undefined) {
+          cap = s.capacities[formData.bracket];
+        } else {
+          // Fallback legacy support
+          if (formData.bracket === 'small') cap = s.capSmall || 0;
+          else if (formData.bracket === 'large') cap = s.capLarge || 0;
+        }
 
-        if (cap - booked > 0) {
-          finalOptions.push(s.time);
+        const booked = dayRes.filter(r => r.time === s.time && r.date === s.date && r.bracket === formData.bracket).length;
+
+        // Time rule evaluation
+        const targetDateStr = `${s.date}T${s.time}:00`;
+        const targetMs = new Date(targetDateStr).getTime();
+        const diffHours = (targetMs - nowMs) / (1000 * 60 * 60);
+
+        if (cap - booked > 0 && diffHours >= 0) {
+          if (!groupedOptions[s.date]) groupedOptions[s.date] = [];
+          groupedOptions[s.date].push(s.time);
         }
       });
-      finalOptions.sort();
+
+      // Sort dates
+      const sortedDates = Object.keys(groupedOptions).sort();
+      const finalOptions = sortedDates.map(date => {
+         return {
+            date,
+            times: groupedOptions[date].sort()
+         };
+      });
+      
       setAvailableSlots(finalOptions);
     };
-    fetchSlots();
-  }, [formData.date, formData.bracket]);
+    if (formData.franchiseId) fetchSlots();
+  }, [formData.date, formData.bracket, formData.franchiseId]);
 
-  const handleCancelReservation = async (id) => {
+  const handleCancelReservation = async (id, targetDate, targetTime) => {
+    const targetMs = new Date(`${targetDate}T${targetTime}:00`).getTime();
+    const diffHours = (targetMs - Date.now()) / (1000 * 60 * 60);
+    
+    if (diffHours < 4) {
+      return alert("Sorry! Cancellations must occur at least 4 hours before the reserved time block dynamically representing structural constraints.");
+    }
+
     if (confirm('Are you sure you want to cancel this request?')) {
       try {
         await updateDoc(doc(db, 'reservations', id), { status: 'cancelled' });
@@ -132,12 +177,15 @@ export default function Home() {
   };
 
   const handleNext = () => setStep(s => Math.min(4, s + 1));
-  const handleBack = () => setStep(s => Math.max(1, s - 1));
+  const handleBack = () => setStep(s => Math.max(0, s - 1));
 
   const handleBook = async () => {
     setLoading(true);
     try {
       const bookingRef = `KX-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
+
+      const targetFranchise = franchises.find(f => f.id === formData.franchiseId);
+      const isAutoAccept = targetFranchise?.autoAcceptReservations || false;
 
       await addDoc(collection(db, 'reservations'), {
         ...formData,
@@ -145,7 +193,7 @@ export default function Home() {
         name: isLogin ? (user.displayName || user.email.split('@')[0]) : authName || user.email.split('@')[0],
         email: user.email,
         bookingRef,
-        status: 'pending', // Requires admin approval
+        status: isAutoAccept ? 'confirmed' : 'pending',
         paymentStatus: 'authorized', // Mock pre-authorization
         timestamp: serverTimestamp(),
       });
@@ -158,7 +206,7 @@ export default function Home() {
         name: user.email.split('@')[0]
       }).toString();
 
-      router.push(`/confirmation?${queryParams}&pending=true`);
+      router.push(`/confirmation?${queryParams}&pending=${!isAutoAccept}`);
     } catch (error) {
       console.error("Error booking reservation: ", error);
       alert("Error submitting request. Please check console.");
@@ -246,66 +294,98 @@ export default function Home() {
 
   const renderStep = () => {
     switch (step) {
-      case 1:
+      case 0:
+        return (
+          <div className="animate-fade-in">
+             <h3 className="title-primary" style={{fontSize: '1.5rem', marginBottom: '1.5rem'}}>Select Branch</h3>
+             {franchises.length === 0 ? <p style={{color:'var(--color-text-muted)'}}>Loading branches...</p> : (
+               <div style={{display:'grid', gap:'1rem'}}>
+                  {franchises.map(f => (
+                    <button key={f.id} className={`btn ${formData.franchiseId === f.id ? 'btn-primary' : 'btn-outline'}`} style={{textAlign:'left', padding:'1rem'}} onClick={()=>setFormData({...formData, franchiseId: f.id})}>
+                      <strong>{f.name}</strong><br/><small style={{opacity:0.8}}>{f.location}</small>
+                    </button>
+                  ))}
+               </div>
+             )}
+          </div>
+        );
+      case 1: {
+        const targetFranchise = franchises.find(f => f.id === formData.franchiseId);
+        const activeBrackets = targetFranchise?.partyBrackets || [
+          { id: 'small', name: 'Small Group', minSize: 2, maxSize: 5, advancePrice: null },
+          { id: 'large', name: 'Large Group', minSize: 5, maxSize: 10, advancePrice: null }
+        ];
+
+        const activeBracketObj = activeBrackets.find(b => b.id === formData.bracket) || activeBrackets[0];
+        const optionsArray = [];
+        if (activeBracketObj) {
+           for (let i = Number(activeBracketObj.minSize); i <= Number(activeBracketObj.maxSize); i++) {
+              optionsArray.push(i);
+           }
+        }
+
         return (
           <div className="animate-fade-in">
             <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Select Party Size</h3>
-            <div className="bracket-selector">
-              <div
-                className={`bracket-card ${formData.bracket === 'small' ? 'selected' : ''}`}
-                onClick={() => setFormData({ ...formData, bracket: 'small', partySize: 2 })}
-              >
-                <User size={32} color={formData.bracket === 'small' ? 'var(--color-primary)' : 'var(--color-text-muted)'} />
-                <div className="bracket-title">Small Group</div>
-                <div className="bracket-desc">2 - 5 people</div>
-              </div>
-              <div
-                className={`bracket-card ${formData.bracket === 'large' ? 'selected' : ''}`}
-                onClick={() => setFormData({ ...formData, bracket: 'large', partySize: 5 })}
-              >
-                <Users size={32} color={formData.bracket === 'large' ? 'var(--color-primary)' : 'var(--color-text-muted)'} />
-                <div className="bracket-title">Large Group</div>
-                <div className="bracket-desc">5 - 10 people</div>
-              </div>
+            <div className="bracket-selector" style={{display: 'flex', flexWrap: 'wrap', gap: '1rem'}}>
+              {activeBrackets.map(b => (
+                <div
+                  key={b.id}
+                  className={`bracket-card ${formData.bracket === b.id ? 'selected' : ''}`}
+                  onClick={() => setFormData({ ...formData, bracket: b.id, partySize: Number(b.minSize) })}
+                  style={{flex: '1 1 200px'}}
+                >
+                  <Users size={32} color={formData.bracket === b.id ? 'var(--color-primary)' : 'var(--color-text-muted)'} />
+                  <div className="bracket-title">{b.name}</div>
+                  <div className="bracket-desc">{b.minSize} - {b.maxSize} people</div>
+                </div>
+              ))}
             </div>
 
-            {formData.bracket && (
-              <div className="form-group">
+            {formData.bracket && activeBracketObj && (
+              <div className="form-group" style={{marginTop: '2rem'}}>
                 <label className="form-label">Exact Party Size</label>
                 <select
                   className="form-control"
                   value={formData.partySize}
                   onChange={(e) => setFormData({ ...formData, partySize: parseInt(e.target.value) })}
                 >
-                  {formData.bracket === 'small'
-                    ? [...Array(4)].map((_, i) => <option key={i} value={i + 2}>{i + 2}</option>)
-                    : [...Array(6)].map((_, i) => <option key={i} value={i + 5}>{i + 5}</option>)
-                  }
+                  {optionsArray.map(n => <option key={n} value={n}>{n} Guests</option>)}
                 </select>
               </div>
             )}
           </div>
         );
+      }
       case 2:
         return (
           <div className="animate-fade-in">
-            <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Date & Time</h3>
-            <label className="form-label">Select Date</label>
-            <input type="date" className="date-picker" value={formData.date} onChange={e => setFormData({ ...formData, date: e.target.value })} min={new Date().toISOString().split('T')[0]} />
-
-            <label className="form-label">Available Slots</label>
-            <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '1rem' }}>Note: Your request will be reviewed by our staff. Approvals block table inventory.</p>
-            <div className="time-slots">
-              {availableSlots.length > 0 ? availableSlots.map(t => (
-                <button
-                  key={t}
-                  className={`time-slot ${formData.time === t ? 'selected' : ''}`}
-                  onClick={() => setFormData({ ...formData, time: t })}
-                >
-                  {t}
-                </button>
+            <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Select Date & Time</h3>
+            <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '1.5rem' }}>Note: Your request will be reviewed by our staff. Approvals block table inventory.</p>
+            
+            <div style={{display: 'flex', flexDirection: 'column', gap: '1.5rem', maxHeight: '400px', overflowY: 'auto', paddingRight: '0.5rem'}}>
+              {availableSlots.length > 0 ? availableSlots.map(slotGroup => (
+                <div key={slotGroup.date} style={{background: 'var(--color-surface)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--color-border)'}}>
+                  <div style={{fontWeight: 700, marginBottom: '1rem', fontSize: '1.1rem', color: 'var(--color-primary)'}}>
+                    {new Date(slotGroup.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
+                  </div>
+                  <div className="time-slots">
+                    {slotGroup.times.map(t => {
+                      const isSelected = formData.date === slotGroup.date && formData.time === t;
+                      return (
+                        <button
+                          key={t}
+                          className={`time-slot ${isSelected ? 'selected' : ''}`}
+                          onClick={() => setFormData({ ...formData, date: slotGroup.date, time: t })}
+                        >
+                          {t}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               )) : (
-                <div style={{ color: 'var(--color-error)', width: '100%', textAlign: 'center', padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px' }}>No available tables for this date/size. Check waitlist.</div>
+                <div style={{ color: 'var(--color-text-muted)' }}>No upcoming slots available.</div>
               )}
             </div>
           </div>
@@ -324,10 +404,20 @@ export default function Home() {
             </div>
           </div>
         );
-      case 4:
+      case 4: {
+        const targetFranchise = franchises.find(f => f.id === formData.franchiseId);
+        const activeBrackets = targetFranchise?.partyBrackets || [];
+        const activeBracketObj = activeBrackets.find(b => b.id === formData.bracket) || null;
+        const showCustomAdvance = activeBracketObj && activeBracketObj.advancePrice;
+
         return (
           <div className="animate-fade-in">
             <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Review Request</h3>
+
+            <div style={{background: 'rgba(211, 47, 47, 0.1)', color: 'var(--color-error)', padding: '1rem', borderRadius: '8px', marginBottom: '1.5rem', border: '1px solid var(--color-error)'}}>
+              <strong style={{display: 'block', marginBottom: '0.5rem'}}>⚠️ IMPORTANT: STRICT 10-MIN GRACE PERIOD</strong>
+              Your table limits are secured strictly for <strong>90 Minutes</strong> maximum. If your party fails to arrive within the 10-minute grace window of your selected time, the entire reservation structurally cancels immediately and your hold deposit is forfeited! If your party is 6 or above, we charge a 15% gratuity.
+            </div>
 
             <div className="payment-box">
               <h4 style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Clock size={20} /> Reservation Request</h4>
@@ -336,8 +426,8 @@ export default function Home() {
               <div className="payment-row"><span>Guest Account:</span> <strong>{user.email}</strong></div>
 
               <div className="payment-total">
-                <span>Hold Deposit ($10/person):</span>
-                <span>${formData.partySize * 10} CAD</span>
+                <span>Hold Deposit {showCustomAdvance ? `(${activeBracketObj.name})` : `($10/person)`}:</span>
+                <span>${showCustomAdvance ? activeBracketObj.advancePrice : formData.partySize * 10} CAD</span>
               </div>
             </div>
 
@@ -351,13 +441,18 @@ export default function Home() {
               <div className="form-group">
                 <input type="text" className="form-control" placeholder="Card Number (Mock)" disabled defaultValue="**** **** **** 4242" />
               </div>
+              <button className="btn btn-primary" onClick={handleBook} disabled={loading} style={{ width: '100%', marginTop: '1rem' }}>
+                {loading ? 'Processing...' : 'Authorize & Submit Request'}
+              </button>
             </div>
           </div>
         );
+      }
     }
   };
 
   const isNextDisabled = () => {
+    if (step === 0) return !formData.franchiseId;
     if (step === 1) return !formData.bracket;
     if (step === 2) return !formData.time;
     if (step === 3) return !formData.phone;
@@ -379,7 +474,10 @@ export default function Home() {
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '1rem', borderBottom: '1px solid var(--color-border)' }}>
-                    <span style={{ fontSize: '1.1rem', fontWeight: 600 }}>Your Position</span>
+                    <div>
+                      <div style={{ fontSize: '1.1rem', fontWeight: 600 }}>Your Position</div>
+                      <div style={{ fontSize: '0.85rem', color: 'var(--color-primary)', marginTop: '0.2rem' }}>📍 {franchises.find(f => f.id === activeWaitlist.franchiseId)?.name || (activeWaitlist.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>
+                    </div>
                     <span style={{ fontSize: '2rem', fontWeight: 700, color: 'var(--color-primary)' }}>#{activeWaitlist.position}</span>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', textAlign: 'center' }}>
@@ -408,9 +506,10 @@ export default function Home() {
                       <span className={`badge ${r.status === 'confirmed' ? 'badge-success' : 'badge-warning'}`}>{r.status.toUpperCase()}</span>
                     </div>
                     <div style={{ fontSize: '0.9rem', marginBottom: '1rem' }}>
-                      {r.date} at {r.time} • {r.partySize} Guests
+                      {r.date} at {r.time} • {r.partySize} Guests<br/>
+                      <div style={{color: 'var(--color-primary)', fontWeight: 600, marginTop: '0.25rem'}}>📍 {franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>
                     </div>
-                    <button className="btn btn-outline" style={{ width: '100%', borderColor: 'var(--color-error)', color: 'var(--color-error)' }} onClick={() => handleCancelReservation(r.id)}>
+                    <button className="btn btn-outline" style={{ width: '100%', borderColor: 'var(--color-error)', color: 'var(--color-error)' }} onClick={() => handleCancelReservation(r.id, r.date, r.time)}>
                       Cancel Reservation
                     </button>
                   </div>
@@ -421,9 +520,9 @@ export default function Home() {
 
           <div className="booking-card animate-fade-in">
             <div className="step-indicator">
-              {[1, 2, 3, 4].map(s => (
+              {[0, 1, 2, 3, 4].map(s => (
                 <div key={s} className={`step ${s === step ? 'active' : ''} ${s < step ? 'completed' : ''}`}>
-                  {s < step ? '✓' : s}
+                  {s < step ? '✓' : (s === 0 ? 'B' : s)}
                 </div>
               ))}
             </div>

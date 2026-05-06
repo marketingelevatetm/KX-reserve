@@ -37,3 +37,6 @@ yarn-error.log*
 # typescript (if used natively)
 *.tsbuildinfo
 next-env.d.ts
+
+# firebase
+DATABASE_SCHEMA.md
