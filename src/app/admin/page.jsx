@@ -997,6 +997,8 @@ function SettingsTab({ userFranchiseId }) {
   const [franchises, setFranchises] = useState([]);
   const [selectedBranchId, setSelectedBranchId] = useState(userFranchiseId === 'all' ? '' : userFranchiseId);
   const [brackets, setBrackets] = useState([]);
+  const [notifs, setNotifs] = useState({ emailEnabled: true, smsEnabled: true });
+  const [customMessage, setCustomMessage] = useState("");
   
   useEffect(() => {
     if (userFranchiseId === 'all') {
@@ -1017,6 +1019,9 @@ function SettingsTab({ userFranchiseId }) {
       if (docSnap.exists()) {
         const data = docSnap.data();
         setBrackets(data.partyBrackets || []);
+        if (data.notificationSettings) setNotifs(data.notificationSettings);
+        else setNotifs({ emailEnabled: true, smsEnabled: true });
+        setCustomMessage(data.customMessage || "");
       }
     });
     return () => unsub();
@@ -1026,9 +1031,11 @@ function SettingsTab({ userFranchiseId }) {
     try {
       const target = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
       await updateDoc(doc(db, 'franchises', target), {
-        partyBrackets: brackets
+        partyBrackets: brackets,
+        notificationSettings: notifs,
+        customMessage: customMessage
       });
-      alert('Brackets saved successfully!');
+      alert('Settings saved successfully!');
     } catch(err) {
       console.error(err);
       alert('Error saving brackets');
@@ -1095,6 +1102,34 @@ function SettingsTab({ userFranchiseId }) {
                 </div>
               ))}
               {brackets.length === 0 && <p style={{color: 'var(--color-text-muted)'}}>No brackets defined. Please add one.</p>}
+            </div>
+            <div style={{marginTop: '3rem'}}>
+              <h3 className="title-primary" style={{fontSize: '1.2rem', marginBottom: '1rem'}}>Notification Settings</h3>
+              <div style={{display: 'flex', gap: '2rem', marginBottom: '2rem'}}>
+                <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer'}}>
+                  <input type="checkbox" checked={notifs.emailEnabled} onChange={e => setNotifs({...notifs, emailEnabled: e.target.checked})} style={{width: '1.2rem', height: '1.2rem', accentColor: 'var(--color-primary)'}} />
+                  <span style={{color: 'var(--color-text)'}}>Email Notifications</span>
+                </label>
+                <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer'}}>
+                  <input type="checkbox" checked={notifs.smsEnabled} onChange={e => setNotifs({...notifs, smsEnabled: e.target.checked})} style={{width: '1.2rem', height: '1.2rem', accentColor: 'var(--color-primary)'}} />
+                  <span style={{color: 'var(--color-text)'}}>SMS Notifications</span>
+                </label>
+              </div>
+              
+              <div className="form-group" style={{maxWidth: '600px', marginTop: '1.5rem'}}>
+                <label className="form-label" style={{display: 'flex', justifyContent: 'space-between'}}>
+                  <span>Custom Customer Message (Optional)</span>
+                  <span style={{fontSize: '0.8rem', color: 'var(--color-text-muted)'}}>Added to Customer Confirmation Emails</span>
+                </label>
+                <textarea 
+                  className="form-control" 
+                  rows="4" 
+                  placeholder="e.g. We look forward to hosting you! Please note parking is available at the rear..."
+                  value={customMessage}
+                  onChange={e => setCustomMessage(e.target.value)}
+                  style={{resize: 'vertical'}}
+                />
+              </div>
             </div>
 
             <button className="btn btn-primary" onClick={saveBrackets} style={{width: '100%', maxWidth: '200px'}}>Save Configuration</button>

@@ -1,0 +1,135 @@
+import { db } from '../firebase';
+import { collection, addDoc, getDoc, doc } from 'firebase/firestore';
+
+export const sendNotification = async ({ type, recipientId, role, subject, message, email, phone }) => {
+  // type: 'email' | 'sms' | 'fcm'
+  // role: 'customer' | 'franchise_admin' | 'super_admin'
+
+  let prefs = { emailEnabled: true, smsEnabled: true };
+
+  // Fetch Preferences based on role
+  try {
+    if (role === 'customer' && recipientId) {
+      const userSnap = await getDoc(doc(db, 'users', recipientId));
+      if (userSnap.exists() && userSnap.data().notificationSettings) {
+        prefs = { ...prefs, ...userSnap.data().notificationSettings };
+      }
+    } else if (role === 'franchise_admin' && recipientId) {
+      const fSnap = await getDoc(doc(db, 'franchises', recipientId));
+      if (fSnap.exists() && fSnap.data().notificationSettings) {
+        prefs = { ...prefs, ...fSnap.data().notificationSettings };
+      }
+    } else if (role === 'super_admin') {
+      // Assuming 'hq' is the super admin franchise config, or a global config doc
+      const hqSnap = await getDoc(doc(db, 'franchises', 'hq'));
+      if (hqSnap.exists() && hqSnap.data().notificationSettings) {
+        prefs = { ...prefs, ...hqSnap.data().notificationSettings };
+      }
+    }
+  } catch (e) {
+    console.warn("Could not fetch notification preferences, defaulting to TRUE", e);
+  }
+
+  // Dispatch based on preferences
+  if (type === 'email' && prefs.emailEnabled && email) {
+    try {
+      // Pushing to 'mail' collection for Firebase Trigger Email Extension
+      await addDoc(collection(db, 'mail'), {
+        to: email,
+        message: {
+          subject: subject,
+          html: `<div style="font-family: sans-serif; padding: 20px; color: #333;">
+                  <h2 style="color: #D32F2F;">KarachiXpress</h2>
+                  <p>${message.replace(/\n/g, '<br>')}</p>
+                 </div>`
+        }
+      });
+      console.log(`[Email] Queued to ${email} (Role: ${role})`);
+    } catch (err) {
+      console.error("Failed to queue email:", err);
+    }
+  }
+
+  if (type === 'sms' && prefs.smsEnabled && phone) {
+    try {
+      // Pushing to 'messages' collection for Firebase Twilio SMS Extension
+      await addDoc(collection(db, 'messages'), {
+        to: phone,
+        body: `KarachiXpress: ${subject}\n\n${message}`
+      });
+      console.log(`[SMS] Queued to ${phone} (Role: ${role})`);
+    } catch (err) {
+      console.error("Failed to queue SMS:", err);
+    }
+  }
+
+  if (type === 'fcm') {
+    // Placeholder for Firebase Cloud Messaging push notifications
+    console.log(`[FCM] Queued Push Notification to user ${recipientId}`);
+  }
+};
+
+export const triggerReservationNotifications = async (reservationData, franchiseData) => {
+  const dateStr = new Date(reservationData.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  const timeStr = reservationData.time;
+
+  // Format Customer Footer
+  let customAddon = '';
+  if (franchiseData && franchiseData.customMessage) {
+    customAddon = `\n\n📝 **Message from Branch:**\n${franchiseData.customMessage}`;
+  }
+
+  let footer = '\n\n---\nKarachiXpress';
+  if (franchiseData) {
+    footer = `\n\n---\n**${franchiseData.name}**\n${franchiseData.location || ''}\n📞 ${franchiseData.phone || ''}`;
+  }
+
+  const customerSubject = `Reservation ${reservationData.status.toUpperCase()} - KarachiXpress`;
+  const customerMessage = `Hello,\n\nYour table reservation for ${reservationData.partySize} guests is currently ${reservationData.status.toUpperCase()}.\n\n📅 Date: ${dateStr}\n⏰ Time: ${timeStr}\n📍 Location: ${franchiseData?.name || 'KarachiXpress'}${customAddon}${footer}`;
+
+  // 1a. Notify Customer (Email)
+  await sendNotification({
+    type: 'email',
+    recipientId: reservationData.userId,
+    role: 'customer',
+    subject: customerSubject,
+    message: customerMessage,
+    email: reservationData.email,
+    phone: reservationData.phone
+  });
+
+  // 1b. Notify Customer (SMS)
+  if (reservationData.phone) {
+    await sendNotification({
+      type: 'sms',
+      recipientId: reservationData.userId,
+      role: 'customer',
+      subject: customerSubject,
+      message: customerMessage,
+      email: reservationData.email,
+      phone: reservationData.phone
+    });
+  }
+
+  // 2. Notify Franchise Admin
+  if (franchiseData) {
+    await sendNotification({
+      type: 'email',
+      recipientId: franchiseData.id,
+      role: 'franchise_admin',
+      subject: `New Reservation Request - ${franchiseData.name}`,
+      message: `A new reservation was made.\n\nStatus: ${reservationData.status.toUpperCase()}\nDate: ${dateStr}\nTime: ${timeStr}\nGuests: ${reservationData.partySize}\nCustomer: ${reservationData.email}`,
+      email: franchiseData.email || 'franchise@karachixpress.com'
+    });
+  }
+
+  // 3. Notify Super Admin
+  await sendNotification({
+    type: 'email',
+    recipientId: 'hq',
+    role: 'super_admin',
+    subject: `Global Alert: New Reservation at ${franchiseData?.name || 'Branch'}`,
+    message: `A new reservation was processed.\n\nBranch: ${franchiseData?.name || 'Unknown'}\nDate: ${dateStr}\nTime: ${timeStr}\nGuests: ${reservationData.partySize}\nCustomer: ${reservationData.email}`,
+    email: 'superadmin@karachixpress.com' // Placeholder super admin email
+  });
+};

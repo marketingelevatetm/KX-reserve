@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { db, auth } from '../firebase';
 import { collection, addDoc, serverTimestamp, query, where, getDocs, onSnapshot, updateDoc, doc } from 'firebase/firestore';
+import { triggerReservationNotifications } from '../lib/notifications';
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -187,7 +188,7 @@ export default function Home() {
       const targetFranchise = franchises.find(f => f.id === formData.franchiseId);
       const isAutoAccept = targetFranchise?.autoAcceptReservations || false;
 
-      await addDoc(collection(db, 'reservations'), {
+      const resData = {
         ...formData,
         userId: user.uid,
         name: isLogin ? (user.displayName || user.email.split('@')[0]) : authName || user.email.split('@')[0],
@@ -196,7 +197,11 @@ export default function Home() {
         status: isAutoAccept ? 'confirmed' : 'pending',
         paymentStatus: 'authorized', // Mock pre-authorization
         timestamp: serverTimestamp(),
-      });
+      };
+      await addDoc(collection(db, 'reservations'), resData);
+      
+      // Trigger Notifications
+      triggerReservationNotifications(resData, targetFranchise);
 
       const queryParams = new URLSearchParams({
         ref: bookingRef,
