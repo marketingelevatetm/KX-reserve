@@ -1075,6 +1075,7 @@ function SettingsTab({ userFranchiseId }) {
              <label className="form-label">Select Branch to Configure</label>
              <select className="form-control" value={selectedBranchId} onChange={(e) => setSelectedBranchId(e.target.value)}>
                <option value="">-- Select Branch --</option>
+               <option value="hq">HQ / Global Website Settings</option>
                {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
              </select>
           </div>
