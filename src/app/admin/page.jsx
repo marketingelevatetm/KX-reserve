@@ -999,6 +999,7 @@ function SettingsTab({ userFranchiseId }) {
   const [brackets, setBrackets] = useState([]);
   const [notifs, setNotifs] = useState({ emailEnabled: true, smsEnabled: true });
   const [customMessage, setCustomMessage] = useState("");
+  const [globalLinks, setGlobalLinks] = useState({ terms: '', policies: '', cancel: '' });
   
   useEffect(() => {
     if (userFranchiseId === 'all') {
@@ -1022,6 +1023,9 @@ function SettingsTab({ userFranchiseId }) {
         if (data.notificationSettings) setNotifs(data.notificationSettings);
         else setNotifs({ emailEnabled: true, smsEnabled: true });
         setCustomMessage(data.customMessage || "");
+        if (branchToFetch === 'hq') {
+          setGlobalLinks(data.globalLinks || { terms: '', policies: '', cancel: '' });
+        }
       }
     });
     return () => unsub();
@@ -1030,11 +1034,15 @@ function SettingsTab({ userFranchiseId }) {
   const saveBrackets = async () => {
     try {
       const target = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
-      await updateDoc(doc(db, 'franchises', target), {
+      const updateData = {
         partyBrackets: brackets,
         notificationSettings: notifs,
         customMessage: customMessage
-      });
+      };
+      if (target === 'hq') {
+        updateData.globalLinks = globalLinks;
+      }
+      await updateDoc(doc(db, 'franchises', target), updateData);
       alert('Settings saved successfully!');
     } catch(err) {
       console.error(err);
@@ -1131,6 +1139,26 @@ function SettingsTab({ userFranchiseId }) {
                 />
               </div>
             </div>
+
+            {(userFranchiseId === 'all' && selectedBranchId === 'hq') && (
+              <div style={{marginTop: '3rem', marginBottom: '3rem'}}>
+                <h3 className="title-primary" style={{fontSize: '1.2rem', marginBottom: '1rem'}}>Global Legal Links</h3>
+                <div style={{display: 'flex', flexDirection: 'column', gap: '1rem', maxWidth: '600px'}}>
+                  <div className="form-group" style={{margin: 0}}>
+                    <label className="form-label">Terms and Conditions URL</label>
+                    <input type="url" className="form-control" value={globalLinks.terms} onChange={e => setGlobalLinks({...globalLinks, terms: e.target.value})} placeholder="https://..." />
+                  </div>
+                  <div className="form-group" style={{margin: 0}}>
+                    <label className="form-label">Restaurant Policies URL</label>
+                    <input type="url" className="form-control" value={globalLinks.policies} onChange={e => setGlobalLinks({...globalLinks, policies: e.target.value})} placeholder="https://..." />
+                  </div>
+                  <div className="form-group" style={{margin: 0}}>
+                    <label className="form-label">Cancellation Policy URL</label>
+                    <input type="url" className="form-control" value={globalLinks.cancel} onChange={e => setGlobalLinks({...globalLinks, cancel: e.target.value})} placeholder="https://..." />
+                  </div>
+                </div>
+              </div>
+            )}
 
             <button className="btn btn-primary" onClick={saveBrackets} style={{width: '100%', maxWidth: '200px'}}>Save Configuration</button>
           </div>

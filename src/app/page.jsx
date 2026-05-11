@@ -25,6 +25,7 @@ export default function Home() {
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState('');
   const [authError, setAuthError] = useState('');
+  const [policiesAccepted, setPoliciesAccepted] = useState(false);
 
   // Booking Flow State
   const [step, setStep] = useState(0);
@@ -414,6 +415,9 @@ export default function Home() {
         const activeBrackets = targetFranchise?.partyBrackets || [];
         const activeBracketObj = activeBrackets.find(b => b.id === formData.bracket) || null;
         const showCustomAdvance = activeBracketObj && activeBracketObj.advancePrice;
+        
+        const hqData = franchises.find(f => f.id === 'hq');
+        const globalLinks = hqData?.globalLinks || { terms: '#', policies: '#', cancel: '#' };
 
         return (
           <div className="animate-fade-in">
@@ -446,7 +450,21 @@ export default function Home() {
               <div className="form-group">
                 <input type="text" className="form-control" placeholder="Card Number (Mock)" disabled defaultValue="**** **** **** 4242" />
               </div>
-              <button className="btn btn-primary" onClick={handleBook} disabled={loading} style={{ width: '100%', marginTop: '1rem' }}>
+
+              <div style={{marginTop: '1.5rem', marginBottom: '1rem', background: 'var(--color-background)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--color-border)', display: 'flex', alignItems: 'flex-start', gap: '0.75rem'}}>
+                <input 
+                  type="checkbox" 
+                  checked={policiesAccepted} 
+                  onChange={e => setPoliciesAccepted(e.target.checked)} 
+                  style={{marginTop: '0.25rem', width: '1.2rem', height: '1.2rem', accentColor: 'var(--color-primary)', cursor: 'pointer'}} 
+                  id="policy-checkbox"
+                />
+                <label htmlFor="policy-checkbox" style={{fontSize: '0.85rem', color: 'var(--color-text)', lineHeight: 1.5, cursor: 'pointer'}}>
+                  I understand that my credit card will be charged upon submitting the reservation request and agree to the <a href={globalLinks.terms || '#'} target="_blank" style={{color: 'var(--color-primary)', textDecoration: 'underline'}}>Terms and Conditions</a>, <a href={globalLinks.policies || '#'} target="_blank" style={{color: 'var(--color-primary)', textDecoration: 'underline'}}>Restaurant Policies</a>, and <a href={globalLinks.cancel || '#'} target="_blank" style={{color: 'var(--color-primary)', textDecoration: 'underline'}}>Cancellation Policy</a>.
+                </label>
+              </div>
+
+              <button className="btn btn-primary" onClick={handleBook} disabled={loading || !policiesAccepted} style={{ width: '100%', marginTop: '1rem' }}>
                 {loading ? 'Processing...' : 'Authorize & Submit Request'}
               </button>
             </div>
