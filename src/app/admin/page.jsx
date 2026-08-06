@@ -25,8 +25,10 @@ import {
 } from 'firebase/firestore';
 import { auth, db, firebaseConfig } from '../../firebase';
 import { 
-  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building
+  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity
 } from 'lucide-react';
+
+
 
 export default function AdminDashboard() {
   const [user, setUser] = useState(null);
@@ -35,6 +37,54 @@ export default function AdminDashboard() {
   const [password, setPassword] = useState('');
   const [activeTab, setActiveTab] = useState('reservations');
   const [authError, setAuthError] = useState('');
+
+  // Stripe Connect Callback States
+  const [connectingStripe, setConnectingStripe] = useState(false);
+  const [callbackBranchId, setCallbackBranchId] = useState('');
+
+  useEffect(() => {
+    // Check if redirecting back from Stripe OAuth
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state');
+    
+    if (code && state) {
+      const handleCallback = async () => {
+        setConnectingStripe(true);
+        try {
+          const [branchId, mode] = state.split('_');
+          setCallbackBranchId(branchId);
+          
+          const res = await fetch('/api/stripe-connect/exchange', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code, branchId, mode })
+          });
+          
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.error || 'Failed to exchange Stripe token');
+          }
+          
+          alert(`Stripe successfully connected for ${data.accountName || 'your branch'}!`);
+          
+          // Clear query params
+          window.history.replaceState({}, document.title, window.location.pathname);
+          
+          // Set active tab to settings
+          setActiveTab('settings');
+        } catch (err) {
+          console.error(err);
+          alert('Error connecting Stripe: ' + err.message);
+          window.history.replaceState({}, document.title, window.location.pathname);
+        } finally {
+          setConnectingStripe(false);
+        }
+      };
+      
+      handleCallback();
+    }
+  }, []);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (u) => {
@@ -83,6 +133,16 @@ export default function AdminDashboard() {
     }
   };
 
+  if (connectingStripe) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100vh', background: 'var(--color-background)', color: 'white' }}>
+        <Clock size={48} style={{ color: 'var(--color-primary)', marginBottom: '1.5rem', animation: 'spin 1.5s linear infinite' }} />
+        <h2 style={{ fontSize: '1.5rem', fontWeight: 600 }}>Connecting Stripe Account...</h2>
+        <p style={{ color: 'var(--color-text-muted)', marginTop: '0.5rem' }}>Please do not close or refresh this page.</p>
+      </div>
+    );
+  }
+
   if (loading) return <div>Loading...</div>;
 
   if (!user) {
@@ -117,8 +177,8 @@ export default function AdminDashboard() {
       case 'waitlist': return <WaitlistTab userFranchiseId={fId} />;
       case 'reservations': return <ReservationsTab userFranchiseId={fId} />;
       case 'slots': return <SlotsTab userFranchiseId={fId} />;
-      case 'reporting': return <PlaceholderTab title="Reporting & Analytics" desc="View daily summaries and returning guest ratio." icon={<BarChart3 size={48} opacity={0.2}/>} />;
-      case 'settings': return <SettingsTab userFranchiseId={fId} />;
+      case 'reporting': return <ReportingTab userFranchiseId={fId} />;
+      case 'settings': return <SettingsTab userFranchiseId={fId} callbackBranchId={callbackBranchId} />;
       default: return null;
     }
   };
@@ -476,11 +536,30 @@ function ReservationsTab({ userFranchiseId }) {
   const confirmAccept = async () => {
     if(!tableAssigned) return alert('Please assign a table number to block capacity.');
     try {
+      // Capture Stripe hold authorization if it exists
+      if (acceptTarget.paymentIntentId && acceptTarget.paymentStatus === 'authorized') {
+        const capRes = await fetch('/api/capture-payment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            paymentIntentId: acceptTarget.paymentIntentId,
+            franchiseId: acceptTarget.franchiseId,
+            reservationId: acceptTarget.id
+          })
+        });
+        const capData = await capRes.json();
+        if (!capRes.ok) {
+          return alert('Stripe hold capture failed: ' + (capData.error || 'Unknown Stripe error'));
+        }
+      }
+
       await updateDoc(doc(db, 'reservations', acceptTarget.id), { 
         status: 'confirmed', 
-        table: tableAssigned 
+        table: tableAssigned,
+        paymentStatus: acceptTarget.paymentIntentId ? 'paid' : (acceptTarget.paymentStatus || 'authorized')
       });
       setAcceptTarget(null);
+      alert('Reservation confirmed and payment captured successfully!');
     } catch(err) {
       console.error(err);
       alert('Error assigning table.');
@@ -489,7 +568,27 @@ function ReservationsTab({ userFranchiseId }) {
 
   const updateStatus = async (id, status) => {
     try {
-      await updateDoc(doc(db, 'reservations', id), { status });
+      const resDoc = reservations.find(r => r.id === id);
+      if (['declined', 'cancelled'].includes(status) && resDoc?.paymentIntentId && resDoc?.paymentStatus === 'authorized') {
+        const cancelRes = await fetch('/api/cancel-payment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            paymentIntentId: resDoc.paymentIntentId,
+            franchiseId: resDoc.franchiseId,
+            reservationId: id
+          })
+        });
+        const cancelData = await cancelRes.json();
+        if (!cancelRes.ok) {
+          console.error('Stripe cancel authorization failed:', cancelData.error);
+        }
+      }
+
+      await updateDoc(doc(db, 'reservations', id), { 
+        status,
+        paymentStatus: ['declined', 'cancelled'].includes(status) && resDoc?.paymentStatus === 'authorized' ? 'void' : (resDoc?.paymentStatus || 'authorized')
+      });
     } catch(err) {
       console.error(err);
     }
@@ -618,6 +717,14 @@ function SlotsTab({ userFranchiseId }) {
   const [newSlot, setNewSlot] = useState({ date: new Date().toISOString().split('T')[0], startTime: '09:00', endTime: '18:00', capacities: {}, franchiseId: '' });
   const [activeBrackets, setActiveBrackets] = useState([]);
 
+  // Date filters & recurring slot generator states
+  const [dateMode, setDateMode] = useState('single'); // 'single', 'multiple', 'pattern'
+  const [multipleDates, setMultipleDates] = useState([]);
+  const [tempDateInput, setTempDateInput] = useState('');
+  const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [endDate, setEndDate] = useState(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]);
+  const [selectedPattern, setSelectedPattern] = useState('weekends'); // 'weekends', 'saturdays', 'sundays', 'weekdays', 'all'
+
   useEffect(() => {
     if (userFranchiseId === 'all') {
       const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
@@ -663,8 +770,45 @@ function SlotsTab({ userFranchiseId }) {
 
   const handleBulkAdd = async (e) => {
     e.preventDefault();
-    if (!newSlot.date || !newSlot.startTime || !newSlot.endTime) return alert("Fill all fields");
+    if (!newSlot.startTime || !newSlot.endTime) return alert("Fill all fields");
     if (userFranchiseId === 'all' && !newSlot.franchiseId) return alert("Select a target branch for these slots!");
+
+    let resolvedDates = [];
+    if (dateMode === 'single') {
+      if (!newSlot.date) return alert("Please select a date");
+      resolvedDates.push(newSlot.date);
+    } else if (dateMode === 'multiple') {
+      if (multipleDates.length === 0) return alert("Please add at least one date");
+      resolvedDates.push(...multipleDates);
+    } else if (dateMode === 'pattern') {
+      if (!startDate || !endDate) return alert("Please select start and end dates");
+      
+      const curr = new Date(startDate + 'T00:00:00');
+      const end = new Date(endDate + 'T00:00:00');
+      if (curr > end) return alert("Start Date must be before End Date");
+      
+      while (curr <= end) {
+        const day = curr.getDay(); // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
+        let matches = false;
+        if (selectedPattern === 'weekends' && (day === 0 || day === 6)) matches = true;
+        else if (selectedPattern === 'saturdays' && day === 6) matches = true;
+        else if (selectedPattern === 'sundays' && day === 0) matches = true;
+        else if (selectedPattern === 'weekdays' && day >= 1 && day <= 5) matches = true;
+        else if (selectedPattern === 'all') matches = true;
+
+        if (matches) {
+          const yyyy = curr.getFullYear();
+          const mm = String(curr.getMonth() + 1).padStart(2, '0');
+          const dd = String(curr.getDate()).padStart(2, '0');
+          resolvedDates.push(`${yyyy}-${mm}-${dd}`);
+        }
+        curr.setDate(curr.getDate() + 1);
+      }
+      
+      if (resolvedDates.length === 0) {
+        return alert("No dates matched the pattern within the selected range!");
+      }
+    }
 
     const [startH, startM] = newSlot.startTime.split(':').map(Number);
     const [endH, endM] = newSlot.endTime.split(':').map(Number);
@@ -673,32 +817,60 @@ function SlotsTab({ userFranchiseId }) {
 
     if (currentMins >= finalMins) return alert("End time must be after Start time");
 
+    const timeSlots = [];
+    while (currentMins < finalMins) {
+      const h = Math.floor(currentMins / 60).toString().padStart(2, '0');
+      const m = (currentMins % 60).toString().padStart(2, '0');
+      timeSlots.push(`${h}:${m}`);
+      currentMins += 90;
+    }
+
     try {
       const batchList = [];
-      while (currentMins < finalMins) {
-        const h = Math.floor(currentMins / 60).toString().padStart(2, '0');
-        const m = (currentMins % 60).toString().padStart(2, '0');
-        
-        const processedCaps = {};
-        for(const bId in newSlot.capacities) {
-            processedCaps[bId] = parseInt(newSlot.capacities[bId] || 0);
-        }
-
-        batchList.push({
-          date: newSlot.date,
-          time: `${h}:${m}`,
-          capacities: processedCaps,
-          franchiseId: userFranchiseId === 'all' ? newSlot.franchiseId : userFranchiseId
-        });
-        currentMins += 90;
+      const branchId = userFranchiseId === 'all' ? newSlot.franchiseId : userFranchiseId;
+      const processedCaps = {};
+      for(const bId in newSlot.capacities) {
+        processedCaps[bId] = parseInt(newSlot.capacities[bId] || 0);
       }
+
+      for (const d of resolvedDates) {
+        for (const t of timeSlots) {
+          batchList.push({
+            date: d,
+            time: t,
+            capacities: processedCaps,
+            franchiseId: branchId
+          });
+        }
+      }
+
+      if (batchList.length > 300) {
+        if (!confirm(`You are about to generate ${batchList.length} slots across ${resolvedDates.length} days. Proceed?`)) {
+          return;
+        }
+      }
+
+      // Safe chunked batch writes
+      const batchLimit = 500;
+      let batch = writeBatch(db);
+      let count = 0;
       
-      const batch = writeBatch(db);
-      batchList.forEach(slotData => {
-         const ref = doc(collection(db, 'slots'));
-         batch.set(ref, slotData);
-      });
-      await batch.commit();
+      for (const slotData of batchList) {
+        const ref = doc(collection(db, 'slots'));
+        batch.set(ref, slotData);
+        count++;
+        if (count === batchLimit) {
+          await batch.commit();
+          batch = writeBatch(db);
+          count = 0;
+        }
+      }
+      if (count > 0) {
+        await batch.commit();
+      }
+
+      alert(`Successfully generated ${batchList.length} slots across ${resolvedDates.length} days!`);
+      if (dateMode === 'multiple') setMultipleDates([]);
 
     } catch (err) {
       console.error(err);
@@ -721,38 +893,97 @@ function SlotsTab({ userFranchiseId }) {
         <div style={{color: 'var(--color-text-muted)'}}>Manage Table Availabilities</div>
       </div>
       
-      <form className="add-panel" onSubmit={handleBulkAdd} style={{display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'end'}}>
-        <div className="form-group" style={{margin: 0}}>
-          <label className="form-label">Date</label>
-          <input type="date" required className="form-control" value={newSlot.date} onChange={e=>setNewSlot({...newSlot, date:e.target.value})} />
+      <div className="add-panel" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', padding: '1.25rem', background: 'var(--color-surface)', borderRadius: '12px', border: '1px solid var(--color-border)', marginBottom: '2rem' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.75rem' }}>
+          <button type="button" className={`btn ${dateMode === 'single' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.4rem 1rem', fontSize: '0.85rem' }} onClick={() => setDateMode('single')}>Single Date</button>
+          <button type="button" className={`btn ${dateMode === 'multiple' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.4rem 1rem', fontSize: '0.85rem' }} onClick={() => setDateMode('multiple')}>Multiple Dates</button>
+          <button type="button" className={`btn ${dateMode === 'pattern' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.4rem 1rem', fontSize: '0.85rem' }} onClick={() => setDateMode('pattern')}>Date Range & Pattern</button>
         </div>
-        <div className="form-group" style={{margin: 0}}>
-          <label className="form-label">Start Time</label>
-          <input type="time" required className="form-control" value={newSlot.startTime} onChange={e=>setNewSlot({...newSlot, startTime:e.target.value})} />
-        </div>
-        <div className="form-group" style={{margin: 0}}>
-          <label className="form-label">End Time</label>
-          <input type="time" required className="form-control" value={newSlot.endTime} onChange={e=>setNewSlot({...newSlot, endTime:e.target.value})} />
-        </div>
-        {userFranchiseId === 'all' && (
-          <div className="form-group" style={{margin: 0}}>
-            <label className="form-label">Branch Assign</label>
-            <select className="form-control" value={newSlot.franchiseId} onChange={e=>setNewSlot({...newSlot, franchiseId: e.target.value})}>
-              <option value="">Select Branch...</option>
-              {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-            </select>
+
+        <form onSubmit={handleBulkAdd} style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'end', width: '100%' }}>
+          {dateMode === 'single' && (
+            <div className="form-group" style={{ margin: 0, minWidth: '150px' }}>
+              <label className="form-label">Date</label>
+              <input type="date" required className="form-control" value={newSlot.date} onChange={e=>setNewSlot({...newSlot, date:e.target.value})} />
+            </div>
+          )}
+
+          {dateMode === 'multiple' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: '220px' }}>
+              <label className="form-label" style={{ margin: 0 }}>Select & Add Dates</label>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <input type="date" className="form-control" value={tempDateInput} onChange={e => setTempDateInput(e.target.value)} />
+                <button type="button" className="btn btn-outline" style={{ whiteSpace: 'nowrap' }} onClick={() => {
+                  if (tempDateInput && !multipleDates.includes(tempDateInput)) {
+                    setMultipleDates([...multipleDates, tempDateInput].sort());
+                    setTempDateInput('');
+                  }
+                }}>+ Add</button>
+              </div>
+              {multipleDates.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem', marginTop: '0.5rem', maxWidth: '300px', maxHeight: '100px', overflowY: 'auto' }}>
+                  {multipleDates.map(d => (
+                    <span key={d} className="badge badge-primary" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}>
+                      {d}
+                      <span style={{ cursor: 'pointer', fontWeight: 'bold' }} onClick={() => setMultipleDates(multipleDates.filter(x => x !== d))}>×</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {dateMode === 'pattern' && (
+            <>
+              <div className="form-group" style={{ margin: 0, minWidth: '130px' }}>
+                <label className="form-label">Start Date</label>
+                <input type="date" required className="form-control" value={startDate} onChange={e=>setStartDate(e.target.value)} />
+              </div>
+              <div className="form-group" style={{ margin: 0, minWidth: '130px' }}>
+                <label className="form-label">End Date</label>
+                <input type="date" required className="form-control" value={endDate} onChange={e=>setEndDate(e.target.value)} />
+              </div>
+              <div className="form-group" style={{ margin: 0, minWidth: '180px' }}>
+                <label className="form-label">Recurrence Pattern</label>
+                <select className="form-control" value={selectedPattern} onChange={e=>setSelectedPattern(e.target.value)}>
+                  <option value="weekends">Every Weekend (Sat & Sun)</option>
+                  <option value="saturdays">Saturdays Only</option>
+                  <option value="sundays">Sundays Only</option>
+                  <option value="weekdays">Weekdays (Mon - Fri)</option>
+                  <option value="all">Every Day</option>
+                </select>
+              </div>
+            </>
+          )}
+
+          <div className="form-group" style={{margin: 0, minWidth: '100px'}}>
+            <label className="form-label">Start Time</label>
+            <input type="time" required className="form-control" value={newSlot.startTime} onChange={e=>setNewSlot({...newSlot, startTime:e.target.value})} />
           </div>
-        )}
-        {activeBrackets.length > 0 ? activeBrackets.map(b => (
-          <div className="form-group" style={{margin: 0, minWidth: '100px'}} key={b.id}>
-            <label className="form-label">{b.name} Cap</label>
-            <input type="number" min="0" required className="form-control" value={newSlot.capacities[b.id] || ''} onChange={e => setNewSlot(s => ({...s, capacities: {...s.capacities, [b.id]: e.target.value}}))} />
+          <div className="form-group" style={{margin: 0, minWidth: '100px'}}>
+            <label className="form-label">End Time</label>
+            <input type="time" required className="form-control" value={newSlot.endTime} onChange={e=>setNewSlot({...newSlot, endTime:e.target.value})} />
           </div>
-        )) : (
-          <div style={{color: 'var(--color-warning)', paddingBottom: '0.5rem'}}>Select branch with active brackets.</div>
-        )}
-        <button type="submit" className="btn btn-primary" style={{height: 'fit-content'}}>Bulk Generate (90m)</button>
-      </form>
+          {userFranchiseId === 'all' && (
+            <div className="form-group" style={{margin: 0, minWidth: '130px'}}>
+              <label className="form-label">Branch Assign</label>
+              <select className="form-control" value={newSlot.franchiseId} onChange={e=>setNewSlot({...newSlot, franchiseId: e.target.value})}>
+                <option value="">Select Branch...</option>
+                {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+              </select>
+            </div>
+          )}
+          {activeBrackets.length > 0 ? activeBrackets.map(b => (
+            <div className="form-group" style={{margin: 0, minWidth: '80px'}} key={b.id}>
+              <label className="form-label">{b.name} Cap</label>
+              <input type="number" min="0" required className="form-control" value={newSlot.capacities[b.id] || ''} onChange={e => setNewSlot(s => ({...s, capacities: {...s.capacities, [b.id]: e.target.value}}))} />
+            </div>
+          )) : (
+            <div style={{color: 'var(--color-warning)', paddingBottom: '0.5rem', fontSize: '0.85rem'}}>Select branch with active brackets.</div>
+          )}
+          <button type="submit" className="btn btn-primary" style={{height: 'fit-content', whiteSpace: 'nowrap'}}>Generate Slots</button>
+        </form>
+      </div>
 
       <div className="data-table-container">
         <table className="data-table">
@@ -993,12 +1224,36 @@ function FranchisesTab() {
   );
 }
 
-function SettingsTab({ userFranchiseId }) {
+function SettingsTab({ userFranchiseId, callbackBranchId }) {
   const [franchises, setFranchises] = useState([]);
   const [selectedBranchId, setSelectedBranchId] = useState(userFranchiseId === 'all' ? '' : userFranchiseId);
   const [brackets, setBrackets] = useState([]);
   const [notifs, setNotifs] = useState({ emailEnabled: true, smsEnabled: true });
   const [customMessage, setCustomMessage] = useState("");
+  const [stripeMode, setStripeMode] = useState("test"); // 'test' | 'live'
+  
+  // Connection type: 'connect' (OAuth) vs 'manual' (Custom API keys)
+  const [stripeConnectionType, setStripeConnectionType] = useState("manual");
+  const [stripePublishableKeyLive, setStripePublishableKeyLive] = useState("");
+  const [stripePublishableKeyTest, setStripePublishableKeyTest] = useState("");
+  const [stripeSecretKeyLive, setStripeSecretKeyLive] = useState("");
+  const [stripeSecretKeyTest, setStripeSecretKeyTest] = useState("");
+  const [hasSecretKeyLive, setHasSecretKeyLive] = useState(false);
+  const [hasSecretKeyTest, setHasSecretKeyTest] = useState(false);
+
+  // Stripe Connected Account details
+  const [stripeAccountId, setStripeAccountId] = useState("");
+  const [stripeAccountName, setStripeAccountName] = useState("");
+  const [stripeAccountEmail, setStripeAccountEmail] = useState("");
+  const [hqConfig, setHqConfig] = useState(null);
+
+  // Platform credentials for HQ (Stripe Connect OAuth settings)
+  const [stripeClientIdLive, setStripeClientIdLive] = useState("");
+  const [stripeClientIdTest, setStripeClientIdTest] = useState("");
+  const [stripePlatformSecretKeyLive, setStripePlatformSecretKeyLive] = useState("");
+  const [stripePlatformSecretKeyTest, setStripePlatformSecretKeyTest] = useState("");
+  const [hasPlatformSecretKeyLive, setHasPlatformSecretKeyLive] = useState(false);
+  const [hasPlatformSecretKeyTest, setHasPlatformSecretKeyTest] = useState(false);
   const [globalLinks, setGlobalLinks] = useState({ terms: '', policies: '', cancel: '' });
   
   useEffect(() => {
@@ -1016,15 +1271,56 @@ function SettingsTab({ userFranchiseId }) {
       return;
     }
     const branchToFetch = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
-    const unsub = onSnapshot(doc(db, 'franchises', branchToFetch), docSnap => {
+    const unsub = onSnapshot(doc(db, 'franchises', branchToFetch), async (docSnap) => {
       if (docSnap.exists()) {
         const data = docSnap.data();
         setBrackets(data.partyBrackets || []);
         if (data.notificationSettings) setNotifs(data.notificationSettings);
         else setNotifs({ emailEnabled: true, smsEnabled: true });
         setCustomMessage(data.customMessage || "");
+        setStripeMode(data.stripeMode || "test");
+        setStripeConnectionType(data.stripeConnectionType || "manual");
+        setStripePublishableKeyLive(data.stripePublishableKeyLive || "");
+        setStripePublishableKeyTest(data.stripePublishableKeyTest || "");
+        setStripeAccountId(data.stripeAccountId || "");
+        setStripeAccountName(data.stripeAccountName || "");
+        setStripeAccountEmail(data.stripeAccountEmail || "");
+
         if (branchToFetch === 'hq') {
           setGlobalLinks(data.globalLinks || { terms: '', policies: '', cancel: '' });
+          setStripeClientIdLive(data.stripeClientIdLive || "");
+          setStripeClientIdTest(data.stripeClientIdTest || "");
+          
+          try {
+            const hqSecretSnap = await getDoc(doc(db, 'franchiseSecrets', 'hq'));
+            if (hqSecretSnap.exists()) {
+              const hqSecData = hqSecretSnap.data();
+              setHasPlatformSecretKeyLive(!!hqSecData.stripePlatformSecretKeyLive);
+              setHasPlatformSecretKeyTest(!!hqSecData.stripePlatformSecretKeyTest);
+            } else {
+              setHasPlatformSecretKeyLive(false);
+              setHasPlatformSecretKeyTest(false);
+            }
+          } catch(err) {
+            console.error("Error loading HQ secrets:", err);
+          }
+        }
+        
+        // Fetch private/secret keys securely
+        try {
+          const secretSnap = await getDoc(doc(db, 'franchiseSecrets', branchToFetch));
+          if (secretSnap.exists()) {
+            const secData = secretSnap.data();
+            setHasSecretKeyLive(!!secData.stripeSecretKeyLive);
+            setHasSecretKeyTest(!!secData.stripeSecretKeyTest);
+          } else {
+            setHasSecretKeyLive(false);
+            setHasSecretKeyTest(false);
+          }
+          setStripeSecretKeyLive("");
+          setStripeSecretKeyTest("");
+        } catch (err) {
+          console.error("Error loading secret config:", err);
         }
       }
     });
@@ -1039,14 +1335,133 @@ function SettingsTab({ userFranchiseId }) {
         notificationSettings: notifs,
         customMessage: customMessage
       };
+
       if (target === 'hq') {
         updateData.globalLinks = globalLinks;
+        updateData.stripeClientIdLive = stripeClientIdLive;
+        updateData.stripeClientIdTest = stripeClientIdTest;
+        
+        // Save HQ platform secrets
+        const hqSecretsUpdate = {};
+        if (stripePlatformSecretKeyLive) hqSecretsUpdate.stripePlatformSecretKeyLive = stripePlatformSecretKeyLive;
+        if (stripePlatformSecretKeyTest) hqSecretsUpdate.stripePlatformSecretKeyTest = stripePlatformSecretKeyTest;
+        
+        if (Object.keys(hqSecretsUpdate).length > 0) {
+          await setDoc(doc(db, 'franchiseSecrets', 'hq'), hqSecretsUpdate, { merge: true });
+          setStripePlatformSecretKeyLive("");
+          setStripePlatformSecretKeyTest("");
+          setHasPlatformSecretKeyLive(true);
+          setHasPlatformSecretKeyTest(true);
+        }
+      } else {
+        updateData.stripeMode = stripeMode;
+        updateData.stripeConnectionType = stripeConnectionType;
+
+        if (stripeConnectionType === 'manual') {
+          const activePub = stripeMode === 'live' ? stripePublishableKeyLive : stripePublishableKeyTest;
+          updateData.stripePublishableKeyLive = stripePublishableKeyLive;
+          updateData.stripePublishableKeyTest = stripePublishableKeyTest;
+          updateData.stripePublishableKey = activePub;
+
+          // Save manual secret keys in franchiseSecrets
+          const secretRef = doc(db, 'franchiseSecrets', target);
+          const secretSnap = await getDoc(secretRef);
+          const existingSecrets = secretSnap.exists() ? secretSnap.data() : {};
+
+          const secretsUpdate = {};
+          if (stripeSecretKeyLive) secretsUpdate.stripeSecretKeyLive = stripeSecretKeyLive;
+          if (stripeSecretKeyTest) secretsUpdate.stripeSecretKeyTest = stripeSecretKeyTest;
+
+          const newSecretLive = stripeSecretKeyLive || existingSecrets.stripeSecretKeyLive || "";
+          const newSecretTest = stripeSecretKeyTest || existingSecrets.stripeSecretKeyTest || "";
+          const activeSec = stripeMode === 'live' ? newSecretLive : newSecretTest;
+
+          secretsUpdate.stripeSecretKey = activeSec;
+
+          await setDoc(secretRef, secretsUpdate, { merge: true });
+
+          setHasSecretKeyLive(!!newSecretLive);
+          setHasSecretKeyTest(!!newSecretTest);
+          setStripeSecretKeyLive("");
+          setStripeSecretKeyTest("");
+        } else {
+          // Stripe Connect mode: Sync active publishable/secret keys from what was returned by OAuth Connect
+          const targetFranchise = franchises.find(f => f.id === target) || {};
+          const activePub = stripeMode === 'live' 
+            ? targetFranchise.stripePublishableKeyLive 
+            : targetFranchise.stripePublishableKeyTest;
+          updateData.stripePublishableKey = activePub || "";
+
+          // Sync secret key
+          const secretRef = doc(db, 'franchiseSecrets', target);
+          const secretSnap = await getDoc(secretRef);
+          if (secretSnap.exists()) {
+            const secData = secretSnap.data();
+            const activeSec = stripeMode === 'live' 
+              ? secData.stripeSecretKeyLive 
+              : secData.stripeSecretKeyTest;
+            await setDoc(secretRef, {
+              stripeSecretKey: activeSec || ""
+            }, { merge: true });
+          }
+        }
       }
+      
       await updateDoc(doc(db, 'franchises', target), updateData);
       alert('Settings saved successfully!');
     } catch(err) {
       console.error(err);
-      alert('Error saving brackets');
+      alert('Error saving configuration');
+    }
+  };
+
+  const handleStripeConnect = () => {
+    const activeClientId = stripeMode === 'live' ? hqConfig?.stripeClientIdLive : hqConfig?.stripeClientIdTest;
+    if (!activeClientId) {
+      return alert("Stripe Client ID is not configured by the platform HQ. Please contact Super Admin.");
+    }
+    
+    const target = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
+    const redirectUri = window.location.origin + '/admin';
+    const state = `${target}_${stripeMode}`;
+    
+    const oauthUrl = `https://connect.stripe.com/oauth/authorize?response_type=code&client_id=${activeClientId}&scope=read_write&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`;
+    window.location.href = oauthUrl;
+  };
+
+  const handleStripeDisconnect = async () => {
+    if (!confirm("Are you sure you want to disconnect this branch from Stripe? Customers will not be able to book slots online for this branch.")) {
+      return;
+    }
+    
+    const target = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
+    try {
+      await updateDoc(doc(db, 'franchises', target), {
+        stripeAccountId: null,
+        stripeAccountName: null,
+        stripeAccountEmail: null,
+        stripePublishableKey: null,
+        stripePublishableKeyLive: null,
+        stripePublishableKeyTest: null,
+        stripeMode: null
+      });
+      
+      await setDoc(doc(db, 'franchiseSecrets', target), {
+        stripeSecretKey: null,
+        stripeSecretKeyLive: null,
+        stripeSecretKeyTest: null,
+        stripeAccessToken: null,
+        stripeRefreshToken: null
+      }, { merge: true });
+      
+      setStripeAccountId("");
+      setStripeAccountName("");
+      setStripeAccountEmail("");
+      
+      alert("Stripe disconnected successfully.");
+    } catch (err) {
+      console.error(err);
+      alert("Error disconnecting Stripe: " + err.message);
     }
   };
 
@@ -1139,6 +1554,213 @@ function SettingsTab({ userFranchiseId }) {
                   style={{resize: 'vertical'}}
                 />
               </div>
+
+              {(selectedBranchId === 'hq' || userFranchiseId === 'hq') ? (
+                <div style={{marginTop: '2.5rem', borderTop: '1px solid var(--color-border)', paddingTop: '2rem'}}>
+                  <h3 className="title-primary" style={{fontSize: '1.2rem', marginBottom: '0.5rem'}}>Platform Stripe Connect (HQ)</h3>
+                  <p style={{color: 'var(--color-text-muted)', fontSize: '0.85rem', marginBottom: '1.5rem'}}>
+                    Set up Stripe Connect Standard OAuth. These credentials authorize branches to link their own Stripe accounts.
+                  </p>
+                  <div style={{display: 'flex', flexDirection: 'column', gap: '1.25rem', maxWidth: '600px'}}>
+                    <div style={{ border: '1px solid var(--color-border)', padding: '1rem', borderRadius: '8px', background: 'rgba(255,255,255,0.02)' }}>
+                      <h4 style={{ fontSize: '1rem', color: 'var(--color-primary)', marginBottom: '1rem' }}>Test Mode Settings</h4>
+                      <div className="form-group" style={{marginBottom: '1rem'}}>
+                        <label className="form-label">Platform Test Client ID</label>
+                        <input 
+                          type="text" 
+                          className="form-control" 
+                          value={stripeClientIdTest} 
+                          onChange={e => setStripeClientIdTest(e.target.value)} 
+                          placeholder="ca_..." 
+                        />
+                      </div>
+                      <div className="form-group" style={{margin: 0}}>
+                        <label className="form-label">
+                          Platform Test Secret Key {hasPlatformSecretKeyTest && <span style={{color: 'var(--color-success)', fontWeight: 'normal', fontSize: '0.8rem'}}>(✓ Configured)</span>}
+                        </label>
+                        <input 
+                          type="password" 
+                          className="form-control" 
+                          value={stripePlatformSecretKeyTest} 
+                          onChange={e => setStripePlatformSecretKeyTest(e.target.value)} 
+                          placeholder={hasPlatformSecretKeyTest ? "•••••••••••••••••••••••• (Type to overwrite)" : "sk_test_..."} 
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ border: '1px solid var(--color-border)', padding: '1rem', borderRadius: '8px', background: 'rgba(255,255,255,0.02)' }}>
+                      <h4 style={{ fontSize: '1rem', color: 'var(--color-primary)', marginBottom: '1rem' }}>Live Mode Settings</h4>
+                      <div className="form-group" style={{marginBottom: '1rem'}}>
+                        <label className="form-label">Platform Live Client ID</label>
+                        <input 
+                          type="text" 
+                          className="form-control" 
+                          value={stripeClientIdLive} 
+                          onChange={e => setStripeClientIdLive(e.target.value)} 
+                          placeholder="ca_..." 
+                        />
+                      </div>
+                      <div className="form-group" style={{margin: 0}}>
+                        <label className="form-label">
+                          Platform Live Secret Key {hasPlatformSecretKeyLive && <span style={{color: 'var(--color-success)', fontWeight: 'normal', fontSize: '0.8rem'}}>(✓ Configured)</span>}
+                        </label>
+                        <input 
+                          type="password" 
+                          className="form-control" 
+                          value={stripePlatformSecretKeyLive} 
+                          onChange={e => setStripePlatformSecretKeyLive(e.target.value)} 
+                          placeholder={hasPlatformSecretKeyLive ? "•••••••••••••••••••••••• (Type to overwrite)" : "sk_live_..."} 
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div style={{marginTop: '2.5rem', borderTop: '1px solid var(--color-border)', paddingTop: '2rem'}}>
+                  <h3 className="title-primary" style={{fontSize: '1.2rem', marginBottom: '0.5rem'}}>Stripe Integration</h3>
+                  <p style={{color: 'var(--color-text-muted)', fontSize: '0.85rem', marginBottom: '1.5rem'}}>
+                    Link this branch to Stripe to accept customer card authorizations.
+                  </p>
+                  <div style={{display: 'flex', flexDirection: 'column', gap: '1.25rem', maxWidth: '600px'}}>
+                    <div className="form-group" style={{margin: 0}}>
+                      <label className="form-label">Connection Type</label>
+                      <select 
+                        className="form-control" 
+                        value={stripeConnectionType} 
+                        onChange={e => setStripeConnectionType(e.target.value)}
+                        disabled={!!stripeAccountId}
+                      >
+                        <option value="manual">Enter API Keys Manually (No HQ Platform Required)</option>
+                        <option value="connect">Connect via Stripe OAuth Button (Requires HQ Platform)</option>
+                      </select>
+                    </div>
+
+                    <div className="form-group" style={{margin: 0}}>
+                      <label className="form-label">Stripe Environment Mode</label>
+                      <select 
+                        className="form-control" 
+                        value={stripeMode} 
+                        onChange={e => setStripeMode(e.target.value)}
+                        disabled={stripeConnectionType === 'connect' && !!stripeAccountId}
+                      >
+                        <option value="test">Test Mode (Sandbox Testing)</option>
+                        <option value="live">Live Mode (Production Payments)</option>
+                      </select>
+                      {(stripeConnectionType === 'connect' && stripeAccountId) && (
+                        <span style={{fontSize: '0.8rem', color: 'var(--color-text-muted)', marginTop: '0.25rem', display: 'block'}}>
+                          Disconnect from Stripe to change environment mode.
+                        </span>
+                      )}
+                    </div>
+
+                    {stripeConnectionType === 'manual' ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                        <div style={{ border: '1px solid var(--color-border)', padding: '1rem', borderRadius: '8px', background: 'rgba(255,255,255,0.02)' }}>
+                          <h4 style={{ fontSize: '1rem', color: 'var(--color-primary)', marginBottom: '1rem' }}>Test Credentials</h4>
+                          <div className="form-group" style={{marginBottom: '1rem'}}>
+                            <label className="form-label">Test Publishable Key</label>
+                            <input 
+                              type="text" 
+                              className="form-control" 
+                              value={stripePublishableKeyTest} 
+                              onChange={e => setStripePublishableKeyTest(e.target.value)} 
+                              placeholder="pk_test_..." 
+                            />
+                          </div>
+                          <div className="form-group" style={{margin: 0}}>
+                            <label className="form-label">
+                              Test Secret Key {hasSecretKeyTest && <span style={{color: 'var(--color-success)', fontWeight: 'normal', fontSize: '0.8rem'}}>(✓ Configured)</span>}
+                            </label>
+                            <input 
+                              type="password" 
+                              className="form-control" 
+                              value={stripeSecretKeyTest} 
+                              onChange={e => setStripeSecretKeyTest(e.target.value)} 
+                              placeholder={hasSecretKeyTest ? "•••••••••••••••••••••••• (Type to overwrite)" : "sk_test_..."} 
+                            />
+                          </div>
+                        </div>
+
+                        <div style={{ border: '1px solid var(--color-border)', padding: '1rem', borderRadius: '8px', background: 'rgba(255,255,255,0.02)' }}>
+                          <h4 style={{ fontSize: '1rem', color: 'var(--color-primary)', marginBottom: '1rem' }}>Live Credentials</h4>
+                          <div className="form-group" style={{marginBottom: '1rem'}}>
+                            <label className="form-label">Live Publishable Key</label>
+                            <input 
+                              type="text" 
+                              className="form-control" 
+                              value={stripePublishableKeyLive} 
+                              onChange={e => setStripePublishableKeyLive(e.target.value)} 
+                              placeholder="pk_live_..." 
+                            />
+                          </div>
+                          <div className="form-group" style={{margin: 0}}>
+                            <label className="form-label">
+                              Live Secret Key {hasSecretKeyLive && <span style={{color: 'var(--color-success)', fontWeight: 'normal', fontSize: '0.8rem'}}>(✓ Configured)</span>}
+                            </label>
+                            <input 
+                              type="password" 
+                              className="form-control" 
+                              value={stripeSecretKeyLive} 
+                              onChange={e => setStripeSecretKeyLive(e.target.value)} 
+                              placeholder={hasSecretKeyLive ? "•••••••••••••••••••••••• (Type to overwrite)" : "sk_live_..."} 
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                        {stripeAccountId ? (
+                          <div style={{ border: '1px solid var(--color-success)', padding: '1.5rem', borderRadius: '8px', background: 'rgba(43, 138, 62, 0.05)', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--color-success)', fontWeight: 'bold', fontSize: '1.1rem' }}>
+                              <span style={{ display: 'inline-block', width: '10px', height: '10px', borderRadius: '50%', background: 'var(--color-success)' }}></span>
+                              Stripe Connected Successfully
+                            </div>
+                            
+                            <div style={{ fontSize: '0.9rem', color: 'var(--color-text)', display: 'grid', gridTemplateColumns: '120px 1fr', gap: '0.5rem', marginTop: '0.5rem' }}>
+                              <span style={{ color: 'var(--color-text-muted)' }}>Account Name:</span>
+                              <strong>{stripeAccountName}</strong>
+                              
+                              <span style={{ color: 'var(--color-text-muted)' }}>Account Email:</span>
+                              <strong>{stripeAccountEmail || 'Not Provided'}</strong>
+                              
+                              <span style={{ color: 'var(--color-text-muted)' }}>Stripe Account ID:</span>
+                              <code style={{ fontSize: '0.85rem', background: 'rgba(255,255,255,0.05)', padding: '0.1rem 0.3rem', borderRadius: '4px', width: 'fit-content' }}>{stripeAccountId}</code>
+                              
+                              <span style={{ color: 'var(--color-text-muted)' }}>Active Mode:</span>
+                              <strong style={{ color: stripeMode === 'live' ? 'var(--color-warning)' : 'var(--color-primary)', textTransform: 'uppercase' }}>
+                                {stripeMode} Mode
+                              </strong>
+                            </div>
+
+                            <button 
+                              type="button" 
+                              className="btn btn-outline" 
+                              onClick={handleStripeDisconnect}
+                              style={{ marginTop: '1rem', alignSelf: 'flex-start', borderColor: 'var(--color-error)', color: 'var(--color-error)' }}
+                            >
+                              Disconnect Stripe Account
+                            </button>
+                          </div>
+                        ) : (
+                          <div style={{ border: '1px solid var(--color-border)', padding: '1.5rem', borderRadius: '8px', background: 'rgba(255,255,255,0.01)', textAlign: 'center' }}>
+                            <p style={{ fontSize: '0.95rem', marginBottom: '1.25rem', color: 'var(--color-text)' }}>
+                              Connecting your account will allow instant slot deposits directly to your branch.
+                            </p>
+                            <button 
+                              type="button" 
+                              className="btn btn-primary" 
+                              onClick={handleStripeConnect}
+                              style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 auto', padding: '0.6rem 2rem' }}
+                            >
+                              <CreditCard size={18} /> Connect with Stripe
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {(userFranchiseId === 'all' && selectedBranchId === 'hq') && (
@@ -1166,6 +1788,1297 @@ function SettingsTab({ userFranchiseId }) {
         ) : (
           <p style={{color: 'var(--color-text-muted)'}}>Please select a branch to configure brackets.</p>
         )}
+      </div>
+    </div>
+  );
+}
+
+function SVGLineChart({ data }) {
+  const [hoveredIndex, setHoveredIndex] = useState(null);
+  
+  const width = 500;
+  const height = 200;
+  const paddingLeft = 40;
+  const paddingRight = 20;
+  const paddingTop = 20;
+  const paddingBottom = 30;
+
+  const maxVal = Math.max(...data.map(d => d.covers), 5);
+  const points = data.map((d, i) => {
+    const x = paddingLeft + (i * (width - paddingLeft - paddingRight) / (data.length - 1 || 1));
+    const y = height - paddingBottom - (d.covers * (height - paddingTop - paddingBottom) / maxVal);
+    return { x, y, label: d.label, val: d.covers };
+  });
+
+  const linePath = points.reduce((acc, p, i) => {
+    return i === 0 ? `M ${p.x} ${p.y}` : `${acc} L ${p.x} ${p.y}`;
+  }, "");
+
+  const areaPath = points.length > 0 
+    ? `${linePath} L ${points[points.length - 1].x} ${height - paddingBottom} L ${points[0].x} ${height - paddingBottom} Z`
+    : "";
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: '100%', background: 'transparent' }}>
+      <defs>
+        <linearGradient id="chartGradient" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--color-primary)" stopOpacity="0.4" />
+          <stop offset="100%" stopColor="var(--color-primary)" stopOpacity="0.0" />
+        </linearGradient>
+      </defs>
+      
+      {/* Horizontal Gridlines */}
+      {[0, 0.25, 0.5, 0.75, 1].map((ratio, i) => {
+        const y = paddingTop + ratio * (height - paddingTop - paddingBottom);
+        const gridVal = Math.round(maxVal * (1 - ratio));
+        return (
+          <g key={i}>
+            <line 
+              x1={paddingLeft} 
+              y1={y} 
+              x2={width - paddingRight} 
+              y2={y} 
+              stroke="rgba(255,255,255,0.06)" 
+              strokeDasharray="4 4" 
+            />
+            <text 
+              x={paddingLeft - 8} 
+              y={y + 4} 
+              fill="var(--color-text-muted)" 
+              fontSize="10" 
+              textAnchor="end"
+            >
+              {gridVal}
+            </text>
+          </g>
+        );
+      })}
+
+      {/* Area Path under line */}
+      {areaPath && <path d={areaPath} fill="url(#chartGradient)" />}
+
+      {/* Path Line */}
+      {linePath && (
+        <path 
+          d={linePath} 
+          fill="none" 
+          stroke="var(--color-primary)" 
+          strokeWidth="3" 
+          strokeLinecap="round"
+        />
+      )}
+
+      {/* Data Dots & Tooltips */}
+      {points.map((p, i) => (
+        <g key={i}>
+          <circle 
+            cx={p.x} 
+            cy={p.y} 
+            r={hoveredIndex === i ? "6" : "4"} 
+            fill="var(--color-background)" 
+            stroke="var(--color-primary)" 
+            strokeWidth="2" 
+            style={{ transition: 'all 0.15s ease-out' }}
+          />
+          {/* Invisible larger hover trigger */}
+          <circle 
+            cx={p.x} 
+            cy={p.y} 
+            r="14" 
+            fill="transparent" 
+            style={{ cursor: 'pointer' }}
+            onMouseEnter={() => setHoveredIndex(i)}
+            onMouseLeave={() => setHoveredIndex(null)}
+          />
+          {/* Tooltip on top */}
+          {hoveredIndex === i && (
+            <g style={{ pointerEvents: 'none' }}>
+              <rect 
+                x={p.x - 25} 
+                y={p.y - 32} 
+                width="50" 
+                height="22" 
+                rx="4" 
+                fill="var(--color-primary)" 
+                stroke="var(--color-primary)" 
+                strokeWidth="1"
+              />
+              <text 
+                x={p.x} 
+                y={p.y - 17} 
+                fill="white" 
+                fontSize="10" 
+                textAnchor="middle" 
+                fontWeight="bold"
+              >
+                {p.val}
+              </text>
+            </g>
+          )}
+        </g>
+      ))}
+
+      {/* X Axis Labels */}
+      {points.filter((_, idx) => data.length < 10 || idx % Math.ceil(data.length / 6) === 0).map((p, i) => (
+        <text 
+          key={i}
+          x={p.x} 
+          y={height - 8} 
+          fill="var(--color-text-muted)" 
+          fontSize="9" 
+          textAnchor="middle"
+        >
+          {p.label}
+        </text>
+      ))}
+    </svg>
+  );
+}
+
+const getReservationDateTime = (r) => {
+  if (r.date && r.time) {
+    try {
+      const [hour, min] = r.time.split(':');
+      const [y, m, d] = r.date.split('-');
+      return new Date(parseInt(y), parseInt(m) - 1, parseInt(d), parseInt(hour), parseInt(min));
+    } catch(e) {}
+  }
+  if (r.createdAt) return r.createdAt.toDate ? r.createdAt.toDate() : new Date(r.createdAt);
+  if (r.timestamp) return r.timestamp.toDate ? r.timestamp.toDate() : new Date(r.timestamp);
+  return new Date();
+};
+
+const getWaitlistDateTime = (w) => {
+  if (w.createdAt) return w.createdAt.toDate ? w.createdAt.toDate() : new Date(w.createdAt);
+  if (w.timestamp) return w.timestamp.toDate ? w.timestamp.toDate() : new Date(w.timestamp);
+  return new Date();
+};
+
+function ReportingTab({ userFranchiseId }) {
+  const [franchises, setFranchises] = useState([]);
+  const [selectedBranchId, setSelectedBranchId] = useState(userFranchiseId === 'all' ? 'all' : userFranchiseId);
+  const [timeRange, setTimeRange] = useState("7d"); // 'today' | '7d' | '30d' | 'custom'
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [reservationsData, setReservationsData] = useState([]);
+  const [waitlistData, setWaitlistData] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (userFranchiseId === 'all') {
+      const unsub = onSnapshot(collection(db, 'franchises'), snap => {
+        setFranchises(snap.docs.map(d => ({id: d.id, ...d.data()})));
+      });
+      return () => unsub();
+    }
+  }, [userFranchiseId]);
+
+  useEffect(() => {
+    setLoading(true);
+    const branchToQuery = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
+
+    // Secure Firestore Scoping: Query matches user franchise permissions to prevent security rejection
+    const resQuery = branchToQuery === 'all' 
+      ? collection(db, 'reservations') 
+      : query(collection(db, 'reservations'), where('franchiseId', '==', branchToQuery));
+      
+    const waitQuery = branchToQuery === 'all' 
+      ? collection(db, 'waitlist') 
+      : query(collection(db, 'waitlist'), where('franchiseId', '==', branchToQuery));
+
+    const unsubRes = onSnapshot(resQuery, snap => {
+      setReservationsData(snap.docs.map(d => ({id: d.id, ...d.data()})));
+      setLoading(false);
+    }, err => {
+      console.error("Firestore Res Query Error:", err);
+      setLoading(false);
+    });
+
+    const unsubWait = onSnapshot(waitQuery, snap => {
+      setWaitlistData(snap.docs.map(d => ({id: d.id, ...d.data()})));
+    }, err => {
+      console.error("Firestore Wait Query Error:", err);
+    });
+
+    return () => {
+      unsubRes();
+      unsubWait();
+    };
+  }, [userFranchiseId, selectedBranchId]);
+
+  const filteredReservations = React.useMemo(() => {
+    return reservationsData.filter(item => {
+      const diningDate = getReservationDateTime(item);
+      const now = new Date();
+      
+      if (timeRange === 'today') {
+        const todayStr = now.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        const itemDateStr = diningDate.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        return todayStr === itemDateStr;
+      }
+      if (timeRange === '7d') {
+        const diffMs = now - diningDate;
+        const diffDays = diffMs / (1000 * 60 * 60 * 24);
+        return diffDays >= 0 && diffDays <= 7;
+      }
+      if (timeRange === '30d') {
+        const diffMs = now - diningDate;
+        const diffDays = diffMs / (1000 * 60 * 60 * 24);
+        return diffDays >= 0 && diffDays <= 30;
+      }
+      if (timeRange === 'custom') {
+        if (!startDate || !endDate) return true;
+        const start = new Date(startDate + 'T00:00:00');
+        const end = new Date(endDate + 'T23:59:59');
+        return diningDate >= start && diningDate <= end;
+      }
+      return true;
+    });
+  }, [reservationsData, timeRange, startDate, endDate]);
+
+  const filteredWaitlist = React.useMemo(() => {
+    return waitlistData.filter(item => {
+      const waitDate = getWaitlistDateTime(item);
+      const now = new Date();
+      
+      if (timeRange === 'today') {
+        const todayStr = now.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        const itemDateStr = waitDate.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        return todayStr === itemDateStr;
+      }
+      if (timeRange === '7d') {
+        const diffMs = now - waitDate;
+        const diffDays = diffMs / (1000 * 60 * 60 * 24);
+        return diffDays >= 0 && diffDays <= 7;
+      }
+      if (timeRange === '30d') {
+        const diffMs = now - waitDate;
+        const diffDays = diffMs / (1000 * 60 * 60 * 24);
+        return diffDays >= 0 && diffDays <= 30;
+      }
+      if (timeRange === 'custom') {
+        if (!startDate || !endDate) return true;
+        const start = new Date(startDate + 'T00:00:00');
+        const end = new Date(endDate + 'T23:59:59');
+        return waitDate >= start && waitDate <= end;
+      }
+      return true;
+    });
+  }, [waitlistData, timeRange, startDate, endDate]);
+
+  const stats = React.useMemo(() => {
+    let totalCovers = 0;
+    let totalReservationsCount = filteredReservations.length;
+    let seatedReservationsCount = 0;
+    let cancelledReservationsCount = 0;
+    let pendingReservationsCount = 0;
+    let totalRevenue = 0;
+    
+    filteredReservations.forEach(r => {
+      if (r.status === 'seated') {
+        seatedReservationsCount++;
+        totalCovers += (r.partySize || 0);
+      }
+      if (r.status === 'accepted') {
+        totalCovers += (r.partySize || 0);
+      }
+      if (r.status === 'cancelled' || r.status === 'declined') {
+        cancelledReservationsCount++;
+      }
+      if (r.status === 'pending') {
+        pendingReservationsCount++;
+      }
+      if (r.status === 'accepted' || r.status === 'seated') {
+        totalRevenue += (r.advancePrice || 0);
+      }
+    });
+
+    let totalWaitlistCount = filteredWaitlist.length;
+    let seatedWaitlistCount = 0;
+    let cancelledWaitlistCount = 0;
+    let totalWaitMs = 0;
+    let waitCount = 0;
+
+    filteredWaitlist.forEach(w => {
+      if (w.status === 'seated') {
+        seatedWaitlistCount++;
+        totalCovers += (w.partySize || 0);
+        
+        if (w.createdAt && w.seatedAt) {
+          const created = w.createdAt.toDate ? w.createdAt.toDate() : new Date(w.createdAt);
+          const seated = w.seatedAt.toDate ? w.seatedAt.toDate() : new Date(w.seatedAt);
+          const diff = seated - created;
+          if (diff > 0) {
+            totalWaitMs += diff;
+            waitCount++;
+          }
+        }
+      }
+      if (w.status === 'cancelled' || w.status === 'no-show') {
+        cancelledWaitlistCount++;
+      }
+    });
+
+    const averageWaitMins = waitCount > 0 ? Math.round((totalWaitMs / waitCount) / (1000 * 60)) : 0;
+    const resSeatedRate = totalReservationsCount > pendingReservationsCount 
+      ? Math.round((seatedReservationsCount / (totalReservationsCount - pendingReservationsCount)) * 100) 
+      : 0;
+
+    const waitSeatedRate = totalWaitlistCount > 0
+      ? Math.round((seatedWaitlistCount / totalWaitlistCount) * 100)
+      : 0;
+
+    return {
+      totalCovers,
+      totalReservationsCount,
+      seatedReservationsCount,
+      cancelledReservationsCount,
+      pendingReservationsCount,
+      totalRevenue,
+      totalWaitlistCount,
+      seatedWaitlistCount,
+      averageWaitMins,
+      resSeatedRate,
+      waitSeatedRate
+    };
+  }, [filteredReservations, filteredWaitlist]);
+
+  const trendData = React.useMemo(() => {
+    const dates = [];
+    const counts = {};
+    const revenue = {};
+    
+    let limit = 7;
+    let isDaily = true;
+
+    if (timeRange === 'today') {
+      limit = 12;
+      isDaily = false;
+    } else if (timeRange === '7d') {
+      limit = 7;
+      isDaily = true;
+    } else if (timeRange === '30d') {
+      limit = 30;
+      isDaily = true;
+    } else if (timeRange === 'custom') {
+      if (startDate && endDate) {
+        const start = new Date(startDate + 'T00:00:00');
+        const end = new Date(endDate + 'T23:59:59');
+        const diffMs = end - start;
+        limit = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+        if (limit <= 0) limit = 1;
+        if (limit > 90) limit = 90; // Cap trend points to 90 to prevent browser lag
+        isDaily = true;
+        
+        for (let i = 0; i < limit; i++) {
+          const temp = new Date(start);
+          temp.setDate(start.getDate() + i);
+          const dateStr = temp.toLocaleDateString([], { month: 'short', day: 'numeric' });
+          dates.push(dateStr);
+          counts[dateStr] = 0;
+          revenue[dateStr] = 0;
+        }
+      } else {
+        limit = 7;
+        isDaily = true;
+      }
+    }
+
+    if (timeRange !== 'custom' || (!startDate || !endDate)) {
+      if (!isDaily) {
+        for (let i = limit - 1; i >= 0; i--) {
+          const d = new Date();
+          d.setHours(d.getHours() - (i * 2));
+          const hourStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          dates.push(hourStr);
+          counts[hourStr] = 0;
+          revenue[hourStr] = 0;
+        }
+      } else {
+        for (let i = limit - 1; i >= 0; i--) {
+          const d = new Date();
+          d.setDate(d.getDate() - i);
+          const dateStr = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+          dates.push(dateStr);
+          counts[dateStr] = 0;
+          revenue[dateStr] = 0;
+        }
+      }
+    }
+
+    filteredReservations.forEach(r => {
+      if (r.status === 'seated' || r.status === 'accepted') {
+        const diningDate = getReservationDateTime(r);
+        let key = '';
+        if (!isDaily) {
+          const hour = diningDate.getHours();
+          const targetHour = Math.floor(hour / 2) * 2;
+          const tempDate = new Date();
+          tempDate.setHours(targetHour, 0, 0, 0);
+          key = tempDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        } else {
+          key = diningDate.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        }
+        if (counts[key] !== undefined) {
+          counts[key] += (r.partySize || 0);
+          revenue[key] += (r.advancePrice || 0);
+        }
+      }
+    });
+
+    filteredWaitlist.forEach(w => {
+      if (w.status === 'seated') {
+        const waitDate = getWaitlistDateTime(w);
+        let key = '';
+        if (!isDaily) {
+          const hour = waitDate.getHours();
+          const targetHour = Math.floor(hour / 2) * 2;
+          const tempDate = new Date();
+          tempDate.setHours(targetHour, 0, 0, 0);
+          key = tempDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        } else {
+          key = waitDate.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        }
+        if (counts[key] !== undefined) {
+          counts[key] += (w.partySize || 0);
+        }
+      }
+    });
+
+    return dates.map(label => ({
+      label,
+      covers: counts[label] || 0,
+      revenue: revenue[label] || 0
+    }));
+  }, [filteredReservations, filteredWaitlist, timeRange, startDate, endDate]);
+
+  // Group size distribution computation
+  const partySizeDist = React.useMemo(() => {
+    const groups = {
+      '1 - 5 Guests': 0,
+      '5 - 8 Guests': 0,
+      '8 - 12 Guests': 0,
+      '12+ Guests': 0
+    };
+    let totalCount = 0;
+    
+    const add = (size) => {
+      if (size <= 5) groups['1 - 5 Guests']++;
+      else if (size >= 6 && size <= 8) groups['5 - 8 Guests']++;
+      else if (size >= 9 && size <= 12) groups['8 - 12 Guests']++;
+      else if (size >= 13) groups['12+ Guests']++;
+      totalCount++;
+    };
+
+    filteredReservations.forEach(r => {
+      if (r.status === 'seated' || r.status === 'accepted') {
+        add(r.partySize || 2);
+      }
+    });
+
+    filteredWaitlist.forEach(w => {
+      if (w.status === 'seated') {
+        add(w.partySize || 2);
+      }
+    });
+
+    return Object.entries(groups).map(([label, count]) => ({
+      label,
+      count,
+      pct: totalCount > 0 ? Math.round((count / totalCount) * 100) : 0
+    }));
+  }, [filteredReservations, filteredWaitlist]);
+
+  // Popular Dining hour brackets computation
+  const popularTimes = React.useMemo(() => {
+    const brackets = {
+      'Lunch (11 AM - 3 PM)': 0,
+      'Afternoon (3 PM - 6 PM)': 0,
+      'Dinner Peak (6 PM - 9 PM)': 0,
+      'Late Night (9 PM - Midnight)': 0,
+      'Morning/Off-Peak': 0
+    };
+    let totalCovers = 0;
+
+    const add = (hour, covers) => {
+      if (hour >= 11 && hour < 15) brackets['Lunch (11 AM - 3 PM)'] += covers;
+      else if (hour >= 15 && hour < 18) brackets['Afternoon (3 PM - 6 PM)'] += covers;
+      else if (hour >= 18 && hour < 21) brackets['Dinner Peak (6 PM - 9 PM)'] += covers;
+      else if (hour >= 21 || hour < 2) brackets['Late Night (9 PM - Midnight)'] += covers;
+      else brackets['Morning/Off-Peak'] += covers;
+      totalCovers += covers;
+    };
+
+    filteredReservations.forEach(r => {
+      if (r.status === 'seated' || r.status === 'accepted') {
+        const d = getReservationDateTime(r);
+        add(d.getHours(), r.partySize || 2);
+      }
+    });
+
+    filteredWaitlist.forEach(w => {
+      if (w.status === 'seated') {
+        const d = getWaitlistDateTime(w);
+        add(d.getHours(), w.partySize || 2);
+      }
+    });
+
+    return Object.entries(brackets).map(([label, covers]) => ({
+      label,
+      covers,
+      pct: totalCovers > 0 ? Math.round((covers / totalCovers) * 100) : 0
+    }));
+  }, [filteredReservations, filteredWaitlist]);
+
+  // Franchise performance breakdown computation (HQ Only)
+  const franchiseContribution = React.useMemo(() => {
+    if (selectedBranchId !== 'all') return [];
+    
+    const data = {};
+    franchises.forEach(f => {
+      data[f.id] = {
+        name: f.name,
+        reservations: 0,
+        walkins: 0,
+        covers: 0,
+        revenue: 0
+      };
+    });
+
+    data['hq'] = {
+      name: 'HQ Default',
+      reservations: 0,
+      walkins: 0,
+      covers: 0,
+      revenue: 0
+    };
+
+    filteredReservations.forEach(r => {
+      const fId = r.franchiseId || 'hq';
+      if (!data[fId]) {
+        data[fId] = { name: `Branch (${fId})`, reservations: 0, walkins: 0, covers: 0, revenue: 0 };
+      }
+      if (r.status === 'seated' || r.status === 'accepted') {
+        data[fId].reservations++;
+        data[fId].covers += (r.partySize || 0);
+        data[fId].revenue += (r.advancePrice || 0);
+      }
+    });
+
+    filteredWaitlist.forEach(w => {
+      const fId = w.franchiseId || 'hq';
+      if (!data[fId]) {
+        data[fId] = { name: `Branch (${fId})`, reservations: 0, walkins: 0, covers: 0, revenue: 0 };
+      }
+      if (w.status === 'seated') {
+        data[fId].walkins++;
+        data[fId].covers += (w.partySize || 0);
+      }
+    });
+
+    return Object.values(data).filter(item => item.covers > 0 || item.revenue > 0 || franchises.some(f => f.name === item.name));
+  }, [filteredReservations, filteredWaitlist, franchises, selectedBranchId]);
+
+  // Cancellation and No-show loss computation
+  const cancellationStats = React.useMemo(() => {
+    let total = filteredReservations.length;
+    let cancelled = 0;
+    let noShow = 0;
+    filteredReservations.forEach(r => {
+      if (r.status === 'cancelled' || r.status === 'declined') cancelled++;
+      if (r.status === 'no-show') noShow++;
+    });
+    return {
+      cancelled,
+      noShow,
+      rate: total > 0 ? Math.round(((cancelled + noShow) / total) * 100) : 0
+    };
+  }, [filteredReservations]);
+
+  const handleDownloadPDF = () => {
+    const printWindow = window.open('', '_blank');
+    const activeBranchName = selectedBranchId === 'all' 
+      ? 'All Branches (HQ)' 
+      : (franchises.find(f => f.id === selectedBranchId)?.name || 'Branch');
+    
+    const timeRangeLabel = timeRange === 'today' ? 'Today' 
+      : timeRange === '7d' ? 'Last 7 Days' 
+      : timeRange === '30d' ? 'Last 30 Days'
+      : `Custom Range (${startDate || 'Start'} to ${endDate || 'End'})`;
+
+    printWindow.document.write(`
+      <html>
+        <head>
+          <title>KarachiXpress Analytics Report - ${activeBranchName}</title>
+          <style>
+            body {
+              font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+              color: #1a1a1a;
+              padding: 40px;
+              line-height: 1.5;
+              background: white;
+            }
+            .header {
+              border-bottom: 2px solid #D32F2F;
+              padding-bottom: 20px;
+              margin-bottom: 30px;
+              display: flex;
+              justify-content: space-between;
+              align-items: flex-end;
+            }
+            .header h1 {
+              color: #D32F2F;
+              margin: 0;
+              font-size: 24px;
+            }
+            .header p {
+              margin: 5px 0 0 0;
+              color: #666;
+              font-size: 14px;
+            }
+            .meta-info {
+              text-align: right;
+              font-size: 12px;
+              color: #777;
+            }
+            .kpi-container {
+              display: grid;
+              grid-template-columns: repeat(4, 1fr);
+              gap: 15px;
+              margin-bottom: 40px;
+            }
+            .kpi-card {
+              border: 1px solid #e0e0e0;
+              border-radius: 8px;
+              padding: 15px;
+              background: #fafafa;
+            }
+            .kpi-card span {
+              font-size: 11px;
+              color: #666;
+              text-transform: uppercase;
+              display: block;
+              margin-bottom: 5px;
+            }
+            .kpi-card strong {
+              font-size: 20px;
+              color: #111;
+            }
+            .section-title {
+              font-size: 16px;
+              color: #333;
+              border-bottom: 1px solid #e0e0e0;
+              padding-bottom: 8px;
+              margin-bottom: 20px;
+              margin-top: 30px;
+            }
+            .chart-container {
+              border: 1px solid #e0e0e0;
+              border-radius: 8px;
+              padding: 20px;
+              margin-bottom: 30px;
+              background: #fafafa;
+            }
+            .chart-svg {
+              width: 100%;
+              height: 200px;
+            }
+            .distribution-grid {
+              display: grid;
+              grid-template-columns: 1fr 1fr;
+              gap: 30px;
+            }
+            .dist-item {
+              margin-bottom: 15px;
+            }
+            .dist-label {
+              display: flex;
+              justify-content: space-between;
+              font-size: 13px;
+              margin-bottom: 4px;
+            }
+            .progress-bar-bg {
+              background: #e0e0e0;
+              height: 10px;
+              border-radius: 5px;
+              overflow: hidden;
+            }
+            .progress-bar-fill {
+              height: 100%;
+              border-radius: 5px;
+            }
+            .footer {
+              margin-top: 60px;
+              border-top: 1px solid #e0e0e0;
+              padding-top: 15px;
+              font-size: 11px;
+              color: #999;
+              text-align: center;
+            }
+            @media print {
+              body { padding: 0; }
+              .no-print { display: none; }
+            }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <div>
+              <h1>KarachiXpress Analytics Report</h1>
+              <p>Branch: ${activeBranchName} | Period: ${timeRangeLabel}</p>
+            </div>
+            <div class="meta-info">
+              <p>Generated: ${new Date().toLocaleString()}</p>
+              <p>Status: Production Audited</p>
+            </div>
+          </div>
+
+          <div class="kpi-container">
+            <div class="kpi-card">
+              <span>Total Covers (Seated)</span>
+              <strong>${stats.totalCovers}</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Avg Walk-in Wait</span>
+              <strong>${stats.averageWaitMins} mins</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Reservation Seat %</span>
+              <strong>${stats.resSeatedRate}%</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Deposit Revenue</span>
+              <strong>$${stats.totalRevenue.toFixed(2)}</strong>
+            </div>
+          </div>
+
+          <div class="section-title">Seated Guest Trends</div>
+          <div class="chart-container">
+            <svg viewBox="0 0 500 200" style="width: 100%; height: 200px; background: transparent;">
+              <defs>
+                <linearGradient id="chartGradientPrint" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#D32F2F" stop-opacity="0.2" />
+                  <stop offset="100%" stop-color="#D32F2F" stop-opacity="0.0" />
+                </linearGradient>
+              </defs>
+              
+              ${[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+                const y = 20 + ratio * 150;
+                const gridVal = Math.round(Math.max(...trendData.map(d => d.covers), 5) * (1 - ratio));
+                return `
+                  <line x1="40" y1="${y}" x2="480" y2="${y}" stroke="#e0e0e0" stroke-dasharray="4 4" />
+                  <text x="32" y="${y + 4}" fill="#666" font-size="10" text-anchor="end">${gridVal}</text>
+                `;
+              }).join('')}
+
+              <path d="${
+                trendData.map((d, i) => {
+                  const x = 40 + (i * 440 / (trendData.length - 1 || 1));
+                  const y = 170 - (d.covers * 150 / Math.max(...trendData.map(d => d.covers), 5));
+                  return `${i === 0 ? 'M' : 'L'} ${x} ${y}`;
+                }).join(' ') + ` L 480 170 L 40 170 Z`
+              }" fill="url(#chartGradientPrint)" />
+              
+              <path d="${
+                trendData.map((d, i) => {
+                  const x = 40 + (i * 440 / (trendData.length - 1 || 1));
+                  const y = 170 - (d.covers * 150 / Math.max(...trendData.map(d => d.covers), 5));
+                  return `${i === 0 ? 'M' : 'L'} ${x} ${y}`;
+                }).join(' ')
+              }" fill="none" stroke="#D32F2F" stroke-width="3" stroke-linecap="round" />
+
+              ${trendData.map((d, i) => {
+                const x = 40 + (i * 440 / (trendData.length - 1 || 1));
+                const y = 170 - (d.covers * 150 / Math.max(...trendData.map(d => d.covers), 5));
+                return `<circle cx="${x}" cy="${y}" r="3.5" fill="white" stroke="#D32F2F" stroke-width="2" />`;
+              }).join('')}
+
+              ${trendData.filter((_, idx) => trendData.length < 10 || idx % Math.ceil(trendData.length / 6) === 0).map((d, i) => {
+                const x = 40 + (trendData.indexOf(d) * 440 / (trendData.length - 1 || 1));
+                return `<text x="${x}" y="192" fill="#666" font-size="9" text-anchor="middle">${d.label}</text>`;
+              }).join('')}
+            </svg>
+          </div>
+
+          <div class="distribution-grid">
+            <div>
+              <div class="section-title">Reservation Analysis</div>
+              <div class="dist-item">
+                <div class="dist-label">
+                  <span>Seated Reservations</span>
+                  <strong>${stats.seatedReservationsCount} (${stats.resSeatedRate}%)</strong>
+                </div>
+                <div class="progress-bar-bg">
+                  <div class="progress-bar-fill" style="width: ${stats.resSeatedRate}%; background: #4caf50;"></div>
+                </div>
+              </div>
+
+              <div class="dist-item">
+                <div class="dist-label">
+                  <span>Cancelled / Declined</span>
+                  <strong>${stats.cancelledReservationsCount} (${stats.totalReservationsCount > 0 ? Math.round((stats.cancelledReservationsCount / stats.totalReservationsCount) * 100) : 0}%)</strong>
+                </div>
+                <div class="progress-bar-bg">
+                  <div class="progress-bar-fill" style="width: ${stats.totalReservationsCount > 0 ? Math.round((stats.cancelledReservationsCount / stats.totalReservationsCount) * 100) : 0}%; background: #f44336;"></div>
+                </div>
+              </div>
+
+              <div class="dist-item">
+                <div class="dist-label">
+                  <span>Pending Confirmation</span>
+                  <strong>${stats.pendingReservationsCount} (${stats.totalReservationsCount > 0 ? Math.round((stats.pendingReservationsCount / stats.totalReservationsCount) * 100) : 0}%)</strong>
+                </div>
+                <div class="progress-bar-bg">
+                  <div class="progress-bar-fill" style="width: ${stats.totalReservationsCount > 0 ? Math.round((stats.pendingReservationsCount / stats.totalReservationsCount) * 100) : 0}%; background: #ff9800;"></div>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div class="section-title">Waitlist / Walk-in Analysis</div>
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; text-align: center; margin-top: 10px;">
+                <div style="border: 1px solid #e0e0e0; border-radius: 6px; padding: 15px; background: #fafafa;">
+                  <span style="font-size: 11px; color: #666; display: block; margin-bottom: 5px;">WALK-INS SEATED</span>
+                  <strong style="font-size: 18px;">${stats.seatedWaitlistCount} / ${stats.totalWaitlistCount}</strong>
+                </div>
+                <div style="border: 1px solid #e0e0e0; border-radius: 6px; padding: 15px; background: #fafafa;">
+                  <span style="font-size: 11px; color: #666; display: block; margin-bottom: 5px;">SEATED CONVERSIONS</span>
+                  <strong style="font-size: 18px;">${stats.waitSeatedRate}%</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          </div>
+
+          ${selectedBranchId === 'all' ? `
+            <div class="section-title">Franchise Performance Breakdown</div>
+            <table style="width: 100%; border-collapse: collapse; margin-bottom: 30px; font-size: 12px; border: 1px solid #e0e0e0; border-radius: 8px;">
+              <thead>
+                <tr style="background: #fafafa; border-bottom: 2px solid #D32F2F; text-align: left;">
+                  <th style="padding: 10px; border: 1px solid #e0e0e0;">Branch Name</th>
+                  <th style="padding: 10px; border: 1px solid #e0e0e0; text-align: center;">Reservations</th>
+                  <th style="padding: 10px; border: 1px solid #e0e0e0; text-align: center;">Walk-ins</th>
+                  <th style="padding: 10px; border: 1px solid #e0e0e0; text-align: center; color: #D32F2F; font-weight: bold;">Total Seated Covers</th>
+                  <th style="padding: 10px; border: 1px solid #e0e0e0; text-align: right;">Captured Revenue</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${franchiseContribution.map(item => `
+                  <tr style="border-bottom: 1px solid #e0e0e0;">
+                    <td style="padding: 10px; border: 1px solid #e0e0e0; font-weight: bold;">${item.name}</td>
+                    <td style="padding: 10px; border: 1px solid #e0e0e0; text-align: center;">${item.reservations}</td>
+                    <td style="padding: 10px; border: 1px solid #e0e0e0; text-align: center;">${item.walkins}</td>
+                    <td style="padding: 10px; border: 1px solid #e0e0e0; text-align: center; color: #D32F2F; font-weight: bold;">${item.covers}</td>
+                    <td style="padding: 10px; border: 1px solid #e0e0e0; text-align: right; font-weight: bold;">$${item.revenue.toFixed(2)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          ` : ''}
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 30px; margin-top: 30px;">
+            <div>
+              <div class="section-title">Party Size Distribution</div>
+              <table style="width: 100%; border-collapse: collapse; font-size: 12px; border: 1px solid #e0e0e0;">
+                <thead>
+                  <tr style="background: #fafafa; border-bottom: 1px solid #e0e0e0; text-align: left;">
+                    <th style="padding: 8px;">Party Size</th>
+                    <th style="padding: 8px; text-align: center;">Parties</th>
+                    <th style="padding: 8px; text-align: right;">Percentage</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${partySizeDist.map(item => `
+                    <tr style="border-bottom: 1px solid #e0e0e0;">
+                      <td style="padding: 8px;">${item.label}</td>
+                      <td style="padding: 8px; text-align: center; font-weight: bold;">${item.count}</td>
+                      <td style="padding: 8px; text-align: right;">${item.pct}%</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+
+            <div>
+              <div class="section-title">Popular Dining Brackets</div>
+              <table style="width: 100%; border-collapse: collapse; font-size: 12px; border: 1px solid #e0e0e0;">
+                <thead>
+                  <tr style="background: #fafafa; border-bottom: 1px solid #e0e0e0; text-align: left;">
+                    <th style="padding: 8px;">Time Bracket</th>
+                    <th style="padding: 8px; text-align: center;">Covers</th>
+                    <th style="padding: 8px; text-align: right;">Percentage</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${popularTimes.map(item => `
+                    <tr style="border-bottom: 1px solid #e0e0e0;">
+                      <td style="padding: 8px;">${item.label}</td>
+                      <td style="padding: 8px; text-align: center; font-weight: bold;">${item.covers}</td>
+                      <td style="padding: 8px; text-align: right;">${item.pct}%</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div style="margin-top: 30px; border: 1px solid #e0e0e0; border-radius: 6px; padding: 15px; background: #fafafa; font-size: 12px;">
+            <strong style="color: #D32F2F;">Reservation Drop-out Summary:</strong> 
+            Total cancellations/declined: <strong>${cancellationStats.cancelled}</strong> | No-shows: <strong>${cancellationStats.noShow}</strong> | Drop-out Rate: <strong>${cancellationStats.rate}%</strong>
+          </div>
+
+          <div class="footer">
+            <p>© KarachiXpress Reserve. All rights reserved. Confidential and proprietary report document.</p>
+          </div>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+    printWindow.focus();
+    setTimeout(() => {
+      printWindow.print();
+    }, 500);
+  };
+
+  if (loading) {
+    return (
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', color: 'var(--color-text-muted)' }}>
+        <Clock className="animate-spin" size={32} style={{ color: 'var(--color-primary)', marginRight: '1rem' }} />
+        <span>Loading report analytics...</span>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div className="dashboard-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+        <div>
+          <h1 className="dashboard-title">Reporting & Analytics</h1>
+          <p style={{color: 'var(--color-text-muted)'}}>Review cover trends, seated ratios, average waitlist times, and deposit revenues.</p>
+        </div>
+        
+        {/* Controls */}
+        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          {userFranchiseId === 'all' && (
+            <select 
+              className="form-control" 
+              value={selectedBranchId} 
+              onChange={e => setSelectedBranchId(e.target.value)}
+              style={{ width: '180px', margin: 0 }}
+            >
+              <option value="all">All Branches (HQ)</option>
+              {franchises.map(f => (
+                <option key={f.id} value={f.id}>{f.name}</option>
+              ))}
+            </select>
+          )}
+
+          <div className="btn-group" style={{ display: 'flex', background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: '8px', padding: '0.2rem', margin: 0 }}>
+            <button 
+              className="btn" 
+              onClick={() => setTimeRange('today')}
+              style={{ 
+                padding: '0.4rem 1rem', 
+                fontSize: '0.85rem',
+                background: timeRange === 'today' ? 'var(--color-primary)' : 'transparent',
+                color: timeRange === 'today' ? 'white' : 'var(--color-text-muted)',
+                borderRadius: '6px'
+              }}
+            >
+              24 Hours
+            </button>
+            <button 
+              className="btn" 
+              onClick={() => setTimeRange('7d')}
+              style={{ 
+                padding: '0.4rem 1rem', 
+                fontSize: '0.85rem',
+                background: timeRange === '7d' ? 'var(--color-primary)' : 'transparent',
+                color: timeRange === '7d' ? 'white' : 'var(--color-text-muted)',
+                borderRadius: '6px'
+              }}
+            >
+              7 Days
+            </button>
+            <button 
+              className="btn" 
+              onClick={() => setTimeRange('30d')}
+              style={{ 
+                padding: '0.4rem 1rem', 
+                fontSize: '0.85rem',
+                background: timeRange === '30d' ? 'var(--color-primary)' : 'transparent',
+                color: timeRange === '30d' ? 'white' : 'var(--color-text-muted)',
+                borderRadius: '6px'
+              }}
+            >
+              30 Days
+            </button>
+            <button 
+              className="btn" 
+              onClick={() => setTimeRange('custom')}
+              style={{ 
+                padding: '0.4rem 1rem', 
+                fontSize: '0.85rem',
+                background: timeRange === 'custom' ? 'var(--color-primary)' : 'transparent',
+                color: timeRange === 'custom' ? 'white' : 'var(--color-text-muted)',
+                borderRadius: '6px'
+              }}
+            >
+              Custom Range
+            </button>
+          </div>
+
+          {timeRange === 'custom' && (
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+              <input 
+                type="date" 
+                className="form-control" 
+                value={startDate} 
+                onChange={e => setStartDate(e.target.value)}
+                style={{ width: '130px', margin: 0, padding: '0.35rem 0.5rem', fontSize: '0.85rem' }} 
+              />
+              <span style={{ color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>to</span>
+              <input 
+                type="date" 
+                className="form-control" 
+                value={endDate} 
+                onChange={e => setEndDate(e.target.value)}
+                style={{ width: '130px', margin: 0, padding: '0.35rem 0.5rem', fontSize: '0.85rem' }} 
+              />
+            </div>
+          )}
+
+          <button 
+            type="button" 
+            className="btn btn-outline" 
+            onClick={handleDownloadPDF}
+            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0, padding: '0.55rem 1.25rem' }}
+          >
+            <BarChart3 size={16} /> Export PDF
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Cards Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1.5rem', marginBottom: '2rem', marginTop: '1.5rem' }}>
+        <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+          <div style={{ padding: '0.75rem', background: 'rgba(211, 47, 47, 0.1)', color: 'var(--color-primary)', borderRadius: '10px' }}>
+            <Users size={24} />
+          </div>
+          <div>
+            <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', display: 'block' }}>Total Covers (Seated)</span>
+            <strong style={{ fontSize: '1.5rem', color: 'var(--color-text)' }}>{stats.totalCovers}</strong>
+          </div>
+        </div>
+
+        <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+          <div style={{ padding: '0.75rem', background: 'rgba(255, 193, 7, 0.1)', color: 'var(--color-warning)', borderRadius: '10px' }}>
+            <Clock size={24} />
+          </div>
+          <div>
+            <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', display: 'block' }}>Avg Walk-in Wait</span>
+            <strong style={{ fontSize: '1.5rem', color: 'var(--color-text)' }}>{stats.averageWaitMins} <span style={{fontSize: '0.85rem', fontWeight: 'normal', color: 'var(--color-text-muted)'}}>mins</span></strong>
+          </div>
+        </div>
+
+        <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+          <div style={{ padding: '0.75rem', background: 'rgba(43, 138, 62, 0.1)', color: 'var(--color-success)', borderRadius: '10px' }}>
+            <Activity size={24} />
+          </div>
+          <div>
+            <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', display: 'block' }}>Reservation Seat %</span>
+            <strong style={{ fontSize: '1.5rem', color: 'var(--color-text)' }}>{stats.resSeatedRate}%</strong>
+          </div>
+        </div>
+
+        <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+          <div style={{ padding: '0.75rem', background: 'rgba(33, 150, 243, 0.1)', color: '#2196F3', borderRadius: '10px' }}>
+            <Coins size={24} />
+          </div>
+          <div>
+            <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', display: 'block' }}>Deposit Revenue</span>
+            <strong style={{ fontSize: '1.5rem', color: 'var(--color-text)' }}>${stats.totalRevenue.toFixed(2)}</strong>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Charts Row */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: '1.5rem', marginBottom: '2rem' }}>
+        {/* Cover Trends Chart */}
+        <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+            <h3 className="title-primary" style={{ fontSize: '1.1rem', margin: 0 }}>Seated Guests Trend</h3>
+            <span className="badge badge-primary">Covers</span>
+          </div>
+          <div style={{ height: '220px', position: 'relative', width: '100%' }}>
+            <SVGLineChart data={trendData} />
+          </div>
+        </div>
+
+        {/* Funnel & Status Distribution */}
+        <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column' }}>
+          <h3 className="title-primary" style={{ fontSize: '1.1rem', marginBottom: '1.5rem' }}>Booking Funnel & Distribution</h3>
+          
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', justifyContent: 'center', height: '100%' }}>
+            {/* Seated progress */}
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '0.4rem' }}>
+                <span style={{ color: 'var(--color-text)' }}>Seated Reservations</span>
+                <span style={{ fontWeight: 'bold' }}>{stats.seatedReservationsCount} ({stats.resSeatedRate}%)</span>
+              </div>
+              <div style={{ width: '100%', height: '8px', background: 'var(--color-border)', borderRadius: '4px', overflow: 'hidden' }}>
+                <div style={{ width: `${stats.resSeatedRate}%`, height: '100%', background: 'var(--color-success)', borderRadius: '4px', transition: 'width 0.5s ease-out' }}></div>
+              </div>
+            </div>
+
+            {/* Cancelled/Declined progress */}
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '0.4rem' }}>
+                <span style={{ color: 'var(--color-text)' }}>Cancelled / Declined Bookings</span>
+                <span style={{ fontWeight: 'bold' }}>{stats.cancelledReservationsCount} ({stats.totalReservationsCount > 0 ? Math.round((stats.cancelledReservationsCount / stats.totalReservationsCount) * 100) : 0}%)</span>
+              </div>
+              <div style={{ width: '100%', height: '8px', background: 'var(--color-border)', borderRadius: '4px', overflow: 'hidden' }}>
+                <div style={{ 
+                  width: `${stats.totalReservationsCount > 0 ? Math.round((stats.cancelledReservationsCount / stats.totalReservationsCount) * 100) : 0}%`, 
+                  height: '100%', 
+                  background: 'var(--color-error)', 
+                  borderRadius: '4px',
+                  transition: 'width 0.5s ease-out' 
+                }}></div>
+              </div>
+            </div>
+
+            {/* Pending reservations */}
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '0.4rem' }}>
+                <span style={{ color: 'var(--color-text)' }}>Pending Confirmation</span>
+                <span style={{ fontWeight: 'bold' }}>{stats.pendingReservationsCount} ({stats.totalReservationsCount > 0 ? Math.round((stats.pendingReservationsCount / stats.totalReservationsCount) * 100) : 0}%)</span>
+              </div>
+              <div style={{ width: '100%', height: '8px', background: 'var(--color-border)', borderRadius: '4px', overflow: 'hidden' }}>
+                <div style={{ 
+                  width: `${stats.totalReservationsCount > 0 ? Math.round((stats.pendingReservationsCount / stats.totalReservationsCount) * 100) : 0}%`, 
+                  height: '100%', 
+                  background: 'var(--color-warning)', 
+                  borderRadius: '4px',
+                  transition: 'width 0.5s ease-out' 
+                }}></div>
+              </div>
+            </div>
+
+            {/* Waitlist stats */}
+            <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '1.25rem', marginTop: '0.5rem', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', textAlign: 'center' }}>
+              <div>
+                <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', display: 'block' }}>Walk-in Seated</span>
+                <strong style={{ fontSize: '1.25rem', color: 'var(--color-text)' }}>{stats.seatedWaitlistCount} <span style={{fontSize: '0.8rem', color: 'var(--color-text-muted)'}}>/ {stats.totalWaitlistCount}</span></strong>
+              </div>
+              <div>
+                <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', display: 'block' }}>Walk-in Seated %</span>
+                <strong style={{ fontSize: '1.25rem', color: 'var(--color-text)' }}>{stats.waitSeatedRate}%</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* HQ Franchise Breakdown Section */}
+      {selectedBranchId === 'all' && (
+        <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', marginBottom: '1.5rem', marginTop: '1.5rem' }}>
+          <h3 className="title-primary" style={{ fontSize: '1.1rem', marginBottom: '1.25rem' }}>Franchise Contribution & Performance</h3>
+          <div className="data-table-container" style={{ overflowX: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th style={{ textAlign: 'left' }}>Branch Name</th>
+                  <th style={{ textAlign: 'center' }}>Seated Reservations</th>
+                  <th style={{ textAlign: 'center' }}>Seated Walk-ins</th>
+                  <th style={{ textAlign: 'center' }}>Total Seated Covers</th>
+                  <th style={{ textAlign: 'right' }}>Deposit Revenues</th>
+                </tr>
+              </thead>
+              <tbody>
+                {franchiseContribution.map(item => (
+                  <tr key={item.name}>
+                    <td style={{ fontWeight: 'bold', color: 'var(--color-text)' }}>{item.name}</td>
+                    <td style={{ textAlign: 'center', color: 'var(--color-text)' }}>{item.reservations}</td>
+                    <td style={{ textAlign: 'center', color: 'var(--color-text)' }}>{item.walkins}</td>
+                    <td style={{ textAlign: 'center', color: 'var(--color-primary)', fontWeight: 'bold' }}>{item.covers}</td>
+                    <td style={{ textAlign: 'right', color: 'var(--color-success)', fontWeight: 'bold' }}>${item.revenue.toFixed(2)}</td>
+                  </tr>
+                ))}
+                {franchiseContribution.length === 0 && (
+                  <tr>
+                    <td colSpan="5" style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>No franchise activity recorded for this period.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Group Sizes & Timing Distribution Row */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.5rem', marginBottom: '2rem', marginTop: '1.5rem' }}>
+        {/* Party Size Distribution */}
+        <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column' }}>
+          <h3 className="title-primary" style={{ fontSize: '1.1rem', marginBottom: '1.25rem' }}>Party Size Distribution</h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem', justifyContent: 'center', height: '100%' }}>
+            {partySizeDist.map(item => (
+              <div key={item.label}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '0.4rem' }}>
+                  <span style={{ color: 'var(--color-text)' }}>{item.label}</span>
+                  <span style={{ fontWeight: 'bold', color: 'var(--color-text)' }}>{item.count} parties ({item.pct}%)</span>
+                </div>
+                <div style={{ width: '100%', height: '6px', background: 'var(--color-border)', borderRadius: '3px', overflow: 'hidden' }}>
+                  <div style={{ width: `${item.pct}%`, height: '100%', background: 'var(--color-primary)', borderRadius: '3px', transition: 'width 0.5s ease-out' }}></div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Popular Dining Hours */}
+        <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column' }}>
+          <h3 className="title-primary" style={{ fontSize: '1.1rem', marginBottom: '1.25rem' }}>Popular Dining Brackets</h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem', justifyContent: 'center', height: '100%' }}>
+            {popularTimes.map(item => (
+              <div key={item.label}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '0.4rem' }}>
+                  <span style={{ color: 'var(--color-text)' }}>{item.label}</span>
+                  <span style={{ fontWeight: 'bold', color: 'var(--color-text)' }}>{item.covers} covers ({item.pct}%)</span>
+                </div>
+                <div style={{ width: '100%', height: '6px', background: 'var(--color-border)', borderRadius: '3px', overflow: 'hidden' }}>
+                  <div style={{ width: `${item.pct}%`, height: '100%', background: 'var(--color-warning)', borderRadius: '3px', transition: 'width 0.5s ease-out' }}></div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Cancellation & No-Show Impact */}
+        <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+          <div>
+            <h3 className="title-primary" style={{ fontSize: '1.1rem', marginBottom: '1.25rem' }}>Cancellation & No-Show Impact</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.75rem' }}>
+                <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>Total No-Shows</span>
+                <strong style={{ color: 'var(--color-error)', fontSize: '1.1rem' }}>{cancellationStats.noShow} bookings</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.75rem' }}>
+                <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>Cancellations / Declined</span>
+                <strong style={{ color: 'var(--color-text)', fontSize: '1.1rem' }}>{cancellationStats.cancelled} bookings</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.25rem' }}>
+                <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>Overall Drop-out Rate</span>
+                <strong style={{ color: cancellationStats.rate > 20 ? 'var(--color-error)' : 'var(--color-success)', fontSize: '1.1rem' }}>{cancellationStats.rate}%</strong>
+              </div>
+            </div>
+          </div>
+          
+          <div style={{ background: 'rgba(211, 47, 47, 0.05)', padding: '0.75rem', borderRadius: '8px', border: '1px solid rgba(211, 47, 47, 0.1)', fontSize: '0.8rem', color: 'var(--color-text-muted)', marginTop: '1rem' }}>
+            💡 High drop-out rates lock slot availability. Adjust advance deposit configuration in Settings to increase customer booking commitment.
+          </div>
+        </div>
       </div>
     </div>
   );

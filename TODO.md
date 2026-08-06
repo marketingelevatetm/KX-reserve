@@ -35,13 +35,14 @@ This document tracks the end-to-end development of the KarachiXpress Restaurant 
 - [x] **System Shell**: Beautiful Dark Mode ready Sidebar navigation framework layout.
 - [x] **Authentication**: Firebase Authentication login lock utilizing `signInWithEmailAndPassword`.
 - [x] **Waitlist Management Tab**: Fully interactive layout for updating and adding walk-in parties alongside live queue displays.
-- [x] **Reservations Tab**: Iterates through `reservations` rendering status attributes and logic actions.
+- [x] **Reservations Tab**: Iterates through `reservations` rendering status attributes, search/filters, and logic actions.
+- [x] **Timeline/Filter View**: Calendar/date search filter system inside the Reservations tab.
+- [x] **Slot Configuration Tab**: Dynamic capacity mapping and bulk recurring slot generator.
+- [x] **Reporting Tab**: Sleek covers calculation, seated ratios, average waitlist seating delays, and deposit revenue logs with custom SVG charts.
+- [x] **Settings Tab**: Configuration toggles for Auto-Accept, legal policies, branch footers, notification preferences, and Stripe modes.
 
 ### Remaining
-- [ ] **Timeline/Filter View**: Build calendar filter system inside the Reservations tab.
-- [ ] **Slot Configuration Tab**: Map daily time slots alongside independent capacity ranges into the `slots` collection.
-- [ ] **Reporting Tab**: Calculate covers, seated ratios, and average turn-around wait ratios natively.
-- [ ] **Settings Tab**: Configuration mapping the cancellation windows, SMS templates, and basic system logic to the `settings` collection.
+- [ ] *No major dashboard modules left. Admin experience is complete.*
 
 ---
 

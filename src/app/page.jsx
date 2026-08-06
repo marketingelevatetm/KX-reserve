@@ -11,6 +11,7 @@ import {
   signOut
 } from 'firebase/auth';
 import { Users, User, CreditCard, Clock, LogOut } from 'lucide-react';
+import { loadStripe } from '@stripe/stripe-js';
 
 
 
@@ -26,6 +27,12 @@ export default function Home() {
   const [authName, setAuthName] = useState('');
   const [authError, setAuthError] = useState('');
   const [policiesAccepted, setPoliciesAccepted] = useState(false);
+
+  // Stripe Integration States
+  const [stripeInstance, setStripeInstance] = useState(null);
+  const [cardElement, setCardElement] = useState(null);
+  const [stripeError, setStripeError] = useState('');
+  const [clientSecret, setClientSecret] = useState('');
 
   // Booking Flow State
   const [step, setStep] = useState(0);
@@ -153,7 +160,23 @@ export default function Home() {
 
     if (confirm('Are you sure you want to cancel this request?')) {
       try {
-        await updateDoc(doc(db, 'reservations', id), { status: 'cancelled' });
+        const resDoc = userReservations.find(r => r.id === id);
+        if (resDoc?.paymentIntentId && resDoc?.paymentStatus === 'authorized') {
+          // Release hold via API route
+          await fetch('/api/cancel-payment', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              paymentIntentId: resDoc.paymentIntentId,
+              franchiseId: resDoc.franchiseId,
+              reservationId: id
+            })
+          });
+        }
+        await updateDoc(doc(db, 'reservations', id), { 
+          status: 'cancelled',
+          paymentStatus: resDoc?.paymentStatus === 'authorized' ? 'void' : (resDoc?.paymentStatus || 'authorized')
+        });
       } catch (err) {
         console.error(err);
         alert('Failed to cancel');
@@ -181,41 +204,164 @@ export default function Home() {
   const handleNext = () => setStep(s => Math.min(4, s + 1));
   const handleBack = () => setStep(s => Math.max(0, s - 1));
 
-  const handleBook = async () => {
-    setLoading(true);
-    try {
-      const bookingRef = `KX-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
+  useEffect(() => {
+    if (step !== 4) {
+      if (cardElement) {
+        cardElement.destroy();
+        setCardElement(null);
+      }
+      return;
+    }
 
+    const initStripe = async () => {
+      setStripeError('');
       const targetFranchise = franchises.find(f => f.id === formData.franchiseId);
-      const isAutoAccept = targetFranchise?.autoAcceptReservations || false;
+      const pubKey = targetFranchise?.stripePublishableKey;
+      if (!pubKey) {
+        setStripeError('Online payment is not configured for this branch. Please contact support.');
+        return;
+      }
 
-      const resData = {
-        ...formData,
-        userId: user.uid,
-        name: isLogin ? (user.displayName || user.email.split('@')[0]) : authName || user.email.split('@')[0],
-        email: user.email,
-        bookingRef,
-        status: isAutoAccept ? 'confirmed' : 'pending',
-        paymentStatus: 'authorized', // Mock pre-authorization
-        timestamp: serverTimestamp(),
-      };
-      await addDoc(collection(db, 'reservations'), resData);
-      
-      // Trigger Notifications
-      triggerReservationNotifications(resData, targetFranchise);
+      try {
+        const stripe = await loadStripe(pubKey);
+        setStripeInstance(stripe);
 
-      const queryParams = new URLSearchParams({
-        ref: bookingRef,
-        date: formData.date,
-        time: formData.time,
-        partySize: formData.partySize.toString(),
-        name: user.email.split('@')[0]
-      }).toString();
+        // Fetch client secret from our API route
+        const activeBracketObj = (targetFranchise?.partyBrackets || []).find(b => b.id === formData.bracket);
+        const price = activeBracketObj && activeBracketObj.advancePrice 
+          ? activeBracketObj.advancePrice 
+          : formData.partySize * 10;
+        
+        const res = await fetch('/api/create-payment-intent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            franchiseId: formData.franchiseId,
+            amount: price * 100 // in cents
+          })
+        });
+        
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to initialize payment');
+        }
 
-      router.push(`/confirmation?${queryParams}&pending=${!isAutoAccept}`);
+        setClientSecret(data.clientSecret);
+
+        const elements = stripe.elements();
+        const card = elements.create('card', {
+          style: {
+            base: {
+              color: '#ffffff',
+              fontFamily: 'Inter, system-ui, sans-serif',
+              fontSmoothing: 'antialiased',
+              fontSize: '16px',
+              '::placeholder': { color: '#aab7c4' }
+            },
+            invalid: { color: '#fa755a', iconColor: '#fa755a' }
+          }
+        });
+
+        card.mount('#stripe-card-element');
+        setCardElement(card);
+      } catch (err) {
+        console.error(err);
+        setStripeError(err.message || 'Error initializing payment gateway');
+      }
+    };
+
+    const timer = setTimeout(initStripe, 150);
+    return () => {
+      clearTimeout(timer);
+      if (cardElement) {
+        cardElement.destroy();
+        setCardElement(null);
+      }
+    };
+  }, [step, formData.franchiseId]);
+
+  const handleBook = async () => {
+    if (!policiesAccepted) return;
+    if (!stripeInstance || !cardElement || !clientSecret) {
+      alert("Payment gateway is not fully loaded. Please wait.");
+      return;
+    }
+
+    setLoading(true);
+    setStripeError('');
+
+    try {
+      // Confirm the card payment (creates authorization only)
+      const result = await stripeInstance.confirmCardPayment(clientSecret, {
+        payment_method: {
+          card: cardElement,
+          billing_details: {
+            email: user.email,
+            phone: formData.phone,
+            name: user.email.split('@')[0]
+          }
+        }
+      });
+
+      if (result.error) {
+        setStripeError(result.error.message);
+        setLoading(false);
+        return;
+      }
+
+      if (result.paymentIntent && result.paymentIntent.status === 'requires_capture') {
+        const bookingRef = `KX-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
+
+        const targetFranchise = franchises.find(f => f.id === formData.franchiseId);
+        const isAutoAccept = targetFranchise?.autoAcceptReservations || false;
+
+        const resData = {
+          ...formData,
+          userId: user.uid,
+          name: isLogin ? (user.displayName || user.email.split('@')[0]) : authName || user.email.split('@')[0],
+          email: user.email,
+          bookingRef,
+          status: isAutoAccept ? 'confirmed' : 'pending',
+          paymentStatus: 'authorized',
+          paymentIntentId: result.paymentIntent.id,
+          timestamp: serverTimestamp(),
+        };
+        await addDoc(collection(db, 'reservations'), resData);
+        
+        // Trigger Notifications
+        triggerReservationNotifications(resData, targetFranchise);
+
+        // If it is auto-accept, also trigger Stripe payment capture on the backend immediately
+        if (isAutoAccept) {
+          try {
+            await fetch('/api/capture-payment', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                paymentIntentId: result.paymentIntent.id,
+                franchiseId: formData.franchiseId
+              })
+            });
+          } catch (e) {
+            console.error("Auto-capture failed: ", e);
+          }
+        }
+
+        const queryParams = new URLSearchParams({
+          ref: bookingRef,
+          date: formData.date,
+          time: formData.time,
+          partySize: formData.partySize.toString(),
+          name: user.email.split('@')[0]
+        }).toString();
+
+        router.push(`/confirmation?${queryParams}&pending=${!isAutoAccept}`);
+      } else {
+        throw new Error("Payment was not authorized correctly. Status: " + result.paymentIntent?.status);
+      }
     } catch (error) {
       console.error("Error booking reservation: ", error);
-      alert("Error submitting request. Please check console.");
+      alert("Error submitting request: " + error.message);
     } finally {
       setLoading(false);
     }
@@ -441,14 +587,22 @@ export default function Home() {
             </div>
 
             <div className="payment-box" style={{ background: 'rgba(212, 175, 55, 0.1)', borderColor: 'var(--color-secondary)' }}>
-              <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem', color: '#1a1a1a' }}>
-                <CreditCard size={20} /> Payment Authorization Mock
+              <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem', color: '#ffffff' }}>
+                <CreditCard size={20} /> Credit Card Authorization
               </h4>
               <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '1rem' }}>
-                Your card is merely authorized. The final charge confirms ONLY upon table assignment by staff.
+                Your card will be authorized now. The final charge confirms ONLY when staff accepts and assigns your table.
               </p>
-              <div className="form-group">
-                <input type="text" className="form-control" placeholder="Card Number (Mock)" disabled defaultValue="**** **** **** 4242" />
+              
+              <div className="form-group" style={{ marginBottom: '1rem' }}>
+                <div id="stripe-card-element" style={{
+                  padding: '0.75rem', 
+                  border: '1px solid var(--color-border)', 
+                  borderRadius: '6px', 
+                  background: 'var(--color-surface)',
+                  color: 'white'
+                }}></div>
+                {stripeError && <div style={{ color: 'var(--color-error)', fontSize: '0.85rem', marginTop: '0.5rem' }}>{stripeError}</div>}
               </div>
 
               <div style={{marginTop: '1.5rem', marginBottom: '1rem', background: 'var(--color-background)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--color-border)', display: 'flex', alignItems: 'flex-start', gap: '0.75rem'}}>
@@ -464,7 +618,7 @@ export default function Home() {
                 </label>
               </div>
 
-              <button className="btn btn-primary" onClick={handleBook} disabled={loading || !policiesAccepted} style={{ width: '100%', marginTop: '1rem' }}>
+              <button className="btn btn-primary" onClick={handleBook} disabled={loading || !policiesAccepted || !stripeInstance || !cardElement || !clientSecret} style={{ width: '100%', marginTop: '1rem' }}>
                 {loading ? 'Processing...' : 'Authorize & Submit Request'}
               </button>
             </div>
