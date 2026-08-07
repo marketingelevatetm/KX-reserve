@@ -249,14 +249,15 @@ export default function Home() {
         setClientSecret(data.clientSecret);
 
         const elements = stripe.elements();
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
         const card = elements.create('card', {
           style: {
             base: {
-              color: '#ffffff',
+              color: isDark ? '#ffffff' : '#212529',
               fontFamily: 'Inter, system-ui, sans-serif',
               fontSmoothing: 'antialiased',
               fontSize: '16px',
-              '::placeholder': { color: '#aab7c4' }
+              '::placeholder': { color: isDark ? '#aab7c4' : '#6c757d' }
             },
             invalid: { color: '#fa755a', iconColor: '#fa755a' }
           }
@@ -279,6 +280,30 @@ export default function Home() {
       }
     };
   }, [step, formData.franchiseId]);
+
+  useEffect(() => {
+    if (!cardElement) return;
+    
+    const updateCardStyle = () => {
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      cardElement.update({
+        style: {
+          base: {
+            color: isDark ? '#ffffff' : '#212529',
+            '::placeholder': { color: isDark ? '#aab7c4' : '#6c757d' }
+          }
+        }
+      });
+    };
+
+    // Update initially on mount
+    updateCardStyle();
+
+    const observer = new MutationObserver(updateCardStyle);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+    return () => observer.disconnect();
+  }, [cardElement]);
 
   const handleBook = async () => {
     if (!policiesAccepted) return;
@@ -587,7 +612,7 @@ export default function Home() {
             </div>
 
             <div className="payment-box" style={{ background: 'rgba(212, 175, 55, 0.1)', borderColor: 'var(--color-secondary)' }}>
-              <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem', color: '#ffffff' }}>
+              <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem', color: 'var(--color-text)' }}>
                 <CreditCard size={20} /> Credit Card Authorization
               </h4>
               <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '1rem' }}>
