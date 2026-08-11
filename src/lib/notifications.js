@@ -1,5 +1,5 @@
 import { db } from '../firebase';
-import { collection, addDoc, getDoc, doc } from 'firebase/firestore';
+import { collection, addDoc, getDoc, doc, query, where, getDocs } from 'firebase/firestore';
 
 export const sendNotification = async ({ type, recipientId, role, subject, message, email, phone }) => {
   // type: 'email' | 'sms' | 'fcm'
@@ -113,23 +113,47 @@ export const triggerReservationNotifications = async (reservationData, franchise
 
   // 2. Notify Franchise Admin
   if (franchiseData) {
-    await sendNotification({
-      type: 'email',
-      recipientId: franchiseData.id,
-      role: 'franchise_admin',
-      subject: `New Reservation Request - ${franchiseData.name}`,
-      message: `A new reservation was made.\n\nStatus: ${reservationData.status.toUpperCase()}\nDate: ${dateStr}\nTime: ${timeStr}\nGuests: ${reservationData.partySize}\nCustomer: ${reservationData.email}`,
-      email: franchiseData.email || 'franchise@karachixpress.com'
-    });
-  }
+    try {
+      const adminQ = query(
+        collection(db, 'admins'), 
+        where('franchiseId', '==', reservationData.franchiseId)
+      );
+      const adminSnap = await getDocs(adminQ);
+      const adminEmails = [];
+      adminSnap.forEach(docSnap => {
+        const adminData = docSnap.data();
+        if (adminData.email) {
+          adminEmails.push(adminData.email);
+        }
+      });
 
-  // 3. Notify Super Admin
-  await sendNotification({
-    type: 'email',
-    recipientId: 'hq',
-    role: 'super_admin',
-    subject: `Global Alert: New Reservation at ${franchiseData?.name || 'Branch'}`,
-    message: `A new reservation was processed.\n\nBranch: ${franchiseData?.name || 'Unknown'}\nDate: ${dateStr}\nTime: ${timeStr}\nGuests: ${reservationData.partySize}\nCustomer: ${reservationData.email}`,
-    email: 'superadmin@karachixpress.com' // Placeholder super admin email
-  });
+      if (adminEmails.length === 0 && franchiseData.email) {
+        adminEmails.push(franchiseData.email);
+      }
+
+      const uniqueEmails = [...new Set(adminEmails)];
+      for (const adminEmail of uniqueEmails) {
+        await sendNotification({
+          type: 'email',
+          recipientId: franchiseData.id,
+          role: 'franchise_admin',
+          subject: `New Reservation Request - ${franchiseData.name}`,
+          message: `A new reservation was made.\n\nStatus: ${reservationData.status.toUpperCase()}\nDate: ${dateStr}\nTime: ${timeStr}\nGuests: ${reservationData.partySize}\nCustomer: ${reservationData.email}`,
+          email: adminEmail
+        });
+      }
+    } catch (e) {
+      console.warn("Failed to retrieve franchise admins from collection, falling back to default branch email", e);
+      if (franchiseData.email) {
+        await sendNotification({
+          type: 'email',
+          recipientId: franchiseData.id,
+          role: 'franchise_admin',
+          subject: `New Reservation Request - ${franchiseData.name}`,
+          message: `A new reservation was made.\n\nStatus: ${reservationData.status.toUpperCase()}\nDate: ${dateStr}\nTime: ${timeStr}\nGuests: ${reservationData.partySize}\nCustomer: ${reservationData.email}`,
+          email: franchiseData.email
+        });
+      }
+    }
+  }
 };
