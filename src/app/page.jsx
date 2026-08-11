@@ -39,9 +39,6 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [activeWaitlist, setActiveWaitlist] = useState(null);
   const [availableSlots, setAvailableSlots] = useState([]);
-  const [userReservations, setUserReservations] = useState([]);
-  const [userHistory, setUserHistory] = useState([]);
-  const [showHistoryTab, setShowHistoryTab] = useState(false);
   const [franchises, setFranchises] = useState([]);
   const [formData, setFormData] = useState({
     franchiseId: '',
@@ -77,38 +74,7 @@ export default function Home() {
     return () => unsub();
   }, []);
 
-  useEffect(() => {
-    if (!user) return;
-    const q1 = query(collection(db, 'waitlist'), where('email', '==', user.email));
-    const unsub1 = onSnapshot(q1, (snap) => {
-      let active = null;
-      snap.forEach(doc => {
-        const d = { id: doc.id, ...doc.data() };
-        if (['waiting', 'ready'].includes(d.status)) active = d;
-      });
-      setActiveWaitlist(active);
-    });
 
-    const q2 = query(collection(db, 'reservations'), where('userId', '==', user.uid));
-    const unsub2 = onSnapshot(q2, (snap) => {
-      const active = [];
-      const past = [];
-      snap.forEach(doc => {
-        const d = { id: doc.id, ...doc.data() };
-        if (['pending', 'confirmed'].includes(d.status)) {
-          active.push(d);
-        } else {
-          past.push(d);
-        }
-      });
-      active.sort((a, b) => a.timestamp - b.timestamp);
-      past.sort((a, b) => b.timestamp - a.timestamp);
-      setUserReservations(active);
-      setUserHistory(past);
-    });
-
-    return () => { unsub1(); unsub2(); };
-  }, [user]);
 
   useEffect(() => {
     if (!formData.bracket) return;
@@ -711,120 +677,7 @@ export default function Home() {
       {LeftHero}
       <div style={{ flex: '1 1 50%', minWidth: '320px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start', padding: '4rem 1rem', background: 'var(--color-background)', height: 'calc(100vh - 80px)', overflowY: 'auto' }}>
         <div className="mobile-container" style={{ margin: 0, width: '100%', maxWidth: '500px' }}>
-          {activeWaitlist && (
-            <div className="booking-card animate-fade-in" style={{ marginBottom: '2rem', border: '2px solid var(--color-primary)' }}>
-              <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1rem', textAlign: 'center' }}>Live Waitlist Tracker</h3>
-              {activeWaitlist.status === 'ready' ? (
-                <div style={{ background: 'rgba(43, 138, 62, 0.1)', color: 'var(--color-success)', padding: '1rem', borderRadius: '8px', textAlign: 'center', fontWeight: 'bold', fontSize: '1.2rem' }}>
-                  Your table is ready! Please proceed to the host stand.
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '1rem', borderBottom: '1px solid var(--color-border)' }}>
-                    <div>
-                      <div style={{ fontSize: '1.1rem', fontWeight: 600 }}>Your Position</div>
-                      <div style={{ fontSize: '0.85rem', color: 'var(--color-primary)', marginTop: '0.2rem' }}>📍 {franchises.find(f => f.id === activeWaitlist.franchiseId)?.name || (activeWaitlist.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>
-                    </div>
-                    <span style={{ fontSize: '2rem', fontWeight: 700, color: 'var(--color-primary)' }}>#{activeWaitlist.position}</span>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', textAlign: 'center' }}>
-                    <div style={{ background: 'var(--color-surface)', padding: '1rem', borderRadius: '8px' }}>
-                      <div style={{ fontSize: '2rem', fontWeight: 700 }}>{Math.max(0, activeWaitlist.position - 1)}</div>
-                      <div style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>Parties Ahead</div>
-                    </div>
-                    <div style={{ background: 'var(--color-surface)', padding: '1rem', borderRadius: '8px' }}>
-                      <div style={{ fontSize: '2rem', fontWeight: 700 }}>{Math.max(0, (activeWaitlist.position - 1) * 15)}</div>
-                      <div style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>Est. Mins Left</div>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
 
-          {(userReservations.length > 0 || userHistory.length > 0) && (
-            <div className="booking-card animate-fade-in" style={{ marginBottom: '2rem' }}>
-              <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem', textAlign: 'center' }}>My Reservations</h3>
-              
-              <div style={{ display: 'flex', borderBottom: '1px solid var(--color-border)', marginBottom: '1.5rem' }}>
-                <button 
-                  onClick={() => setShowHistoryTab(false)} 
-                  style={{ 
-                    flex: 1, 
-                    padding: '0.75rem', 
-                    background: 'none', 
-                    border: 'none', 
-                    borderBottom: !showHistoryTab ? '2px solid var(--color-primary)' : '2px solid transparent', 
-                    color: !showHistoryTab ? 'var(--color-primary)' : 'var(--color-text-muted)', 
-                    fontWeight: 600, 
-                    cursor: 'pointer' 
-                  }}
-                >
-                  Active ({userReservations.length})
-                </button>
-                <button 
-                  onClick={() => setShowHistoryTab(true)} 
-                  style={{ 
-                    flex: 1, 
-                    padding: '0.75rem', 
-                    background: 'none', 
-                    border: 'none', 
-                    borderBottom: showHistoryTab ? '2px solid var(--color-primary)' : '2px solid transparent', 
-                    color: showHistoryTab ? 'var(--color-primary)' : 'var(--color-text-muted)', 
-                    fontWeight: 600, 
-                    cursor: 'pointer' 
-                  }}
-                >
-                  History ({userHistory.length})
-                </button>
-              </div>
-
-              {!showHistoryTab ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                  {userReservations.map(r => (
-                    <div key={r.id} style={{ padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px', borderLeft: r.status === 'confirmed' ? '4px solid var(--color-success)' : '4px solid var(--color-warning)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                        <strong style={{ fontFamily: 'monospace' }}>{r.bookingRef}</strong>
-                        <span className={`badge ${r.status === 'confirmed' ? 'badge-success' : 'badge-warning'}`}>{r.status.toUpperCase()}</span>
-                      </div>
-                      <div style={{ fontSize: '0.9rem', marginBottom: '1rem' }}>
-                        {r.date} at {r.time} • {r.partySize} Guests<br/>
-                        <div style={{color: 'var(--color-primary)', fontWeight: 600, marginTop: '0.25rem'}}>📍 {franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>
-                      </div>
-                      <button className="btn btn-outline" style={{ width: '100%', borderColor: 'var(--color-error)', color: 'var(--color-error)' }} onClick={() => handleCancelReservation(r.id, r.date, r.time)}>
-                        Cancel Reservation
-                      </button>
-                    </div>
-                  ))}
-                  {userReservations.length === 0 && (
-                    <div style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
-                      No active reservations.
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', maxHeight: '300px', overflowY: 'auto', paddingRight: '0.25rem' }}>
-                  {userHistory.map(r => (
-                    <div key={r.id} style={{ padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px', borderLeft: r.status === 'seated' ? '4px solid var(--color-success)' : '4px solid var(--color-text-muted)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                        <strong style={{ fontFamily: 'monospace' }}>{r.bookingRef}</strong>
-                        <span className={`badge ${r.status === 'seated' ? 'badge-success' : r.status === 'cancelled' || r.status === 'declined' ? 'badge-error' : 'badge-warning'}`}>{r.status.toUpperCase()}</span>
-                      </div>
-                      <div style={{ fontSize: '0.9rem' }}>
-                        {r.date} at {r.time} • {r.partySize} Guests<br/>
-                        <div style={{color: 'var(--color-primary)', fontWeight: 600, marginTop: '0.25rem'}}>📍 {franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>
-                      </div>
-                    </div>
-                  ))}
-                  {userHistory.length === 0 && (
-                    <div style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
-                      No past reservations.
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
 
           <div className="booking-card animate-fade-in">
             <div className="step-indicator">

@@ -38,6 +38,7 @@ const Navbar = () => {
       </Link>
       <div className="nav-links">
         <Link href="/" className="nav-link">Book Now</Link>
+        <Link href="/reservations" className="nav-link">My Reservations</Link>
         <button onClick={toggleTheme} className="btn-outline" style={{padding: '0.4rem', border: '1px solid var(--color-border)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--color-surface)', color: 'var(--color-text)', cursor: 'pointer', outline: 'none'}}>
           {isDark ? <Sun size={20} /> : <Moon size={20} />}
         </button>
