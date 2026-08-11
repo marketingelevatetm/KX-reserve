@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { db, auth } from '../firebase';
-import { collection, addDoc, serverTimestamp, query, where, getDocs, onSnapshot, updateDoc, doc } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, query, where, getDocs, onSnapshot, updateDoc, doc, getDoc, setDoc } from 'firebase/firestore';
 import { triggerReservationNotifications } from '../lib/notifications';
 import {
   createUserWithEmailAndPassword,
@@ -40,6 +40,8 @@ export default function Home() {
   const [activeWaitlist, setActiveWaitlist] = useState(null);
   const [availableSlots, setAvailableSlots] = useState([]);
   const [userReservations, setUserReservations] = useState([]);
+  const [userHistory, setUserHistory] = useState([]);
+  const [showHistoryTab, setShowHistoryTab] = useState(false);
   const [franchises, setFranchises] = useState([]);
   const [formData, setFormData] = useState({
     franchiseId: '',
@@ -58,8 +60,18 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => {
+    const unsub = onAuthStateChanged(auth, async (u) => {
       setUser(u);
+      if (u) {
+        try {
+          const userSnap = await getDoc(doc(db, 'users', u.uid));
+          if (userSnap.exists() && userSnap.data().phone) {
+            setFormData(prev => ({ ...prev, phone: userSnap.data().phone }));
+          }
+        } catch (e) {
+          console.warn("Could not fetch user phone number:", e);
+        }
+      }
       setAuthLoading(false);
     });
     return () => unsub();
@@ -79,13 +91,20 @@ export default function Home() {
 
     const q2 = query(collection(db, 'reservations'), where('userId', '==', user.uid));
     const unsub2 = onSnapshot(q2, (snap) => {
-      const arr = [];
+      const active = [];
+      const past = [];
       snap.forEach(doc => {
         const d = { id: doc.id, ...doc.data() };
-        if (['pending', 'confirmed'].includes(d.status)) arr.push(d);
+        if (['pending', 'confirmed'].includes(d.status)) {
+          active.push(d);
+        } else {
+          past.push(d);
+        }
       });
-      arr.sort((a, b) => a.timestamp - b.timestamp);
-      setUserReservations(arr);
+      active.sort((a, b) => a.timestamp - b.timestamp);
+      past.sort((a, b) => b.timestamp - a.timestamp);
+      setUserReservations(active);
+      setUserHistory(past);
     });
 
     return () => { unsub1(); unsub2(); };
@@ -160,7 +179,7 @@ export default function Home() {
 
     if (confirm('Are you sure you want to cancel this request?')) {
       try {
-        const resDoc = userReservations.find(r => r.id === id);
+        const resDoc = userReservations.find(r => r.id === id) || userHistory.find(r => r.id === id);
         if (resDoc?.paymentIntentId && resDoc?.paymentStatus === 'authorized') {
           // Release hold via API route
           await fetch('/api/cancel-payment', {
@@ -177,6 +196,15 @@ export default function Home() {
           status: 'cancelled',
           paymentStatus: resDoc?.paymentStatus === 'authorized' ? 'void' : (resDoc?.paymentStatus || 'authorized')
         });
+
+        // Trigger notification update
+        const updatedResDoc = {
+          ...resDoc,
+          status: 'cancelled',
+          paymentStatus: resDoc?.paymentStatus === 'authorized' ? 'void' : (resDoc?.paymentStatus || 'authorized')
+        };
+        const fDoc = franchises.find(f => f.id === resDoc.franchiseId);
+        triggerReservationNotifications(updatedResDoc, fDoc);
       } catch (err) {
         console.error(err);
         alert('Failed to cancel');
@@ -191,9 +219,14 @@ export default function Home() {
       if (isLogin) {
         await signInWithEmailAndPassword(auth, authEmail, authPassword);
       } else {
-        // Since we want their name intuitively recorded
-        // we could just save into a users collection, but we keep it simple here.
-        await createUserWithEmailAndPassword(auth, authEmail, authPassword);
+        const userCred = await createUserWithEmailAndPassword(auth, authEmail, authPassword);
+        if (userCred.user) {
+          await setDoc(doc(db, 'users', userCred.user.uid), {
+            name: authName || authEmail.split('@')[0],
+            email: authEmail,
+            createdAt: serverTimestamp()
+          });
+        }
       }
     } catch (err) {
       console.error(err);
@@ -352,6 +385,18 @@ export default function Home() {
           timestamp: serverTimestamp(),
         };
         await addDoc(collection(db, 'reservations'), resData);
+        
+        // Save the phone number to the user's account document in Firestore
+        try {
+          await setDoc(doc(db, 'users', user.uid), {
+            name: isLogin ? (user.displayName || user.email.split('@')[0]) : authName || user.email.split('@')[0],
+            email: user.email,
+            phone: formData.phone,
+            updatedAt: serverTimestamp()
+          }, { merge: true });
+        } catch (err) {
+          console.error("Failed to update user profile phone number: ", err);
+        }
         
         // Trigger Notifications
         triggerReservationNotifications(resData, targetFranchise);
@@ -697,26 +742,87 @@ export default function Home() {
             </div>
           )}
 
-          {userReservations.length > 0 && (
+          {(userReservations.length > 0 || userHistory.length > 0) && (
             <div className="booking-card animate-fade-in" style={{ marginBottom: '2rem' }}>
-              <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1rem', textAlign: 'center' }}>My Active Requests</h3>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                {userReservations.map(r => (
-                  <div key={r.id} style={{ padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px', borderLeft: r.status === 'confirmed' ? '4px solid var(--color-success)' : '4px solid var(--color-warning)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                      <strong style={{ fontFamily: 'monospace' }}>{r.bookingRef}</strong>
-                      <span className={`badge ${r.status === 'confirmed' ? 'badge-success' : 'badge-warning'}`}>{r.status.toUpperCase()}</span>
-                    </div>
-                    <div style={{ fontSize: '0.9rem', marginBottom: '1rem' }}>
-                      {r.date} at {r.time} • {r.partySize} Guests<br/>
-                      <div style={{color: 'var(--color-primary)', fontWeight: 600, marginTop: '0.25rem'}}>📍 {franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>
-                    </div>
-                    <button className="btn btn-outline" style={{ width: '100%', borderColor: 'var(--color-error)', color: 'var(--color-error)' }} onClick={() => handleCancelReservation(r.id, r.date, r.time)}>
-                      Cancel Reservation
-                    </button>
-                  </div>
-                ))}
+              <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem', textAlign: 'center' }}>My Reservations</h3>
+              
+              <div style={{ display: 'flex', borderBottom: '1px solid var(--color-border)', marginBottom: '1.5rem' }}>
+                <button 
+                  onClick={() => setShowHistoryTab(false)} 
+                  style={{ 
+                    flex: 1, 
+                    padding: '0.75rem', 
+                    background: 'none', 
+                    border: 'none', 
+                    borderBottom: !showHistoryTab ? '2px solid var(--color-primary)' : '2px solid transparent', 
+                    color: !showHistoryTab ? 'var(--color-primary)' : 'var(--color-text-muted)', 
+                    fontWeight: 600, 
+                    cursor: 'pointer' 
+                  }}
+                >
+                  Active ({userReservations.length})
+                </button>
+                <button 
+                  onClick={() => setShowHistoryTab(true)} 
+                  style={{ 
+                    flex: 1, 
+                    padding: '0.75rem', 
+                    background: 'none', 
+                    border: 'none', 
+                    borderBottom: showHistoryTab ? '2px solid var(--color-primary)' : '2px solid transparent', 
+                    color: showHistoryTab ? 'var(--color-primary)' : 'var(--color-text-muted)', 
+                    fontWeight: 600, 
+                    cursor: 'pointer' 
+                  }}
+                >
+                  History ({userHistory.length})
+                </button>
               </div>
+
+              {!showHistoryTab ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                  {userReservations.map(r => (
+                    <div key={r.id} style={{ padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px', borderLeft: r.status === 'confirmed' ? '4px solid var(--color-success)' : '4px solid var(--color-warning)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                        <strong style={{ fontFamily: 'monospace' }}>{r.bookingRef}</strong>
+                        <span className={`badge ${r.status === 'confirmed' ? 'badge-success' : 'badge-warning'}`}>{r.status.toUpperCase()}</span>
+                      </div>
+                      <div style={{ fontSize: '0.9rem', marginBottom: '1rem' }}>
+                        {r.date} at {r.time} • {r.partySize} Guests<br/>
+                        <div style={{color: 'var(--color-primary)', fontWeight: 600, marginTop: '0.25rem'}}>📍 {franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>
+                      </div>
+                      <button className="btn btn-outline" style={{ width: '100%', borderColor: 'var(--color-error)', color: 'var(--color-error)' }} onClick={() => handleCancelReservation(r.id, r.date, r.time)}>
+                        Cancel Reservation
+                      </button>
+                    </div>
+                  ))}
+                  {userReservations.length === 0 && (
+                    <div style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
+                      No active reservations.
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', maxHeight: '300px', overflowY: 'auto', paddingRight: '0.25rem' }}>
+                  {userHistory.map(r => (
+                    <div key={r.id} style={{ padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px', borderLeft: r.status === 'seated' ? '4px solid var(--color-success)' : '4px solid var(--color-text-muted)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                        <strong style={{ fontFamily: 'monospace' }}>{r.bookingRef}</strong>
+                        <span className={`badge ${r.status === 'seated' ? 'badge-success' : r.status === 'cancelled' || r.status === 'declined' ? 'badge-error' : 'badge-warning'}`}>{r.status.toUpperCase()}</span>
+                      </div>
+                      <div style={{ fontSize: '0.9rem' }}>
+                        {r.date} at {r.time} • {r.partySize} Guests<br/>
+                        <div style={{color: 'var(--color-primary)', fontWeight: 600, marginTop: '0.25rem'}}>📍 {franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>
+                      </div>
+                    </div>
+                  ))}
+                  {userHistory.length === 0 && (
+                    <div style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--color-text-muted)', fontStyle: 'italic' }}>
+                      No past reservations.
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

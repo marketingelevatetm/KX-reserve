@@ -24,6 +24,7 @@ import {
   setDoc
 } from 'firebase/firestore';
 import { auth, db, firebaseConfig } from '../../firebase';
+import { triggerReservationNotifications } from '../../lib/notifications';
 import { 
   Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity
 } from 'lucide-react';
@@ -553,11 +554,28 @@ function ReservationsTab({ userFranchiseId }) {
         }
       }
 
+      const nextPayStatus = acceptTarget.paymentIntentId ? 'paid' : (acceptTarget.paymentStatus || 'authorized');
+
       await updateDoc(doc(db, 'reservations', acceptTarget.id), { 
         status: 'confirmed', 
         table: tableAssigned,
-        paymentStatus: acceptTarget.paymentIntentId ? 'paid' : (acceptTarget.paymentStatus || 'authorized')
+        paymentStatus: nextPayStatus
       });
+
+      // Trigger status confirmation alert for customer
+      try {
+        const updatedResDoc = {
+          ...acceptTarget,
+          status: 'confirmed',
+          table: tableAssigned,
+          paymentStatus: nextPayStatus
+        };
+        const fDoc = franchises.find(f => f.id === acceptTarget.franchiseId) || myFranchiseDoc;
+        triggerReservationNotifications(updatedResDoc, fDoc);
+      } catch (notifErr) {
+        console.error("Failed to trigger reservation confirmation alert: ", notifErr);
+      }
+
       setAcceptTarget(null);
       alert('Reservation confirmed and payment captured successfully!');
     } catch(err) {
@@ -585,10 +603,25 @@ function ReservationsTab({ userFranchiseId }) {
         }
       }
 
+      const nextPayStatus = ['declined', 'cancelled'].includes(status) && resDoc?.paymentStatus === 'authorized' ? 'void' : (resDoc?.paymentStatus || 'authorized');
+
       await updateDoc(doc(db, 'reservations', id), { 
         status,
-        paymentStatus: ['declined', 'cancelled'].includes(status) && resDoc?.paymentStatus === 'authorized' ? 'void' : (resDoc?.paymentStatus || 'authorized')
+        paymentStatus: nextPayStatus
       });
+
+      // Trigger status update alert for customer
+      try {
+        const updatedResDoc = {
+          ...resDoc,
+          status,
+          paymentStatus: nextPayStatus
+        };
+        const fDoc = franchises.find(f => f.id === resDoc.franchiseId) || myFranchiseDoc;
+        triggerReservationNotifications(updatedResDoc, fDoc);
+      } catch (notifErr) {
+        console.error("Failed to trigger reservation status update notification: ", notifErr);
+      }
     } catch(err) {
       console.error(err);
     }
@@ -2011,20 +2044,25 @@ function ReportingTab({ userFranchiseId }) {
       const diningDate = getReservationDateTime(item);
       const now = new Date();
       
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      
+      const startOfDining = new Date(diningDate);
+      startOfDining.setHours(0, 0, 0, 0);
+      
+      const diffMs = startOfToday - startOfDining;
+      const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
+      
       if (timeRange === 'today') {
         const todayStr = now.toLocaleDateString([], { month: 'short', day: 'numeric' });
         const itemDateStr = diningDate.toLocaleDateString([], { month: 'short', day: 'numeric' });
         return todayStr === itemDateStr;
       }
       if (timeRange === '7d') {
-        const diffMs = now - diningDate;
-        const diffDays = diffMs / (1000 * 60 * 60 * 24);
-        return diffDays >= 0 && diffDays <= 7;
+        return Math.abs(diffDays) <= 7;
       }
       if (timeRange === '30d') {
-        const diffMs = now - diningDate;
-        const diffDays = diffMs / (1000 * 60 * 60 * 24);
-        return diffDays >= 0 && diffDays <= 30;
+        return Math.abs(diffDays) <= 30;
       }
       if (timeRange === 'custom') {
         if (!startDate || !endDate) return true;
@@ -2041,20 +2079,25 @@ function ReportingTab({ userFranchiseId }) {
       const waitDate = getWaitlistDateTime(item);
       const now = new Date();
       
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      
+      const startOfWait = new Date(waitDate);
+      startOfWait.setHours(0, 0, 0, 0);
+      
+      const diffMs = startOfToday - startOfWait;
+      const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
+      
       if (timeRange === 'today') {
         const todayStr = now.toLocaleDateString([], { month: 'short', day: 'numeric' });
         const itemDateStr = waitDate.toLocaleDateString([], { month: 'short', day: 'numeric' });
         return todayStr === itemDateStr;
       }
       if (timeRange === '7d') {
-        const diffMs = now - waitDate;
-        const diffDays = diffMs / (1000 * 60 * 60 * 24);
-        return diffDays >= 0 && diffDays <= 7;
+        return Math.abs(diffDays) <= 7;
       }
       if (timeRange === '30d') {
-        const diffMs = now - waitDate;
-        const diffDays = diffMs / (1000 * 60 * 60 * 24);
-        return diffDays >= 0 && diffDays <= 30;
+        return Math.abs(diffDays) <= 30;
       }
       if (timeRange === 'custom') {
         if (!startDate || !endDate) return true;
@@ -2079,7 +2122,7 @@ function ReportingTab({ userFranchiseId }) {
         seatedReservationsCount++;
         totalCovers += (r.partySize || 0);
       }
-      if (r.status === 'accepted') {
+      if (r.status === 'accepted' || r.status === 'confirmed') {
         totalCovers += (r.partySize || 0);
       }
       if (r.status === 'cancelled' || r.status === 'declined') {
@@ -2088,7 +2131,7 @@ function ReportingTab({ userFranchiseId }) {
       if (r.status === 'pending') {
         pendingReservationsCount++;
       }
-      if (r.status === 'accepted' || r.status === 'seated') {
+      if (r.status === 'accepted' || r.status === 'seated' || r.status === 'confirmed') {
         totalRevenue += (r.advancePrice || 0);
       }
     });
@@ -2207,7 +2250,7 @@ function ReportingTab({ userFranchiseId }) {
     }
 
     filteredReservations.forEach(r => {
-      if (r.status === 'seated' || r.status === 'accepted') {
+      if (r.status === 'seated' || r.status === 'accepted' || r.status === 'confirmed') {
         const diningDate = getReservationDateTime(r);
         let key = '';
         if (!isDaily) {
