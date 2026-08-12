@@ -81,11 +81,13 @@ export const triggerReservationNotifications = async (reservationData, franchise
 
   let footer = '\n\n---\nKarachiXpress';
   if (franchiseData) {
-    footer = `\n\n---\n**${franchiseData.name}**\n${franchiseData.location || ''}\n📞 ${franchiseData.phone || ''}`;
+    const locLine = franchiseData.location ? `\n📍 ${franchiseData.location}` : '';
+    const phoneLine = franchiseData.phone ? `\n📞 ${franchiseData.phone}` : '';
+    footer = `\n\n---\n**${franchiseData.name}**${locLine}${phoneLine}`;
   }
 
   const customerSubject = `Reservation ${reservationData.status.toUpperCase()} - KarachiXpress`;
-  const customerMessage = `Hello,\n\nYour table reservation for ${reservationData.partySize} guests is currently ${reservationData.status.toUpperCase()}.\n\n📅 Date: ${dateStr}\n⏰ Time: ${timeStr}\n📍 Location: ${franchiseData?.name || 'KarachiXpress'}${customAddon}${footer}`;
+  const customerMessage = `Hello ${reservationData.name || 'Guest'},\n\nYour table reservation for ${reservationData.partySize} guests is currently ${reservationData.status.toUpperCase()}.\n\n📅 Date: ${dateStr}\n⏰ Time: ${timeStr}\n📍 Location: ${franchiseData?.name || 'KarachiXpress'}${customAddon}${footer}`;
 
   // 1a. Notify Customer (Email)
   await sendNotification({

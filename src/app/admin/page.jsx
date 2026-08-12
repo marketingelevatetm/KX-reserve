@@ -485,7 +485,7 @@ function ReservationsTab({ userFranchiseId }) {
   useEffect(() => {
     if (userFranchiseId === 'all') {
       const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
-        setFranchises(snap.docs.map(d => ({id: d.id, name: d.data().name})));
+        setFranchises(snap.docs.map(d => ({id: d.id, ...d.data()})));
       });
     } else {
       const unsubMyF = onSnapshot(doc(db, 'franchises', userFranchiseId), snap => {
