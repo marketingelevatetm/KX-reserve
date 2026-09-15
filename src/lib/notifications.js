@@ -52,14 +52,36 @@ export const sendNotification = async ({ type, recipientId, role, subject, messa
 
   if (type === 'sms' && prefs.smsEnabled && phone) {
     try {
-      // Pushing to 'messages' collection for Firebase Twilio SMS Extension
-      await addDoc(collection(db, 'messages'), {
+      const smsBody = `KarachiXpress: ${subject}\n\n${message}`;
+      
+      // Save document to Firestore first for history and extension compatibility
+      const docRef = await addDoc(collection(db, 'messages'), {
         to: phone,
-        body: `KarachiXpress: ${subject}\n\n${message}`
+        body: smsBody
       });
-      console.log(`[SMS] Queued to ${phone} (Role: ${role})`);
+      console.log(`[SMS] Queued to Firestore under ID ${docRef.id} (Role: ${role})`);
+
+      // Call the API route immediately to dispatch via Twilio and update document status
+      try {
+        const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
+        const response = await fetch(`${baseUrl}/api/send-sms`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            to: phone,
+            body: smsBody,
+            documentId: docRef.id
+          })
+        });
+        if (!response.ok) {
+          throw new Error(`API returned status ${response.status}`);
+        }
+        console.log(`[SMS] Dispatched directly via API successfully for doc ${docRef.id}`);
+      } catch (apiErr) {
+        console.warn(`[SMS] Direct API dispatch failed for doc ${docRef.id}, relying on background queue:`, apiErr.message);
+      }
     } catch (err) {
-      console.error("Failed to queue SMS:", err);
+      console.error("Failed to queue or send SMS:", err);
     }
   }
 
