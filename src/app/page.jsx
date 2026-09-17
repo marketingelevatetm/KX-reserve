@@ -10,6 +10,7 @@ import {
   onAuthStateChanged,
   signOut
 } from 'firebase/auth';
+import Link from 'next/link';
 import { Users, User, CreditCard, Clock, LogOut } from 'lucide-react';
 import { loadStripe } from '@stripe/stripe-js';
 
@@ -40,6 +41,7 @@ export default function Home() {
   const [activeWaitlist, setActiveWaitlist] = useState(null);
   const [availableSlots, setAvailableSlots] = useState([]);
   const [franchises, setFranchises] = useState([]);
+  const [showRamadanBanner, setShowRamadanBanner] = useState(false);
   const [formData, setFormData] = useState({
     franchiseId: '',
     date: new Date().toISOString().split('T')[0],
@@ -53,7 +55,23 @@ export default function Home() {
     const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
       setFranchises(snap.docs.map(d => ({id: d.id, ...d.data()})));
     });
-    return () => unsubF();
+
+    const unsubC = onSnapshot(doc(db, 'ramadanConfig', 'global'), docSnap => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        const today = new Date().toISOString().split('T')[0];
+        const isEnabled = data.enabled !== false;
+        const inDateWindow = data.startDate && data.endDate && today >= data.startDate && today <= data.endDate;
+        setShowRamadanBanner(Boolean(isEnabled && inDateWindow));
+      } else {
+        setShowRamadanBanner(true);
+      }
+    });
+
+    return () => {
+      unsubF();
+      unsubC();
+    };
   }, []);
 
   useEffect(() => {
@@ -418,7 +436,26 @@ export default function Home() {
         <h2 className="hero-title" style={{ textAlign: 'left', fontSize: '4.5rem', lineHeight: 1.1, margin: 0 }}>The Karachi Table</h2>
         <p className="hero-subtitle" style={{ textAlign: 'left', margin: 0, fontSize: '1.4rem', maxWidth: '400px', marginTop: '1rem' }}>Reserve Your Feast with KarachiXpress</p>
 
-        <div style={{ marginTop: '3.5rem', textAlign: 'left', background: 'rgba(0,0,0,0.6)', padding: '2rem', borderRadius: '1rem', backdropFilter: 'blur(10px)', border: '1px solid rgba(255,255,255,0.1)', maxWidth: '500px' }}>
+        {/* Big Ramadan Buffet Hero CTA */}
+        {showRamadanBanner && (
+          <div style={{ marginTop: '2.5rem', background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(0, 0, 0, 0.75))', padding: '1.75rem', borderRadius: '1.25rem', backdropFilter: 'blur(12px)', border: '1.5px solid rgba(245, 158, 11, 0.4)', maxWidth: '520px', textAlign: 'left' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#f59e0b', fontWeight: 700, fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              <span>🌙</span> Ramadan Special 2026
+            </div>
+            <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '2.2rem', color: '#f59e0b', margin: '0.5rem 0', lineHeight: 1.1 }}>Ramadan Iftar Buffet</h3>
+            <p style={{ fontSize: '0.95rem', color: '#e0e0e0', lineHeight: 1.5, marginBottom: '1.25rem' }}>
+              Celebrate Ramadan with your family. Daily lavish Iftar buffet at exact sunset. Seats are limited!
+            </p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+              <Link href="/ramadan" className="btn btn-primary" style={{ background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: 'white', fontWeight: 700, padding: '0.75rem 1.5rem', borderRadius: 'var(--radius-md)', textDecoration: 'none' }}>
+                Reserve For Ramadan Buffet →
+              </Link>
+              <span style={{ fontSize: '0.85rem', color: '#f59e0b', fontWeight: 600 }}>Limited Seats • Iftar Buffet</span>
+            </div>
+          </div>
+        )}
+
+        <div style={{ marginTop: '2rem', textAlign: 'left', background: 'rgba(0,0,0,0.6)', padding: '2rem', borderRadius: '1rem', backdropFilter: 'blur(10px)', border: '1px solid rgba(255,255,255,0.1)', maxWidth: '520px' }}>
           <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '2rem', color: 'var(--color-primary)', marginBottom: '1rem', letterSpacing: '1px' }}>Experience Authentic Spice</h3>
           <p style={{ fontSize: '1.05rem', color: '#e0e0e0', lineHeight: 1.6, marginBottom: '1.5rem' }}>
             Join us at the table where tradition meets modern culinary excellence. Relish in the fiery hand-ground spices, smoky charcoal BBQ, and rich curries directly imported from the bustling streets of Karachi to your plate.

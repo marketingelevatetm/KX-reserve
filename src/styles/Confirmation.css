@@ -1,6 +1,6 @@
 .confirmation-wrapper {
   flex: 1;
-  background-color: var(--color-surface);
+  background-color: var(--color-background);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -8,50 +8,59 @@
 }
 
 .confirmation-card {
-  background: var(--color-surface);
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
-  padding: 3rem;
-  max-width: 500px;
+  padding: 3rem 2.5rem;
+  max-width: 520px;
   width: 100%;
   text-align: center;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--glass-border);
+  animation: appleSpringIn var(--transition-slow) forwards;
 }
 
 .success-icon-container {
-  width: 80px;
-  height: 80px;
+  width: 84px;
+  height: 84px;
   border-radius: 50%;
-  background: rgba(43, 138, 62, 0.1);
+  background: rgba(52, 199, 89, 0.14);
   display: flex;
   align-items: center;
   justify-content: center;
   margin: 0 auto 1.5rem auto;
+  box-shadow: 0 0 0 8px rgba(52, 199, 89, 0.08);
 }
 
 .ref-box {
   background: var(--color-surface);
   padding: 1.5rem;
   border-radius: var(--radius-lg);
-  margin: 1.5rem 0;
-  border: 1px dashed var(--color-border);
+  margin: 1.75rem 0;
+  border: 1.5px dashed var(--color-border);
+  box-shadow: var(--shadow-sm);
 }
 
 .ref-code {
-  font-size: 2rem;
+  font-size: 2.25rem;
   font-weight: 700;
-  letter-spacing: 2px;
+  letter-spacing: 0.08em;
   color: var(--color-primary);
   margin-top: 0.5rem;
+  font-family: monospace, var(--font-system);
 }
 
 .detail-row {
   display: flex;
   justify-content: space-between;
-  padding: 0.75rem 0;
+  padding: 0.85rem 0;
   border-bottom: 1px solid var(--color-border);
-  font-size: 0.95rem;
+  font-size: 0.975rem;
+  color: var(--color-text);
 }
+
 .detail-row:last-child {
   border-bottom: none;
 }
+

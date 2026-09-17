@@ -302,14 +302,29 @@ export default function ReservationsPage() {
               {!showHistoryTab ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                   {userReservations.map(r => (
-                    <div key={r.id} style={{ padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px', borderLeft: r.status === 'confirmed' ? '4px solid var(--color-success)' : '4px solid var(--color-warning)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                        <strong style={{ fontFamily: 'monospace' }}>{r.bookingRef}</strong>
+                    <div key={r.id} style={{ padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px', borderLeft: r.type === 'ramadan' ? '4px solid #f59e0b' : r.status === 'confirmed' ? '4px solid var(--color-success)' : '4px solid var(--color-warning)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <strong style={{ fontFamily: 'monospace' }}>{r.bookingRef}</strong>
+                          {r.type === 'ramadan' && (
+                            <span className="badge" style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b', fontWeight: 700 }}>🌙 RAMADAN BUFFET</span>
+                          )}
+                        </div>
                         <span className={`badge ${r.status === 'confirmed' ? 'badge-success' : 'badge-warning'}`}>{r.status.toUpperCase()}</span>
                       </div>
                       <div style={{ fontSize: '0.9rem', marginBottom: '1rem' }}>
-                        {r.date} at {r.time} • {r.partySize} Guests<br/>
-                        <div style={{color: 'var(--color-primary)', fontWeight: 600, marginTop: '0.25rem'}}>📍 {franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>
+                        <strong>{r.date}</strong> at <strong>{r.time}</strong> • <strong>{r.partySize} Guests</strong>
+                        {r.type === 'ramadan' && (
+                          <div style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
+                            ({r.adultsCount || 0} Adults, {r.kidsCount || 0} Kids, {r.infantsCount || 0} Infants) — Total ${ (r.totalAmount || 0).toFixed(2) }
+                          </div>
+                        )}
+                        <div style={{ color: 'var(--color-primary)', fontWeight: 600, marginTop: '0.25rem' }}>📍 {franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>
+                        {r.type === 'ramadan' && (
+                          <div style={{ fontSize: '0.8rem', color: '#f59e0b', background: 'rgba(245, 158, 11, 0.08)', padding: '0.5rem', borderRadius: '6px', marginTop: '0.5rem' }}>
+                            ⏰ Please arrive 30 mins before Iftar. Note: No prayer area available on-site.
+                          </div>
+                        )}
                       </div>
                       <button className="btn btn-outline" style={{ width: '100%', borderColor: 'var(--color-error)', color: 'var(--color-error)' }} onClick={() => handleCancelReservation(r.id, r.date, r.time)}>
                         Cancel Reservation
@@ -325,14 +340,24 @@ export default function ReservationsPage() {
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', maxHeight: '350px', overflowY: 'auto', paddingRight: '0.25rem' }}>
                   {userHistory.map(r => (
-                    <div key={r.id} style={{ padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px', borderLeft: r.status === 'seated' ? '4px solid var(--color-success)' : '4px solid var(--color-text-muted)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                        <strong style={{ fontFamily: 'monospace' }}>{r.bookingRef}</strong>
+                    <div key={r.id} style={{ padding: '1rem', background: 'var(--color-surface)', borderRadius: '8px', borderLeft: r.type === 'ramadan' ? '4px solid #f59e0b' : r.status === 'seated' ? '4px solid var(--color-success)' : '4px solid var(--color-text-muted)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <strong style={{ fontFamily: 'monospace' }}>{r.bookingRef}</strong>
+                          {r.type === 'ramadan' && (
+                            <span className="badge" style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b', fontWeight: 700 }}>🌙 RAMADAN BUFFET</span>
+                          )}
+                        </div>
                         <span className={`badge ${r.status === 'seated' ? 'badge-success' : r.status === 'cancelled' || r.status === 'declined' ? 'badge-error' : 'badge-warning'}`}>{r.status.toUpperCase()}</span>
                       </div>
                       <div style={{ fontSize: '0.9rem' }}>
                         {r.date} at {r.time} • {r.partySize} Guests<br/>
-                        <div style={{color: 'var(--color-primary)', fontWeight: 600, marginTop: '0.25rem'}}>📍 {franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>
+                        {r.type === 'ramadan' && (
+                          <div style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
+                            ({r.adultsCount || 0} Adults, {r.kidsCount || 0} Kids, {r.infantsCount || 0} Infants) — Total ${ (r.totalAmount || 0).toFixed(2) }
+                          </div>
+                        )}
+                        <div style={{ color: 'var(--color-primary)', fontWeight: 600, marginTop: '0.25rem' }}>📍 {franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>
                       </div>
                     </div>
                   ))}

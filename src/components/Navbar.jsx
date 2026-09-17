@@ -2,10 +2,12 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Sun, Moon } from 'lucide-react';
-// CSS is imported in layout.jsx
+import { db } from '../firebase';
+import { doc, onSnapshot } from 'firebase/firestore';
 
 const Navbar = () => {
   const [isDark, setIsDark] = useState(false);
+  const [showRamadanLink, setShowRamadanLink] = useState(false);
 
   useEffect(() => {
     // Check local storage or system preference
@@ -23,6 +25,23 @@ const Navbar = () => {
     }
   }, []);
 
+  // Listen to Ramadan Config for date-based visibility
+  useEffect(() => {
+    const unsub = onSnapshot(doc(db, 'ramadanConfig', 'global'), docSnap => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        const today = new Date().toISOString().split('T')[0];
+        const isEnabled = data.enabled !== false;
+        const inDateWindow = data.startDate && data.endDate && today >= data.startDate && today <= data.endDate;
+        setShowRamadanLink(Boolean(isEnabled && inDateWindow));
+      } else {
+        // Fallback: default to true for demonstration
+        setShowRamadanLink(true);
+      }
+    });
+    return () => unsub();
+  }, []);
+
   const toggleTheme = () => {
     const nextMode = isDark ? 'light' : 'dark';
     setIsDark(!isDark);
@@ -38,6 +57,9 @@ const Navbar = () => {
       </Link>
       <div className="nav-links">
         <Link href="/" className="nav-link">Book Now</Link>
+        {showRamadanLink && (
+          <Link href="/ramadan" className="nav-link nav-ramadan-link">🌙 Ramadan Buffet</Link>
+        )}
         <Link href="/reservations" className="nav-link">My Reservations</Link>
         <button onClick={toggleTheme} className="btn-outline" style={{padding: '0.4rem', border: '1px solid var(--color-border)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--color-surface)', color: 'var(--color-text)', cursor: 'pointer', outline: 'none'}}>
           {isDark ? <Sun size={20} /> : <Moon size={20} />}
@@ -48,3 +70,4 @@ const Navbar = () => {
 };
 
 export default Navbar;
+

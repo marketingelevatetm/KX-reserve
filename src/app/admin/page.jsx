@@ -26,10 +26,8 @@ import {
 import { auth, db, firebaseConfig } from '../../firebase';
 import { triggerReservationNotifications } from '../../lib/notifications';
 import { 
-  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity
+  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon
 } from 'lucide-react';
-
-
 
 export default function AdminDashboard() {
   const [user, setUser] = useState(null);
@@ -175,6 +173,7 @@ export default function AdminDashboard() {
     const fId = user?.franchiseId || 'all';
     switch (activeTab) {
       case 'franchises': return <FranchisesTab />;
+      case 'ramadan': return <RamadanTab userFranchiseId={fId} isSuperAdmin={user?.role === 'super_admin'} />;
       case 'waitlist': return <WaitlistTab userFranchiseId={fId} />;
       case 'reservations': return <ReservationsTab userFranchiseId={fId} />;
       case 'slots': return <SlotsTab userFranchiseId={fId} />;
@@ -198,6 +197,7 @@ export default function AdminDashboard() {
           {user.role === 'super_admin' && (
             <button className={`admin-nav-item ${activeTab==='franchises'?'active':''}`} onClick={()=>setActiveTab('franchises')}><Building size={20}/> Franchises & Staff</button>
           )}
+          <button className={`admin-nav-item ${activeTab==='ramadan'?'active':''}`} onClick={()=>setActiveTab('ramadan')} style={{color: '#f59e0b'}}><Moon size={20}/> 🌙 Ramadan Buffet</button>
           <button className={`admin-nav-item ${activeTab==='reservations'?'active':''}`} onClick={()=>setActiveTab('reservations')}><CalendarDays size={20}/> Reservations</button>
           <button className={`admin-nav-item ${activeTab==='waitlist'?'active':''}`} onClick={()=>setActiveTab('waitlist')}><List size={20}/> Waitlist Overview</button>
           <button className={`admin-nav-item ${activeTab==='slots'?'active':''}`} onClick={()=>setActiveTab('slots')}><Layers size={20}/> Table Config</button>
@@ -3139,3 +3139,575 @@ function PlaceholderTab({title, desc, icon}) {
     </div>
   );
 }
+
+function RamadanTab({ userFranchiseId, isSuperAdmin }) {
+  const [activeSubTab, setActiveSubTab] = useState('reservations'); // 'reservations' | 'config'
+  const [reservations, setReservations] = useState([]);
+  const [franchises, setFranchises] = useState([]);
+  const [selectedFranchise, setSelectedFranchise] = useState(userFranchiseId);
+  const [selectedDate, setSelectedDate] = useState('');
+  const [acceptTarget, setAcceptTarget] = useState(null);
+  const [tableAssigned, setTableAssigned] = useState('');
+
+  // Ramadan Config State
+  const [ramadanConfig, setRamadanConfig] = useState({
+    enabled: true,
+    startDate: new Date().toISOString().split('T')[0],
+    endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    dailyCapacity: 60,
+    weekendDays: [0, 5, 6], // Sun, Fri, Sat
+    specialWeekendDates: [],
+    ageBrackets: [
+      { id: 'adults', name: 'Adults', minAge: 12, maxAge: 99, weekdayPrice: 10, weekendPrice: 14 },
+      { id: 'kids', name: 'Kids', minAge: 4, maxAge: 11, weekdayPrice: 5, weekendPrice: 8 },
+      { id: 'infants', name: 'Infants', minAge: 0, maxAge: 3, weekdayPrice: 0, weekendPrice: 0 }
+    ]
+  });
+
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [newBracket, setNewBracket] = useState({ name: '', minAge: 0, maxAge: 18, weekdayPrice: 10, weekendPrice: 12 });
+  const [customWeekendDate, setCustomWeekendDate] = useState('');
+
+  useEffect(() => {
+    const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
+      setFranchises(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    });
+
+    const unsubConfig = onSnapshot(doc(db, 'ramadanConfig', 'global'), docSnap => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        setRamadanConfig(prev => ({
+          ...prev,
+          ...data,
+          weekendDays: data.weekendDays || [0, 5, 6],
+          specialWeekendDates: data.specialWeekendDates || [],
+          ageBrackets: data.ageBrackets && data.ageBrackets.length > 0 ? data.ageBrackets : prev.ageBrackets
+        }));
+      }
+    });
+
+    return () => {
+      unsubF();
+      unsubConfig();
+    };
+  }, []);
+
+  useEffect(() => {
+    const q = query(
+      collection(db, 'reservations'),
+      where('type', '==', 'ramadan')
+    );
+    const unsub = onSnapshot(q, snap => {
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      list.sort((a, b) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0));
+      setReservations(list);
+    });
+    return () => unsub();
+  }, []);
+
+  const handleSaveConfig = async (e) => {
+    if (e) e.preventDefault();
+    setSavingConfig(true);
+    try {
+      await setDoc(doc(db, 'ramadanConfig', 'global'), {
+        ...ramadanConfig,
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+      alert('Ramadan Buffet configuration & age brackets saved successfully!');
+    } catch (err) {
+      console.error(err);
+      alert('Failed to save Ramadan configuration: ' + err.message);
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleAddAgeBracket = () => {
+    if (!newBracket.name) return alert('Please enter a bracket name (e.g. Seniors, Teens).');
+    const id = newBracket.name.toLowerCase().replace(/\s+/g, '_') + '_' + Date.now();
+    const updated = [...(ramadanConfig.ageBrackets || []), { ...newBracket, id, minAge: Number(newBracket.minAge), maxAge: Number(newBracket.maxAge), weekdayPrice: Number(newBracket.weekdayPrice), weekendPrice: Number(newBracket.weekendPrice) }];
+    setRamadanConfig(prev => ({ ...prev, ageBrackets: updated }));
+    setNewBracket({ name: '', minAge: 0, maxAge: 18, weekdayPrice: 10, weekendPrice: 12 });
+  };
+
+  const handleRemoveAgeBracket = (id) => {
+    const updated = (ramadanConfig.ageBrackets || []).filter(b => b.id !== id);
+    setRamadanConfig(prev => ({ ...prev, ageBrackets: updated }));
+  };
+
+  const toggleWeekendDay = (dayIndex) => {
+    const current = ramadanConfig.weekendDays || [];
+    const updated = current.includes(dayIndex)
+      ? current.filter(d => d !== dayIndex)
+      : [...current, dayIndex];
+    setRamadanConfig(prev => ({ ...prev, weekendDays: updated }));
+  };
+
+  const handleAddSpecialDate = () => {
+    if (!customWeekendDate) return;
+    const current = ramadanConfig.specialWeekendDates || [];
+    if (current.includes(customWeekendDate)) return;
+    setRamadanConfig(prev => ({ ...prev, specialWeekendDates: [...current, customWeekendDate] }));
+    setCustomWeekendDate('');
+  };
+
+  const handleRemoveSpecialDate = (dateStr) => {
+    const current = ramadanConfig.specialWeekendDates || [];
+    setRamadanConfig(prev => ({ ...prev, specialWeekendDates: current.filter(d => d !== dateStr) }));
+  };
+
+  const confirmAcceptRamadan = async () => {
+    if (!tableAssigned) return alert('Please assign a table number.');
+    try {
+      if (acceptTarget.paymentIntentId && acceptTarget.paymentStatus === 'authorized') {
+        const capRes = await fetch('/api/capture-payment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            paymentIntentId: acceptTarget.paymentIntentId,
+            franchiseId: acceptTarget.franchiseId,
+            reservationId: acceptTarget.id
+          })
+        });
+        const capData = await capRes.json();
+        if (!capRes.ok) {
+          return alert('Stripe payment capture failed: ' + (capData.error || 'Stripe Error'));
+        }
+      }
+
+      const nextPayStatus = acceptTarget.paymentIntentId ? 'paid' : (acceptTarget.paymentStatus || 'authorized');
+
+      await updateDoc(doc(db, 'reservations', acceptTarget.id), {
+        status: 'confirmed',
+        table: tableAssigned,
+        paymentStatus: nextPayStatus
+      });
+
+      try {
+        const fDoc = franchises.find(f => f.id === acceptTarget.franchiseId);
+        await triggerReservationNotifications(
+          { ...acceptTarget, status: 'confirmed', table: tableAssigned, paymentStatus: nextPayStatus },
+          fDoc
+        );
+      } catch (e) {
+        console.warn("Notification error:", e);
+      }
+
+      setAcceptTarget(null);
+      alert('Ramadan Buffet reservation confirmed & payment charged successfully!');
+    } catch (err) {
+      console.error(err);
+      alert('Failed to accept reservation.');
+    }
+  };
+
+  const handleRejectRamadan = async (resDoc) => {
+    if (!confirm(`Are you sure you want to decline ${resDoc.name}'s Ramadan reservation? Card hold will be released immediately.`)) return;
+
+    try {
+      if (resDoc.paymentIntentId && resDoc.paymentStatus === 'authorized') {
+        await fetch('/api/cancel-payment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            paymentIntentId: resDoc.paymentIntentId,
+            franchiseId: resDoc.franchiseId,
+            reservationId: resDoc.id
+          })
+        });
+      }
+
+      await updateDoc(doc(db, 'reservations', resDoc.id), {
+        status: 'cancelled',
+        paymentStatus: 'void'
+      });
+
+      try {
+        const fDoc = franchises.find(f => f.id === resDoc.franchiseId);
+        await triggerReservationNotifications(
+          { ...resDoc, status: 'cancelled', paymentStatus: 'void' },
+          fDoc
+        );
+      } catch (e) {
+        console.warn("Notification error:", e);
+      }
+
+      alert('Reservation declined and card hold released.');
+    } catch (err) {
+      console.error(err);
+      alert('Failed to reject reservation.');
+    }
+  };
+
+  const filtered = reservations.filter(r => {
+    if (selectedFranchise !== 'all' && r.franchiseId !== selectedFranchise) return false;
+    if (selectedDate && r.date !== selectedDate) return false;
+    return true;
+  });
+
+  const weekDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+  return (
+    <div className="animate-fade-in">
+      <div className="dashboard-header" style={{ flexWrap: 'wrap', gap: '1rem' }}>
+        <div>
+          <h2 className="dashboard-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <span>🌙</span> Ramadan Iftar Buffet Management
+          </h2>
+          <p style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem', marginTop: '0.25rem' }}>
+            Configure Ramadan dates, dynamic age brackets, weekend pricing calendar, and process daily bookings.
+          </p>
+        </div>
+
+        {/* Modular Sub-Tab Switcher */}
+        <div style={{ display: 'flex', gap: '0.5rem', background: 'var(--color-surface)', padding: '0.35rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--color-border)' }}>
+          <button
+            className={`btn ${activeSubTab === 'reservations' ? 'btn-primary' : 'btn-outline'}`}
+            style={{ padding: '0.5rem 1.25rem', fontSize: '0.9rem', border: 'none' }}
+            onClick={() => setActiveSubTab('reservations')}
+          >
+            📋 Bookings ({filtered.length})
+          </button>
+          {isSuperAdmin && (
+            <button
+              className={`btn ${activeSubTab === 'config' ? 'btn-primary' : 'btn-outline'}`}
+              style={{ padding: '0.5rem 1.25rem', fontSize: '0.9rem', border: 'none', background: activeSubTab === 'config' ? '#f59e0b' : 'transparent', color: activeSubTab === 'config' ? '#000' : 'var(--color-text)' }}
+              onClick={() => setActiveSubTab('config')}
+            >
+              ⚙️ HQ Ramadan & Pricing Config
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* SUB-TAB 1: RESERVATIONS OVERVIEW */}
+      {activeSubTab === 'reservations' && (
+        <div className="animate-fade-in">
+          {/* Filters */}
+          <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            {userFranchiseId === 'all' && (
+              <select className="form-control" style={{ maxWidth: '220px' }} value={selectedFranchise} onChange={e => setSelectedFranchise(e.target.value)}>
+                <option value="all">All Branches</option>
+                {franchises.map(f => (
+                  <option key={f.id} value={f.id}>{f.name}</option>
+                ))}
+              </select>
+            )}
+            <input type="date" className="form-control" style={{ maxWidth: '200px' }} value={selectedDate} onChange={e => setSelectedDate(e.target.value)} placeholder="Filter by date" />
+            {selectedDate && (
+              <button className="btn btn-outline" onClick={() => setSelectedDate('')}>Clear Date Filter</button>
+            )}
+          </div>
+
+          <div className="data-table-container">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Ref & Customer</th>
+                  <th>Branch</th>
+                  <th>Date & Rate</th>
+                  <th>Guest Breakdown</th>
+                  <th>Total ($)</th>
+                  <th>Status</th>
+                  <th>Payment Hold</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan="8" style={{ textAlign: 'center', padding: '3rem', color: 'var(--color-text-muted)' }}>
+                      No Ramadan Buffet reservations found.
+                    </td>
+                  </tr>
+                ) : (
+                  filtered.map(r => (
+                    <tr key={r.id}>
+                      <td>
+                        <strong>{r.bookingRef}</strong><br />
+                        <span style={{ fontSize: '0.9rem' }}>{r.name}</span><br />
+                        <small style={{ color: 'var(--color-text-muted)' }}>{r.phone}</small>
+                      </td>
+                      <td>{r.franchiseName || 'KarachiXpress'}</td>
+                      <td>
+                        <strong>{r.date}</strong><br />
+                        <span className="badge badge-warning" style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b' }}>
+                          {r.isWeekendPricing ? 'Weekend Rate' : 'Weekday Rate'}
+                        </span>
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{r.partySize} Total Guests</div>
+                        <small style={{ color: 'var(--color-text-muted)' }}>
+                          {r.adultsCount || 0} Adults • {r.kidsCount || 0} Kids • {r.infantsCount || 0} Infants
+                        </small>
+                      </td>
+                      <td>
+                        <strong style={{ color: 'var(--color-primary)', fontSize: '1.05rem' }}>
+                          ${(r.totalAmount || 0).toFixed(2)}
+                        </strong>
+                      </td>
+                      <td>
+                        <span className={`badge ${r.status === 'confirmed' ? 'badge-success' : r.status === 'cancelled' ? 'badge-error' : 'badge-warning'}`}>
+                          {r.status.toUpperCase()}
+                        </span>
+                        {r.table && <div style={{ fontSize: '0.8rem', marginTop: '0.2rem', color: 'var(--color-text-muted)' }}>Table: {r.table}</div>}
+                      </td>
+                      <td>
+                        <span className={`badge ${r.paymentStatus === 'paid' ? 'badge-success' : r.paymentStatus === 'authorized' ? 'badge-primary' : 'badge-warning'}`}>
+                          {r.paymentStatus?.toUpperCase() || 'NONE'}
+                        </span>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          {r.status === 'pending' && (
+                            <>
+                              <button className="action-btn action-seat" onClick={() => { setAcceptTarget(r); setTableAssigned(''); }}>
+                                Accept & Charge
+                              </button>
+                              <button className="action-btn action-cancel" onClick={() => handleRejectRamadan(r)}>
+                                Reject
+                              </button>
+                            </>
+                          )}
+                          {r.status === 'confirmed' && (
+                            <span style={{ fontSize: '0.85rem', color: 'var(--color-success)', fontWeight: 600 }}>Accepted & Charged</span>
+                          )}
+                          {r.status === 'cancelled' && (
+                            <span style={{ fontSize: '0.85rem', color: 'var(--color-error)' }}>Hold Released</span>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 2: HQ GLOBAL CONFIGURATION & DYNAMIC AGE BRACKETS */}
+      {activeSubTab === 'config' && isSuperAdmin && (
+        <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
+          
+          {/* Main Date & Capacity Settings */}
+          <div style={{ background: 'var(--glass-bg)', padding: '1.75rem', borderRadius: 'var(--radius-xl)', border: '1px solid var(--glass-border)', boxShadow: 'var(--shadow-md)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
+              <div>
+                <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#f59e0b', margin: 0 }}>
+                  📅 Ramadan Period & Seat Capacity
+                </h3>
+                <p style={{ color: 'var(--color-text-muted)', fontSize: '0.875rem', margin: 0 }}>
+                  The Ramadan Buffet button is automatically visible on the website only during this active date range.
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <label style={{ fontSize: '0.95rem', fontWeight: 600 }}>Enable Ramadan Buffet:</label>
+                <input
+                  type="checkbox"
+                  style={{ width: '20px', height: '20px', accentColor: '#f59e0b', cursor: 'pointer' }}
+                  checked={ramadanConfig.enabled !== false}
+                  onChange={e => setRamadanConfig({ ...ramadanConfig, enabled: e.target.checked })}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1.25rem' }}>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">Ramadan Start Date</label>
+                <input type="date" required className="form-control" value={ramadanConfig.startDate || ''} onChange={e => setRamadanConfig({ ...ramadanConfig, startDate: e.target.value })} />
+              </div>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">Ramadan End Date</label>
+                <input type="date" required className="form-control" value={ramadanConfig.endDate || ''} onChange={e => setRamadanConfig({ ...ramadanConfig, endDate: e.target.value })} />
+              </div>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">Daily Capacity (Seats / Day)</label>
+                <input type="number" required min="1" className="form-control" value={ramadanConfig.dailyCapacity || 60} onChange={e => setRamadanConfig({ ...ramadanConfig, dailyCapacity: Number(e.target.value) })} />
+              </div>
+            </div>
+          </div>
+
+          {/* DYNAMIC AGE BRACKETS MANAGER (USER REQUESTED FEATURE) */}
+          <div style={{ background: 'var(--glass-bg)', padding: '1.75rem', borderRadius: 'var(--radius-xl)', border: '1px solid var(--glass-border)', boxShadow: 'var(--shadow-md)' }}>
+            <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--color-primary)', marginBottom: '0.5rem' }}>
+              👶 Dynamic Age Brackets & Pricing
+            </h3>
+            <p style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
+              Configure custom age ranges and pricing. In the frontend, brackets are displayed as: <strong>NAME: Age X to Y</strong>.
+            </p>
+
+            {/* List of existing Age Brackets */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.5rem' }}>
+              {(ramadanConfig.ageBrackets || []).map((b, idx) => (
+                <div key={b.id || idx} style={{ background: 'var(--color-surface)', padding: '1.25rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--color-border)', display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr 1fr auto', gap: '1rem', alignItems: 'center' }}>
+                  <div>
+                    {/* DISPLAY FORMAT REQUESTED: NAME: Age min to max */}
+                    <strong style={{ fontSize: '1.05rem', color: 'var(--color-text)' }}>
+                      {b.name.toUpperCase()}: <span style={{ color: 'var(--color-primary)' }}>Age {b.minAge} to {b.maxAge}</span>
+                    </strong>
+                  </div>
+                  <div>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', display: 'block' }}>Weekday Rate</span>
+                    <strong style={{ color: 'var(--color-text)' }}>${(b.weekdayPrice || 0).toFixed(2)}</strong>
+                  </div>
+                  <div>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', display: 'block' }}>Weekend Rate</span>
+                    <strong style={{ color: '#f59e0b' }}>${(b.weekendPrice ?? b.weekdayPrice ?? 0).toFixed(2)}</strong>
+                  </div>
+                  <div>
+                    <button type="button" className="action-btn action-cancel" onClick={() => handleRemoveAgeBracket(b.id)}>
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Add New Age Bracket Form */}
+            <div style={{ background: 'var(--color-surface-hover)', padding: '1.25rem', borderRadius: 'var(--radius-lg)', border: '1px dashed var(--color-border)' }}>
+              <h4 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '1rem', color: 'var(--color-text)' }}>Add New Age Bracket</h4>
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr auto', gap: '0.85rem', alignItems: 'flex-end' }}>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.8rem' }}>Bracket Name</label>
+                  <input type="text" className="form-control" placeholder="e.g. Seniors / Teens" value={newBracket.name} onChange={e => setNewBracket({ ...newBracket, name: e.target.value })} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.8rem' }}>From Age</label>
+                  <input type="number" min="0" className="form-control" value={newBracket.minAge} onChange={e => setNewBracket({ ...newBracket, minAge: e.target.value })} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.8rem' }}>To Age</label>
+                  <input type="number" min="0" className="form-control" value={newBracket.maxAge} onChange={e => setNewBracket({ ...newBracket, maxAge: e.target.value })} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.8rem' }}>Weekday ($)</label>
+                  <input type="number" min="0" className="form-control" value={newBracket.weekdayPrice} onChange={e => setNewBracket({ ...newBracket, weekdayPrice: e.target.value })} />
+                </div>
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.8rem' }}>Weekend ($)</label>
+                  <input type="number" min="0" className="form-control" value={newBracket.weekendPrice} onChange={e => setNewBracket({ ...newBracket, weekendPrice: e.target.value })} />
+                </div>
+                <div>
+                  <button type="button" className="btn btn-outline" style={{ borderColor: 'var(--color-primary)', color: 'var(--color-primary)' }} onClick={handleAddAgeBracket}>
+                    + Add
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* WEEKEND CALENDAR & PEAK DAY SELECTOR */}
+          <div style={{ background: 'var(--glass-bg)', padding: '1.75rem', borderRadius: 'var(--radius-xl)', border: '1px solid var(--glass-border)', boxShadow: 'var(--shadow-md)' }}>
+            <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#f59e0b', marginBottom: '0.5rem' }}>
+              🗓️ Custom Weekend Calendar & Peak Pricing Days
+            </h3>
+            <p style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
+              Select which days of the week or specific dates are treated as weekends with custom weekend rates.
+            </p>
+
+            {/* Days of week checkboxes */}
+            <div className="form-group">
+              <label className="form-label" style={{ fontWeight: 600, marginBottom: '0.75rem' }}>Weekend Days of Week</label>
+              <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+                {weekDayNames.map((dayName, idx) => {
+                  const isChecked = (ramadanConfig.weekendDays || [0, 5, 6]).includes(idx);
+                  return (
+                    <label
+                      key={dayName}
+                      style={{
+                        padding: '0.6rem 1rem',
+                        borderRadius: 'var(--radius-md)',
+                        border: '1.5px solid ' + (isChecked ? '#f59e0b' : 'var(--color-border)'),
+                        background: isChecked ? 'rgba(245, 158, 11, 0.12)' : 'var(--color-surface)',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        fontWeight: isChecked ? 700 : 500,
+                        color: isChecked ? '#f59e0b' : 'var(--color-text)'
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleWeekendDay(idx)}
+                        style={{ accentColor: '#f59e0b' }}
+                      />
+                      {dayName}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Special Weekend Dates Overrides */}
+            <div className="form-group" style={{ marginTop: '1.5rem' }}>
+              <label className="form-label" style={{ fontWeight: 600 }}>Specific Peak Dates (Custom Overrides)</label>
+              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', maxWidth: '380px' }}>
+                <input type="date" className="form-control" value={customWeekendDate} onChange={e => setCustomWeekendDate(e.target.value)} />
+                <button type="button" className="btn btn-outline" style={{ whiteSpace: 'nowrap' }} onClick={handleAddSpecialDate}>+ Add Date</button>
+              </div>
+
+              {(ramadanConfig.specialWeekendDates || []).length > 0 && (
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '1rem' }}>
+                  {(ramadanConfig.specialWeekendDates || []).map(dStr => (
+                    <span key={dStr} className="badge badge-warning" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', padding: '0.4rem 0.8rem', background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b' }}>
+                      📅 {dStr}
+                      <button type="button" style={{ background: 'none', border: 'none', color: '#f59e0b', cursor: 'pointer', fontWeight: 'bold' }} onClick={() => handleRemoveSpecialDate(dStr)}>×</button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* SAVE BUTTON */}
+          <div>
+            <button
+              className="btn btn-primary"
+              style={{ width: '100%', padding: '1rem', fontSize: '1.1rem', background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: '#000', fontWeight: 700 }}
+              onClick={handleSaveConfig}
+              disabled={savingConfig}
+            >
+              {savingConfig ? 'Saving All Configurations...' : '💾 Save All Ramadan & Weekend Settings'}
+            </button>
+          </div>
+
+        </div>
+      )}
+
+      {/* Accept / Assign Table Modal */}
+      {acceptTarget && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(8px)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div className="glass-panel" style={{ width: '100%', maxWidth: '420px', padding: '2rem', background: 'var(--color-surface)' }}>
+            <h3 style={{ fontSize: '1.3rem', fontWeight: 700, marginBottom: '1rem', color: 'var(--color-text)' }}>
+              Confirm & Charge Ramadan Reservation
+            </h3>
+            <p style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem', marginBottom: '1.25rem' }}>
+              Assign a table for <strong>{acceptTarget.name}</strong> ({acceptTarget.partySize} guests).
+            </p>
+            <div className="form-group">
+              <label className="form-label">Table Number / Section</label>
+              <input type="text" required className="form-control" placeholder="e.g. Table R-12" value={tableAssigned} onChange={e => setTableAssigned(e.target.value)} autoFocus />
+            </div>
+            <div className="payment-box" style={{ padding: '1rem', marginBottom: '1.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                <span>Stripe Charge Amount:</span>
+                <span style={{ color: 'var(--color-primary)' }}>${(acceptTarget.totalAmount || 0).toFixed(2)}</span>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '1rem', justifyContent: 'flex-end' }}>
+              <button className="btn btn-outline" onClick={() => setAcceptTarget(null)}>Cancel</button>
+              <button className="btn btn-primary" style={{ background: '#f59e0b', color: '#000', fontWeight: 700 }} onClick={confirmAcceptRamadan}>
+                Confirm Table & Capture Payment
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+
