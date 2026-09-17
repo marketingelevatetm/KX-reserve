@@ -210,7 +210,7 @@ export default function AdminDashboard() {
           </button>
         </div>
       </aside>
-      <main className="admin-content">
+      <main className="admin-content animate-fade-in" key={activeTab}>
         {renderContent()}
       </main>
     </div>
@@ -375,7 +375,7 @@ function WaitlistTab({ userFranchiseId }) {
   );
 
   return (
-    <div>
+    <div className="animate-fade-in">
       <div className="dashboard-header">
         <h1 className="dashboard-title">Waitlist Management</h1>
         <div style={{display:'flex', alignItems: 'center', gap: '1rem'}}>
@@ -648,7 +648,7 @@ function ReservationsTab({ userFranchiseId }) {
   };
 
   return (
-    <div>
+    <div className="animate-fade-in">
       <div className="dashboard-header" style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
         <h1 className="dashboard-title">Reservation Requests</h1>
         {myFranchiseDoc && (
@@ -920,7 +920,7 @@ function SlotsTab({ userFranchiseId }) {
   };
 
   return (
-    <div>
+    <div className="animate-fade-in">
       <div className="dashboard-header">
         <h1 className="dashboard-title">Slot Capacity Configuration</h1>
         <div style={{color: 'var(--color-text-muted)'}}>Manage Table Availabilities</div>
@@ -1511,7 +1511,7 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
   };
 
   return (
-    <div>
+    <div className="animate-fade-in">
       <div className="dashboard-header">
         <h1 className="dashboard-title">System Settings</h1>
         <p style={{color: 'var(--color-text-muted)'}}>Manage Franchise Party Brackets and Pricing Engine.</p>
@@ -2794,7 +2794,7 @@ function ReportingTab({ userFranchiseId }) {
   }
 
   return (
-    <div>
+    <div className="animate-fade-in">
       <div className="dashboard-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
           <h1 className="dashboard-title">Reporting & Analytics</h1>
@@ -3129,7 +3129,7 @@ function ReportingTab({ userFranchiseId }) {
 
 function PlaceholderTab({title, desc, icon}) {
   return (
-    <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--color-text-muted)', paddingTop: '4rem'}}>
+    <div className="animate-fade-in" style={{display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--color-text-muted)', paddingTop: '4rem'}}>
       {icon}
       <h2 style={{marginTop: '1rem', color: 'var(--color-text)'}}>{title}</h2>
       <p>{desc}</p>
