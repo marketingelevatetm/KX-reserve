@@ -40,3 +40,4 @@ next-env.d.ts
 
 # firebase
 DATABASE_SCHEMA.md
+NOTIFICATION_TEMPLATES.md

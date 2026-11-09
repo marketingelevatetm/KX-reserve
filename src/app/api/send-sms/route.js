@@ -9,7 +9,7 @@ export async function POST(request) {
     
     const accountSid = process.env.TWILIO_ACCOUNT_SID;
     const authToken = process.env.TWILIO_AUTH_TOKEN;
-    const from = process.env.TWILIO_SENDER_NUMBER;
+    const from = process.env.TWILIO_SENDER_NUMBER || '+13659773773';
 
     if (!accountSid || !authToken || !from) {
       console.warn("Twilio credentials are not configured in environment variables.");
@@ -20,14 +20,21 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Missing to or body parameters' }, { status: 400 });
     }
 
+    // Sanitize and format destination phone number to E.164
+    let cleanTo = to.replace(/[^\d+]/g, '');
+    if (!cleanTo.startsWith('+')) {
+      if (cleanTo.length === 10) cleanTo = '+1' + cleanTo;
+      else if (cleanTo.length === 11 && cleanTo.startsWith('1')) cleanTo = '+' + cleanTo;
+      else cleanTo = '+' + cleanTo;
+    }
+
     // Initialize Twilio SDK Client
     const client = twilio(accountSid, authToken);
     
-    // Dispatch SMS via Twilio SDK
+    // Dispatch SMS via Twilio SDK using actual message body
     const message = await client.messages.create({
-      // body: body,
-      body: "sms_order_confirmation",
-      to: to,
+      body: body,
+      to: cleanTo,
       from: from
     });
 
@@ -55,9 +62,50 @@ export async function POST(request) {
       // Don't fail the response since the Twilio SMS was successfully dispatched
     }
 
-    return NextResponse.json({ success: true, messageSid: message.sid });
+    return NextResponse.json({ 
+      success: true, 
+      messageSid: message.sid, 
+      status: message.status 
+    });
   } catch (error) {
     console.error('Error in send-sms route via Twilio SDK:', error);
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+}
+
+export async function GET(request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const sid = searchParams.get('sid') || searchParams.get('messageSid');
+
+    const accountSid = process.env.TWILIO_ACCOUNT_SID;
+    const authToken = process.env.TWILIO_AUTH_TOKEN;
+
+    if (!accountSid || !authToken) {
+      return NextResponse.json({ error: 'Twilio credentials not configured' }, { status: 500 });
+    }
+
+    if (!sid) {
+      return NextResponse.json({ 
+        configuredSender: process.env.TWILIO_SENDER_NUMBER || '+13659773773',
+        phoneSid: process.env.TWILIO_PHONE_NUMBER_SID || 'PN5b481880ac6979b62b7d5e82fa69e363',
+        help: 'Provide ?sid=SM... to check the live delivery status of a message.' 
+      });
+    }
+
+    const client = twilio(accountSid, authToken);
+    const msg = await client.messages(sid).fetch();
+
+    return NextResponse.json({
+      sid: msg.sid,
+      status: msg.status,
+      to: msg.to,
+      from: msg.from,
+      dateSent: msg.dateSent,
+      errorCode: msg.errorCode,
+      errorMessage: msg.errorMessage
+    });
+  } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

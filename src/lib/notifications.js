@@ -52,11 +52,19 @@ export const sendNotification = async ({ type, recipientId, role, subject, messa
 
   if (type === 'sms' && prefs.smsEnabled && phone) {
     try {
+      // Normalize to E.164
+      let cleanPhone = phone.replace(/[^\d+]/g, '');
+      if (!cleanPhone.startsWith('+')) {
+        if (cleanPhone.length === 10) cleanPhone = '+1' + cleanPhone;
+        else if (cleanPhone.length === 11 && cleanPhone.startsWith('1')) cleanPhone = '+' + cleanPhone;
+        else cleanPhone = '+' + cleanPhone;
+      }
+
       const smsBody = `KarachiXpress: ${subject}\n\n${message}`;
       
       // Save document to Firestore first for history and extension compatibility
       const docRef = await addDoc(collection(db, 'messages'), {
-        to: phone,
+        to: cleanPhone,
         body: smsBody
       });
       console.log(`[SMS] Queued to Firestore under ID ${docRef.id} (Role: ${role})`);
@@ -68,7 +76,7 @@ export const sendNotification = async ({ type, recipientId, role, subject, messa
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            to: phone,
+            to: cleanPhone,
             body: smsBody,
             documentId: docRef.id
           })
