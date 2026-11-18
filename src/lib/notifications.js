@@ -1,7 +1,8 @@
 import { db } from '../firebase';
 import { collection, addDoc, getDoc, doc, query, where, getDocs } from 'firebase/firestore';
+import { buildCustomerEmail, buildStaffAlertEmail } from './emailTemplates';
 
-export const sendNotification = async ({ type, recipientId, role, subject, message, email, phone }) => {
+export const sendNotification = async ({ type, recipientId, role, subject, message, email, phone, html }) => {
   // type: 'email' | 'sms' | 'fcm'
   // role: 'customer' | 'franchise_admin' | 'super_admin'
 
@@ -38,7 +39,8 @@ export const sendNotification = async ({ type, recipientId, role, subject, messa
         to: email,
         message: {
           subject: subject,
-          html: `<div style="font-family: sans-serif; padding: 20px; color: #333;">
+          text: message,
+          html: html || `<div style="font-family: sans-serif; padding: 20px; color: #333;">
                   <h2 style="color: #D32F2F;">KarachiXpress</h2>
                   <p>${message.replace(/\n/g, '<br>')}</p>
                  </div>`
@@ -60,7 +62,7 @@ export const sendNotification = async ({ type, recipientId, role, subject, messa
         else cleanPhone = '+' + cleanPhone;
       }
 
-      const smsBody = `KarachiXpress: ${subject}\n\n${message}`;
+      const smsBody = message.startsWith('KarachiXpress') ? message : `KarachiXpress: ${subject}\n\n${message}`;
       
       // Save document to Firestore first for history and extension compatibility
       const docRef = await addDoc(collection(db, 'messages'), {
@@ -100,50 +102,89 @@ export const sendNotification = async ({ type, recipientId, role, subject, messa
 };
 
 export const triggerReservationNotifications = async (reservationData, franchiseData) => {
-  const dateStr = new Date(reservationData.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-  const timeStr = reservationData.time;
-
-  // Format Customer Footer
-  let customAddon = '';
-  if (franchiseData && franchiseData.customMessage) {
-    customAddon = `\n\n📝 **Message from Branch:**\n${franchiseData.customMessage}`;
+  let formattedDate = reservationData.date;
+  try {
+    if (reservationData.date && reservationData.date.includes('-')) {
+      formattedDate = new Date(reservationData.date + 'T12:00:00').toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric'
+      });
+    }
+  } catch (e) {
+    formattedDate = reservationData.date;
   }
 
-  let footer = '\n\n---\nKarachiXpress';
-  if (franchiseData) {
-    const locLine = franchiseData.location ? `\n📍 ${franchiseData.location}` : '';
-    const phoneLine = franchiseData.phone ? `\n📞 ${franchiseData.phone}` : '';
-    footer = `\n\n---\n**${franchiseData.name}**${locLine}${phoneLine}`;
-  }
+  const enrichedReservation = {
+    ...reservationData,
+    formattedDate
+  };
 
-  const customerSubject = `Reservation ${reservationData.status.toUpperCase()} - KarachiXpress`;
-  const customerMessage = `Hello ${reservationData.name || 'Guest'},\n\nYour table reservation for ${reservationData.partySize} guests is currently ${reservationData.status.toUpperCase()}.\n\n📅 Date: ${dateStr}\n⏰ Time: ${timeStr}\n📍 Location: ${franchiseData?.name || 'KarachiXpress'}${customAddon}${footer}`;
+  const status = (reservationData.status || 'pending').toLowerCase();
 
-  // 1a. Notify Customer (Email)
-  await sendNotification({
-    type: 'email',
-    recipientId: reservationData.userId,
-    role: 'customer',
-    subject: customerSubject,
-    message: customerMessage,
-    email: reservationData.email,
-    phone: reservationData.phone
+  // 1. Build Email Templates using exact templates from NOTIFICATION_TEMPLATES - V2.md
+  const customerEmail = buildCustomerEmail({
+    reservation: enrichedReservation,
+    franchise: franchiseData
   });
 
-  // 1b. Notify Customer (SMS)
-  if (reservationData.phone) {
+  const staffEmail = buildStaffAlertEmail({
+    reservation: enrichedReservation,
+    franchise: franchiseData
+  });
+
+  // 2. Notify Customer (Email) with HTML template
+  if (reservationData.email) {
     await sendNotification({
-      type: 'sms',
+      type: 'email',
       recipientId: reservationData.userId,
       role: 'customer',
-      subject: customerSubject,
-      message: customerMessage,
+      subject: customerEmail.subject,
+      message: customerEmail.text,
+      html: customerEmail.html,
       email: reservationData.email,
       phone: reservationData.phone
     });
   }
 
-  // 2. Notify Franchise Admin
+  // 3. Notify Customer (SMS)
+  // Per NOTIFICATION_TEMPLATES - V2.md: "NO NEED TO SEND THE SEATED MESSAGE TO CUSTOMER"
+  if (reservationData.phone && status !== 'seated') {
+    // Keep SMS concise to prevent carrier truncation / over-length charges
+    const branchName = franchiseData?.name || reservationData.franchiseName || 'KarachiXpress';
+    const customerName = reservationData.name || 'Guest';
+    let smsMessage = '';
+
+    if (reservationData.type === 'ramadan') {
+      if (status === 'confirmed' || status === 'accepted') {
+        smsMessage = `KarachiXpress: Ramadan Buffet CONFIRMED! Ref: ${reservationData.bookingRef || reservationData.id || ''}. Date: ${formattedDate}. Party: ${reservationData.partySize} guests. See you at ${branchName}!`;
+      } else if (status === 'declined' || status === 'cancelled') {
+        smsMessage = `KarachiXpress: Your Ramadan Buffet request for ${formattedDate} at ${branchName} could not be accommodated and has been cancelled. Card hold released.`;
+      } else {
+        smsMessage = `KarachiXpress: Ramadan Buffet reservation request for ${formattedDate} received and PENDING review at ${branchName}. Ref: ${reservationData.bookingRef || reservationData.id || ''}.`;
+      }
+    } else {
+      if (status === 'confirmed' || status === 'accepted') {
+        smsMessage = `KarachiXpress: Reservation CONFIRMED for ${customerName}! Date: ${formattedDate}, Time: ${reservationData.time || ''} at ${branchName}. Guests: ${reservationData.partySize}. We look forward to welcoming you!`;
+      } else if (status === 'declined' || status === 'cancelled') {
+        smsMessage = `KarachiXpress: Table reservation for ${customerName} on ${formattedDate} at ${branchName} has been cancelled. Contact branch for assistance.`;
+      } else {
+        smsMessage = `KarachiXpress: Reservation request for ${customerName} on ${formattedDate} at ${branchName} is PENDING approval. You will receive an update once reviewed.`;
+      }
+    }
+
+    await sendNotification({
+      type: 'sms',
+      recipientId: reservationData.userId,
+      role: 'customer',
+      subject: customerEmail.subject,
+      message: smsMessage,
+      email: reservationData.email,
+      phone: reservationData.phone
+    });
+  }
+
+  // 4. Notify Franchise Staff (Email) with HTML template
   if (franchiseData) {
     try {
       const adminQ = query(
@@ -169,8 +210,9 @@ export const triggerReservationNotifications = async (reservationData, franchise
           type: 'email',
           recipientId: franchiseData.id,
           role: 'franchise_admin',
-          subject: `New Reservation Request - ${franchiseData.name}`,
-          message: `A new reservation was made.\n\nStatus: ${reservationData.status.toUpperCase()}\nDate: ${dateStr}\nTime: ${timeStr}\nGuests: ${reservationData.partySize}\nCustomer: ${reservationData.email}`,
+          subject: staffEmail.subject,
+          message: staffEmail.text,
+          html: staffEmail.html,
           email: adminEmail
         });
       }
@@ -181,8 +223,9 @@ export const triggerReservationNotifications = async (reservationData, franchise
           type: 'email',
           recipientId: franchiseData.id,
           role: 'franchise_admin',
-          subject: `New Reservation Request - ${franchiseData.name}`,
-          message: `A new reservation was made.\n\nStatus: ${reservationData.status.toUpperCase()}\nDate: ${dateStr}\nTime: ${timeStr}\nGuests: ${reservationData.partySize}\nCustomer: ${reservationData.email}`,
+          subject: staffEmail.subject,
+          message: staffEmail.text,
+          html: staffEmail.html,
           email: franchiseData.email
         });
       }
