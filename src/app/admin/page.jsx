@@ -3285,7 +3285,7 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
 
       try {
         const fDoc = franchises.find(f => f.id === acceptTarget.franchiseId);
-        await triggerReservationNotifications(
+        triggerReservationNotifications(
           { ...acceptTarget, status: 'confirmed', table: tableAssigned, paymentStatus: nextPayStatus },
           fDoc
         );
@@ -3324,7 +3324,7 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
 
       try {
         const fDoc = franchises.find(f => f.id === resDoc.franchiseId);
-        await triggerReservationNotifications(
+        triggerReservationNotifications(
           { ...resDoc, status: 'cancelled', paymentStatus: 'void' },
           fDoc
         );

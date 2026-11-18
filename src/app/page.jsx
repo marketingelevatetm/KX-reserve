@@ -323,6 +323,7 @@ export default function Home() {
   }, [cardElement]);
 
   const handleBook = async () => {
+    if (loading) return;
     if (!policiesAccepted) return;
     if (!stripeInstance || !cardElement || !clientSecret) {
       alert("Payment gateway is not fully loaded. Please wait.");
@@ -368,37 +369,31 @@ export default function Home() {
           paymentIntentId: result.paymentIntent.id,
           timestamp: serverTimestamp(),
         };
+
+        // Write reservation to Firestore
         await addDoc(collection(db, 'reservations'), resData);
         
-        // Save the phone number to the user's account document in Firestore
-        try {
-          await setDoc(doc(db, 'users', user.uid), {
-            name: isLogin ? (user.displayName || user.email.split('@')[0]) : authName || user.email.split('@')[0],
-            email: user.email,
-            phone: formData.phone,
-            updatedAt: serverTimestamp()
-          }, { merge: true });
-        } catch (err) {
-          console.error("Failed to update user profile phone number: ", err);
-        }
+        // Save phone number to user doc in background
+        setDoc(doc(db, 'users', user.uid), {
+          name: isLogin ? (user.displayName || user.email.split('@')[0]) : authName || user.email.split('@')[0],
+          email: user.email,
+          phone: formData.phone,
+          updatedAt: serverTimestamp()
+        }, { merge: true }).catch(err => console.warn("Failed updating user phone:", err));
         
-        // Trigger Notifications
+        // Trigger Notifications non-blocking in background
         triggerReservationNotifications(resData, targetFranchise);
 
-        // If it is auto-accept, also trigger Stripe payment capture on the backend immediately
+        // If auto-accept, trigger Stripe capture in background (do not block user redirect)
         if (isAutoAccept) {
-          try {
-            await fetch('/api/capture-payment', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                paymentIntentId: result.paymentIntent.id,
-                franchiseId: formData.franchiseId
-              })
-            });
-          } catch (e) {
-            console.error("Auto-capture failed: ", e);
-          }
+          fetch('/api/capture-payment', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              paymentIntentId: result.paymentIntent.id,
+              franchiseId: formData.franchiseId
+            })
+          }).catch(e => console.error("Auto-capture background failed: ", e));
         }
 
         const queryParams = new URLSearchParams({
@@ -409,6 +404,7 @@ export default function Home() {
           name: user.email.split('@')[0]
         }).toString();
 
+        // Redirect immediately to confirmation page
         router.push(`/confirmation?${queryParams}&pending=${!isAutoAccept}`);
       } else {
         throw new Error("Payment was not authorized correctly. Status: " + result.paymentIntent?.status);
@@ -416,7 +412,6 @@ export default function Home() {
     } catch (error) {
       console.error("Error booking reservation: ", error);
       alert("Error submitting request: " + error.message);
-    } finally {
       setLoading(false);
     }
   };

@@ -204,6 +204,7 @@ export default function RamadanBuffetPage() {
 
   const handleCreateRamadanBooking = async (e) => {
     e.preventDefault();
+    if (loading) return;
     if (!name || !email || !phone) {
       return alert("Please fill in your name, email, and phone number.");
     }
@@ -294,22 +295,17 @@ export default function RamadanBuffetPage() {
 
       const docRef = await addDoc(collection(db, 'reservations'), reservationPayload);
 
-      // 3. Trigger SMS & Email Notifications
-      try {
-        await triggerReservationNotifications(
-          { id: docRef.id, ...reservationPayload },
-          selectedFranchise
-        );
-      } catch (notifErr) {
-        console.warn("Notification dispatch notice:", notifErr);
-      }
+      // 3. Trigger SMS & Email Notifications in background (NON-BLOCKING)
+      triggerReservationNotifications(
+        { id: docRef.id, ...reservationPayload },
+        selectedFranchise
+      );
 
-      // 4. Redirect to confirmation page
+      // 4. Redirect immediately to confirmation page
       router.push(`/confirmation?id=${docRef.id}&type=ramadan`);
     } catch (err) {
       console.error(err);
       setStripeError(err.message || 'Payment hold failed. Please try again.');
-    } finally {
       setLoading(false);
     }
   };
