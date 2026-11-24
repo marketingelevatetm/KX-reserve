@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { db, auth } from '../firebase';
 import { collection, addDoc, serverTimestamp, query, where, getDocs, onSnapshot, updateDoc, doc, getDoc, setDoc } from 'firebase/firestore';
 import { triggerReservationNotifications } from '../lib/notifications';
+import { formatPhoneNumber } from '../lib/phoneUtils';
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -38,6 +39,7 @@ export default function Home() {
   // Booking Flow State
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [showNoticeModal, setShowNoticeModal] = useState(false);
   const [activeWaitlist, setActiveWaitlist] = useState(null);
   const [availableSlots, setAvailableSlots] = useState([]);
   const [franchises, setFranchises] = useState([]);
@@ -268,6 +270,7 @@ export default function Home() {
         const elements = stripe.elements();
         const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
         const card = elements.create('card', {
+          hidePostalCode: true,
           style: {
             base: {
               color: isDark ? '#ffffff' : '#212529',
@@ -334,13 +337,15 @@ export default function Home() {
     setStripeError('');
 
     try {
+      const formattedPhone = formatPhoneNumber(formData.phone);
+
       // Confirm the card payment (creates authorization only)
       const result = await stripeInstance.confirmCardPayment(clientSecret, {
         payment_method: {
           card: cardElement,
           billing_details: {
             email: user.email,
-            phone: formData.phone,
+            phone: formattedPhone,
             name: user.email.split('@')[0]
           }
         }
@@ -360,6 +365,7 @@ export default function Home() {
 
         const resData = {
           ...formData,
+          phone: formattedPhone,
           userId: user.uid,
           name: isLogin ? (user.displayName || user.email.split('@')[0]) : authName || user.email.split('@')[0],
           email: user.email,
@@ -377,7 +383,7 @@ export default function Home() {
         setDoc(doc(db, 'users', user.uid), {
           name: isLogin ? (user.displayName || user.email.split('@')[0]) : authName || user.email.split('@')[0],
           email: user.email,
-          phone: formData.phone,
+          phone: formattedPhone,
           updatedAt: serverTimestamp()
         }, { merge: true }).catch(err => console.warn("Failed updating user phone:", err));
         
@@ -451,7 +457,7 @@ export default function Home() {
         )}
 
         <div style={{ marginTop: '2rem', textAlign: 'left', background: 'rgba(0,0,0,0.6)', padding: '2rem', borderRadius: '1rem', backdropFilter: 'blur(10px)', border: '1px solid rgba(255,255,255,0.1)', maxWidth: '520px' }}>
-          <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '2rem', color: 'var(--color-primary)', marginBottom: '1rem', letterSpacing: '1px' }}>Experience Authentic Spice</h3>
+          <h3 style={{fontWeight:100, fontFamily: 'var(--font-display)', fontSize: '2rem', color: 'var(--color-primary)', marginBottom: '1rem', letterSpacing: '1px' }}>Experience Authentic Spice</h3>
           <p style={{ fontSize: '1.05rem', color: '#e0e0e0', lineHeight: 1.6, marginBottom: '1.5rem' }}>
             Join us at the table where tradition meets modern culinary excellence. Relish in the fiery hand-ground spices, smoky charcoal BBQ, and rich curries directly imported from the bustling streets of Karachi to your plate.
           </p>
@@ -517,11 +523,11 @@ export default function Home() {
       case 0:
         return (
           <div className="animate-fade-in">
-             <h3 className="title-primary" style={{fontSize: '1.5rem', marginBottom: '1.5rem'}}>Select Branch</h3>
+             <h3 className="title-primary" style={{fontSize: '1.8rem',letterSpacing:1.2, marginBottom: '1.5rem'}}>Select Branch</h3>
              {franchises.length === 0 ? <p style={{color:'var(--color-text-muted)'}}>Loading branches...</p> : (
                <div style={{display:'grid', gap:'1rem'}}>
                   {franchises.map(f => (
-                    <button key={f.id} className={`btn ${formData.franchiseId === f.id ? 'btn-primary' : 'btn-outline'}`} style={{textAlign:'left', padding:'1rem'}} onClick={()=>setFormData({...formData, franchiseId: f.id})}>
+                    <button key={f.id} className={`btn ${formData.franchiseId === f.id ? 'btn-primary' : 'btn-outline'}`} style={{textAlign:'left', padding:'1rem', justifyContent: "left"}} onClick={()=>setFormData({...formData, franchiseId: f.id})}>
                       <strong>{f.name}</strong><br/><small style={{opacity:0.8}}>{f.location}</small>
                     </button>
                   ))}
@@ -620,7 +626,14 @@ export default function Home() {
             </div>
             <div className="form-group">
               <label className="form-label">Phone Number (Required)</label>
-              <input type="tel" className="form-control" placeholder="+1 (416) 123-4567" value={formData.phone} onChange={e => setFormData({ ...formData, phone: e.target.value })} />
+              <input 
+                type="tel" 
+                className="form-control" 
+                placeholder="+1 (416) 123-4567" 
+                value={formData.phone} 
+                onChange={e => setFormData({ ...formData, phone: e.target.value })} 
+                onBlur={e => setFormData({ ...formData, phone: formatPhoneNumber(e.target.value) })}
+              />
             </div>
           </div>
         );
@@ -635,12 +648,7 @@ export default function Home() {
 
         return (
           <div className="animate-fade-in">
-            <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Review Request</h3>
-
-            <div style={{background: 'rgba(211, 47, 47, 0.1)', color: 'var(--color-error)', padding: '1rem', borderRadius: '8px', marginBottom: '1.5rem', border: '1px solid var(--color-error)'}}>
-              <strong style={{display: 'block', marginBottom: '0.5rem'}}>⚠️ IMPORTANT: STRICT 10-MIN GRACE PERIOD</strong>
-              Your table limits are secured strictly for <strong>90 Minutes</strong> maximum. If your party fails to arrive within the 10-minute grace window of your selected time, the entire reservation structurally cancels immediately and your hold deposit is forfeited! If your party is 6 or above, we charge a 15% gratuity.
-            </div>
+            <h3 className="title-primary" style={{ fontSize: '1.5rem',letterSpacing:1.2, marginBottom: '1.5rem' }}>Review Request</h3>
 
             <div className="payment-box">
               <h4 style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Clock size={20} /> Reservation Request</h4>
@@ -686,7 +694,16 @@ export default function Home() {
                 </label>
               </div>
 
-              <button className="btn btn-primary" onClick={handleBook} disabled={loading || !policiesAccepted || !stripeInstance || !cardElement || !clientSecret} style={{ width: '100%', marginTop: '1rem' }}>
+              <button 
+                type="button" 
+                className="btn btn-primary" 
+                onClick={() => {
+                  if (loading) return;
+                  setShowNoticeModal(true);
+                }} 
+                disabled={loading || !policiesAccepted || !stripeInstance || !cardElement || !clientSecret} 
+                style={{ width: '100%', marginTop: '1rem' }}
+              >
                 {loading ? 'Processing...' : 'Authorize & Submit Request'}
               </button>
             </div>
@@ -723,14 +740,22 @@ export default function Home() {
             {renderStep()}
 
             <div className="nav-buttons">
-              {step > 1 ? (
+              {step > 0 ? (
                 <button className="btn btn-outline" onClick={handleBack} disabled={loading}>Back</button>
               ) : <div></div>}
 
               {step < 4 ? (
                 <button className="btn btn-primary" onClick={handleNext} disabled={isNextDisabled()}>Continue</button>
               ) : (
-                <button className="btn btn-primary" onClick={handleBook} disabled={loading}>
+                <button 
+                  type="button"
+                  className="btn btn-primary" 
+                  onClick={() => {
+                    if (loading) return;
+                    setShowNoticeModal(true);
+                  }} 
+                  disabled={loading || !policiesAccepted || !stripeInstance || !cardElement || !clientSecret}
+                >
                   {loading ? 'Processing...' : `Submit Request`}
                 </button>
               )}
@@ -738,6 +763,120 @@ export default function Home() {
           </div>
         </div>
       </div>
+
+      {/* Important Reservation Information Modal */}
+      {showNoticeModal && (
+        <div style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          backgroundColor: 'rgba(0, 0, 0, 0.78)',
+          backdropFilter: 'blur(4px)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 99999,
+          padding: '1rem'
+        }}>
+          <div className="animate-fade-in" style={{
+            background: 'var(--color-surface, #ffffff)',
+            color: 'var(--color-text, #1a1a1a)',
+            borderRadius: '12px',
+            border: '1px solid var(--color-border, #e5e7eb)',
+            maxWidth: '560px',
+            width: '100%',
+            maxHeight: '90vh',
+            overflowY: 'auto',
+            padding: '2rem 1.75rem',
+            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.4)'
+          }}>
+            <h3 style={{
+              fontSize: '1.4rem',
+              fontWeight: 800,
+              color: 'var(--color-primary, #D32F2F)',
+              marginBottom: '1rem',
+              letterSpacing: '-0.02em',
+              textAlign: 'center'
+            }}>
+              Important Reservation Information
+            </h3>
+
+            <p style={{
+              fontSize: '0.95rem',
+              lineHeight: 1.6,
+              color: 'var(--color-text)',
+              marginBottom: '1.25rem'
+            }}>
+              We look forward to welcoming you! To ensure a pleasant experience for all our guests, please review the following before booking.
+            </p>
+
+            <div style={{
+              background: 'rgba(211, 47, 47, 0.05)',
+              border: '1px solid rgba(211, 47, 47, 0.2)',
+              borderRadius: '8px',
+              padding: '1.25rem',
+              marginBottom: '1.5rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.9rem'
+            }}>
+              <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.55 }}>
+                <strong>Table Time:</strong> Each table is reserved for a maximum of 90 minutes from your scheduled reservation time, as the same table may be reserved for another family afterward. We appreciate your understanding in helping us welcome everyone on time.
+              </p>
+              <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.55 }}>
+                <strong>Arrival &amp; Grace Period:</strong> We kindly request that your entire party arrive together and on time to enjoy the full table time. A 10-minute grace period is provided, after which reservations will be cancelled and deposits forfeited. Please note that arriving separately or late will not extend your reserved table time.
+              </p>
+              <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.55 }}>
+                <strong>Reservation Deposit:</strong> Your booking deposit will be applied toward your final food bill.
+              </p>
+              <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.55 }}>
+                <strong>Gratuity:</strong> A 15% gratuity applies to parties of 5 or more.
+              </p>
+            </div>
+
+            <p style={{
+              fontSize: '0.95rem',
+              fontWeight: 600,
+              color: 'var(--color-text)',
+              textAlign: 'center',
+              marginBottom: '1.75rem'
+            }}>
+              Thank you for your understanding and cooperation. We look forward to serving you!
+            </p>
+
+            <div style={{
+              display: 'flex',
+              gap: '1rem',
+              justifyContent: 'flex-end',
+              flexWrap: 'wrap'
+            }}>
+              <button 
+                type="button" 
+                className="btn btn-outline" 
+                onClick={() => setShowNoticeModal(false)}
+                disabled={loading}
+                style={{ flex: '1 1 120px' }}
+              >
+                Review Booking
+              </button>
+              <button 
+                type="button" 
+                className="btn btn-primary" 
+                onClick={() => {
+                  setShowNoticeModal(false);
+                  handleBook();
+                }}
+                disabled={loading}
+                style={{ flex: '2 1 180px', fontWeight: 700 }}
+              >
+                {loading ? 'Processing...' : 'Accept & Place Order'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

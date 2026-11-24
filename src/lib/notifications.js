@@ -1,6 +1,7 @@
 import { db } from '../firebase';
 import { collection, addDoc, getDoc, doc, query, where, getDocs } from 'firebase/firestore';
 import { buildCustomerEmail, buildStaffAlertEmail } from './emailTemplates';
+import { formatPhoneNumber } from './phoneUtils';
 
 export const sendNotification = async ({ type, recipientId, role, subject, message, email, phone, html }) => {
   // type: 'email' | 'sms' | 'fcm'
@@ -54,13 +55,9 @@ export const sendNotification = async ({ type, recipientId, role, subject, messa
 
   if (type === 'sms' && prefs.smsEnabled && phone) {
     try {
-      // Normalize to E.164
-      let cleanPhone = phone.replace(/[^\d+]/g, '');
-      if (!cleanPhone.startsWith('+')) {
-        if (cleanPhone.length === 10) cleanPhone = '+1' + cleanPhone;
-        else if (cleanPhone.length === 11 && cleanPhone.startsWith('1')) cleanPhone = '+' + cleanPhone;
-        else cleanPhone = '+' + cleanPhone;
-      }
+      // Format number automatically per Twilio E.164 requirements
+      const cleanPhone = formatPhoneNumber(phone);
+      if (!cleanPhone) return;
 
       const smsBody = message.startsWith('KarachiXpress') ? message : `KarachiXpress: ${subject}\n\n${message}`;
       
@@ -247,4 +244,174 @@ export const triggerReservationNotifications = async (reservationData, franchise
   })().catch(err => {
     console.error("[Notifications] Error in background dispatch:", err);
   });
+};
+
+export const triggerWaitlistNotifications = async (partyData, franchiseData) => {
+  // Fire entire waitlist notification process in background immediately
+  (async () => {
+    const branchName = franchiseData?.name || 'KarachiXpress';
+    const customerName = partyData.name || 'Guest';
+    const status = partyData.status || 'waiting';
+    const formattedPhone = formatPhoneNumber(partyData.phone);
+    const email = partyData.email;
+    const position = partyData.position || 1;
+    const partySize = partyData.partySize || 2;
+    const estWait = partyData.estWaitTimeMins || 15;
+
+    let emailSubject = '';
+    let emailText = '';
+    let emailBadge = '';
+    let emailBadgeColor = '#D32F2F';
+    let emailBadgeBg = '#fee2e2';
+    let smsMessage = '';
+
+    if (status === 'waiting') {
+      emailSubject = `You're on the Waitlist! - ${branchName}`;
+      emailBadge = `WAITLIST #${position}`;
+      emailBadgeColor = '#b45309';
+      emailBadgeBg = '#fef3c7';
+      emailText = `Hello ${customerName},
+
+You have been successfully added to the live waitlist at ${branchName}.
+
+Position in Line: #${position}
+Party Size: ${partySize} Guests
+Estimated Wait: ~${estWait} minutes
+
+We will notify you immediately by SMS and Email the moment your table is ready!
+
+---
+${branchName}
+${franchiseData?.location || ''}
+${franchiseData?.phone || ''}`;
+
+      smsMessage = `KarachiXpress: Hello ${customerName}! You're on the waitlist at ${branchName}. Position: #${position} (${partySize} guests). Est. wait: ~${estWait} mins. We'll text you when your table is ready!`;
+
+    } else if (status === 'ready') {
+      emailSubject = `Your Table is Ready! - ${branchName}`;
+      emailBadge = 'TABLE READY';
+      emailBadgeColor = '#15803d';
+      emailBadgeBg = '#dcfce7';
+      emailText = `Hello ${customerName},
+
+Great news! Your table for ${partySize} guests is now READY at ${branchName}.
+
+Please make your way to the host stand right away to be seated.
+
+---
+${branchName}
+${franchiseData?.location || ''}
+${franchiseData?.phone || ''}`;
+
+      smsMessage = `KarachiXpress: Hello ${customerName}! Your table for ${partySize} guests is now READY at ${branchName}. Please proceed to the host stand to be seated!`;
+
+    } else if (status === 'seated') {
+      emailSubject = `Welcome to ${branchName} - KarachiXpress`;
+      emailBadge = 'SEATED';
+      emailBadgeColor = '#0369a1';
+      emailBadgeBg = '#e0f2fe';
+      emailText = `Hello ${customerName},
+
+You are now seated. Thank you for visiting ${branchName}! Enjoy your meal with KarachiXpress.
+
+---
+${branchName}
+${franchiseData?.location || ''}
+${franchiseData?.phone || ''}`;
+
+      smsMessage = `KarachiXpress: Welcome ${customerName}! You are now seated at ${branchName}. Enjoy your dining experience!`;
+
+    } else if (status === 'no-show' || status === 'cancelled') {
+      emailSubject = `Waitlist Status Update - ${branchName}`;
+      emailBadge = 'CANCELLED';
+      emailBadgeColor = '#b91c1c';
+      emailBadgeBg = '#fee2e2';
+      emailText = `Hello ${customerName},
+
+Your waitlist spot at ${branchName} has been cancelled / marked as no-show.
+
+If you still require a table or believe this was done in error, please speak directly with the host at the entrance.
+
+---
+${branchName}
+${franchiseData?.location || ''}
+${franchiseData?.phone || ''}`;
+
+      smsMessage = `KarachiXpress: Hello ${customerName}, your waitlist spot at ${branchName} has been cancelled. If you still need a table, please speak with the host.`;
+    }
+
+    const tasks = [];
+
+    // Send Email if email address is present
+    if (email && emailSubject) {
+      const emailHtml = `<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="margin: 0; padding: 0; background-color: #f4f6f8; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #374151;">
+  <table width="100%" border="0" cellpadding="0" cellspacing="0" style="background-color: #f4f6f8; padding: 24px 12px;">
+    <tr>
+      <td align="center">
+        <table width="100%" border="0" cellpadding="0" cellspacing="0" style="max-width: 600px; background-color: #ffffff; border-radius: 10px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 14px rgba(0,0,0,0.06);">
+          <tr>
+            <td style="background-color: #D32F2F; padding: 24px; text-align: center;">
+              <h1 style="margin: 0; color: #ffffff; font-size: 24px; font-weight: 800; text-transform: uppercase;">KarachiXpress</h1>
+              <p style="margin: 4px 0 0; color: #ffcdd2; font-size: 13px;">Live Waitlist Notification</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 16px 24px 0; text-align: center;">
+              <span style="display: inline-block; padding: 6px 14px; border-radius: 20px; font-size: 12px; font-weight: 700; background-color: ${emailBadgeBg}; color: ${emailBadgeColor};">
+                ${emailBadge}
+              </span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 20px 28px 28px; font-size: 14px; line-height: 1.65;">
+              <p style="margin: 0 0 14px; font-size: 15px; font-weight: 600; color: #111827;">Hello ${customerName},</p>
+              <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 18px; margin: 16px 0;">
+                <p style="margin: 0 0 8px;"><strong>Location:</strong> ${branchName}</p>
+                <p style="margin: 0 0 8px;"><strong>Party Size:</strong> ${partySize} Guests</p>
+                ${status === 'waiting' ? `<p style="margin: 0 0 8px;"><strong>Queue Position:</strong> #${position}</p>` : ''}
+                ${status === 'waiting' ? `<p style="margin: 0;"><strong>Estimated Wait:</strong> ~${estWait} minutes</p>` : ''}
+                ${status === 'ready' ? `<p style="margin: 0; color: #15803d; font-weight: 700;">Your table is ready right now! Please visit the host stand.</p>` : ''}
+              </div>
+              <p style="margin: 16px 0 0; font-size: 13px; color: #6b7280;">${franchiseData?.location ? `📍 ${franchiseData.location}` : ''} ${franchiseData?.phone ? `• 📞 ${franchiseData.phone}` : ''}</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+      tasks.push(
+        sendNotification({
+          type: 'email',
+          recipientId: partyData.id,
+          role: 'customer',
+          subject: emailSubject,
+          message: emailText,
+          html: emailHtml,
+          email: email
+        })
+      );
+    }
+
+    // Send SMS if phone is present
+    if (formattedPhone && smsMessage) {
+      tasks.push(
+        sendNotification({
+          type: 'sms',
+          recipientId: partyData.id,
+          role: 'customer',
+          subject: emailSubject || 'Waitlist Update',
+          message: smsMessage,
+          phone: formattedPhone
+        })
+      );
+    }
+
+    await Promise.allSettled(tasks);
+  })().catch(err => console.error("[Waitlist Notifications] Error in background dispatch:", err));
 };

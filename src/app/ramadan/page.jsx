@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { db, auth } from '../../firebase';
 import { collection, addDoc, serverTimestamp, query, where, getDocs, onSnapshot, getDoc, doc } from 'firebase/firestore';
 import { triggerReservationNotifications } from '../../lib/notifications';
+import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { onAuthStateChanged } from 'firebase/auth';
 import { Moon, Sun, Calendar, Users, CreditCard, Clock, MapPin, AlertCircle, Info, CheckCircle2, Sparkles } from 'lucide-react';
 import { loadStripe } from '@stripe/stripe-js';
@@ -141,6 +142,7 @@ export default function RamadanBuffetPage() {
           if (stripe && typeof window !== 'undefined' && window.Stripe) {
             const elements = stripe.elements();
             const card = elements.create('card', {
+              hidePostalCode: true,
               style: {
                 base: {
                   color: '#ffffff',
@@ -219,6 +221,7 @@ export default function RamadanBuffetPage() {
     setStripeError('');
 
     try {
+      const formattedPhone = formatPhoneNumber(phone);
       let paymentIntentId = null;
       let paymentStatus = 'pending';
 
@@ -236,7 +239,7 @@ export default function RamadanBuffetPage() {
               partySize: totalGuests,
               name,
               email,
-              phone
+              phone: formattedPhone
             }
           })
         });
@@ -250,7 +253,7 @@ export default function RamadanBuffetPage() {
         const confirmResult = await stripeInstance.confirmCardPayment(clientSecret, {
           payment_method: {
             card: cardElement,
-            billing_details: { name, email, phone }
+            billing_details: { name, email, phone: formattedPhone }
           }
         });
 
@@ -273,7 +276,7 @@ export default function RamadanBuffetPage() {
         userId: user?.uid || 'guest',
         name,
         email,
-        phone,
+        phone: formattedPhone,
         partySize: totalGuests,
         bracketCounts,
         adultsCount: bracketCounts.adults || 0,
@@ -583,7 +586,8 @@ export default function RamadanBuffetPage() {
                       className="form-control"
                       value={phone}
                       onChange={e => setPhone(e.target.value)}
-                      placeholder="+92 300 1234567"
+                      onBlur={e => setPhone(formatPhoneNumber(e.target.value))}
+                      placeholder="+1 (416) 123-4567"
                     />
                   </div>
                 </div>

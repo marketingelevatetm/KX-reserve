@@ -24,7 +24,8 @@ import {
   setDoc
 } from 'firebase/firestore';
 import { auth, db, firebaseConfig } from '../../firebase';
-import { triggerReservationNotifications } from '../../lib/notifications';
+import { triggerReservationNotifications, triggerWaitlistNotifications } from '../../lib/notifications';
+import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { 
   Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon
 } from 'lucide-react';
@@ -290,15 +291,29 @@ function WaitlistTab({ userFranchiseId }) {
     const targetBracketId = matchingBracket ? matchingBracket.id : 'small';
 
     const position = (waitlist[targetBracketId] || []).length + 1;
+    const targetFid = userFranchiseId === 'all' ? newParty.franchiseId : userFranchiseId;
+    const formattedPhone = formatPhoneNumber(newParty.phone);
+
     try {
-      await addDoc(collection(db, 'waitlist'), {
+      const partyPayload = {
         ...newParty,
+        phone: formattedPhone,
         bracket: targetBracketId,
         position,
         status: 'waiting',
-        franchiseId: userFranchiseId === 'all' ? newParty.franchiseId : userFranchiseId,
+        franchiseId: targetFid,
         timestamp: serverTimestamp()
-      });
+      };
+
+      const docRef = await addDoc(collection(db, 'waitlist'), partyPayload);
+
+      // Trigger notifications for walk-in customer (Email + SMS)
+      const fDoc = franchises.find(f => f.id === targetFid);
+      triggerWaitlistNotifications({
+        id: docRef.id,
+        ...partyPayload
+      }, fDoc);
+
       setNewParty({ name: '', phone: '', email: '', bracket: targetBracketId, partySize: 2, estWaitTimeMins: 15, franchiseId: newParty.franchiseId });
     } catch(err) {
       console.error(err);
@@ -328,6 +343,14 @@ function WaitlistTab({ userFranchiseId }) {
       }
 
       await batch.commit();
+
+      // Trigger notification for walk-in customer status change (Email + SMS)
+      const targetFid = party.franchiseId;
+      const fDoc = franchises.find(f => f.id === targetFid);
+      triggerWaitlistNotifications({
+        ...party,
+        status: newStatus
+      }, fDoc);
     } catch(err) {
       console.error(err);
     }
@@ -393,7 +416,25 @@ function WaitlistTab({ userFranchiseId }) {
         </div>
         <div className="form-group" style={{margin: 0, flex: '1 1 150px'}}>
           <label className="form-label">Phone Num</label>
-          <input type="tel" required className="form-control" value={newParty.phone} onChange={e=>setNewParty({...newParty, phone:e.target.value})} placeholder="+1..." />
+          <input 
+            type="tel" 
+            required 
+            className="form-control" 
+            value={newParty.phone} 
+            onChange={e=>setNewParty({...newParty, phone:e.target.value})} 
+            onBlur={e=>setNewParty({...newParty, phone:formatPhoneNumber(e.target.value)})}
+            placeholder="+1 (416) 123-4567" 
+          />
+        </div>
+        <div className="form-group" style={{margin: 0, flex: '1 1 150px'}}>
+          <label className="form-label">Email (Optional)</label>
+          <input 
+            type="email" 
+            className="form-control" 
+            value={newParty.email || ''} 
+            onChange={e=>setNewParty({...newParty, email:e.target.value})} 
+            placeholder="customer@email.com" 
+          />
         </div>
         
         {userFranchiseId === 'all' && (
