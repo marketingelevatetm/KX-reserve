@@ -155,20 +155,29 @@ export const triggerReservationNotifications = async (reservationData, franchise
     if (reservationData.phone && status !== 'seated') {
       const branchName = franchiseData?.name || reservationData.franchiseName || 'KarachiXpress';
       const customerName = reservationData.name || 'Guest';
+      const appUrl = (typeof window !== 'undefined' && window.location.origin) 
+        ? window.location.origin 
+        : (process.env.NEXT_PUBLIC_APP_URL || 'https://thekarachitable.ca');
+      const branchParam = reservationData.franchiseId || franchiseData?.slug || '';
+      const kioskLink = `${appUrl}/kiosk?branch=${branchParam}`;
       let smsMessage = '';
 
       if (reservationData.type === 'ramadan') {
         if (status === 'confirmed' || status === 'accepted') {
-          smsMessage = `KarachiXpress: Ramadan Buffet CONFIRMED! Ref: ${reservationData.bookingRef || reservationData.id || ''}. Date: ${formattedDate}. Party: ${reservationData.partySize} guests. See you at ${branchName}!`;
-        } else if (status === 'declined' || status === 'cancelled') {
+          smsMessage = `KarachiXpress: Ramadan Buffet CONFIRMED! Ref: ${reservationData.bookingRef || reservationData.id || ''}. Date: ${formattedDate}. Party: ${reservationData.partySize} guests. Live queue: ${kioskLink}`;
+        } else if (status === 'declined') {
+          smsMessage = `Table Reservation for ${customerName} at ${branchName} has been declined. Kindly contact ${branchName} for support`;
+        } else if (status === 'cancelled') {
           smsMessage = `KarachiXpress: Your Ramadan Buffet request for ${formattedDate} at ${branchName} could not be accommodated and has been cancelled. Card hold released.`;
         } else {
           smsMessage = `KarachiXpress: Ramadan Buffet reservation request for ${formattedDate} received and PENDING review at ${branchName}. Ref: ${reservationData.bookingRef || reservationData.id || ''}.`;
         }
       } else {
         if (status === 'confirmed' || status === 'accepted') {
-          smsMessage = `KarachiXpress: Reservation CONFIRMED for ${customerName}! Date: ${formattedDate}, Time: ${reservationData.time || ''} at ${branchName}. Guests: ${reservationData.partySize}. We look forward to welcoming you!`;
-        } else if (status === 'declined' || status === 'cancelled') {
+          smsMessage = `KarachiXpress: Reservation CONFIRMED for ${customerName}! Date: ${formattedDate}, Time: ${reservationData.time || ''} at ${branchName}. Guests: ${reservationData.partySize}. Track live: ${kioskLink}`;
+        } else if (status === 'declined') {
+          smsMessage = `Table Reservation for ${customerName} at ${branchName} has been declined. Kindly contact ${branchName} for support`;
+        } else if (status === 'cancelled') {
           smsMessage = `KarachiXpress: Table reservation for ${customerName} on ${formattedDate} at ${branchName} has been cancelled. Contact branch for assistance.`;
         } else {
           smsMessage = `KarachiXpress: Reservation request for ${customerName} on ${formattedDate} at ${branchName} is PENDING approval. You will receive an update once reviewed.`;
@@ -265,6 +274,12 @@ export const triggerWaitlistNotifications = async (partyData, franchiseData) => 
     let emailBadgeBg = '#fee2e2';
     let smsMessage = '';
 
+    const appUrl = (typeof window !== 'undefined' && window.location.origin) 
+      ? window.location.origin 
+      : (process.env.NEXT_PUBLIC_APP_URL || 'https://thekarachitable.ca');
+    const branchParam = partyData.franchiseId || franchiseData?.slug || '';
+    const kioskLink = `${appUrl}/kiosk?branch=${branchParam}`;
+
     if (status === 'waiting') {
       emailSubject = `You're on the Waitlist! - ${branchName}`;
       emailBadge = `WAITLIST #${position}`;
@@ -278,6 +293,9 @@ Position in Line: #${position}
 Party Size: ${partySize} Guests
 Estimated Wait: ~${estWait} minutes
 
+You can check live queue progress anytime here:
+${kioskLink}
+
 We will notify you immediately by SMS and Email the moment your table is ready!
 
 ---
@@ -285,7 +303,7 @@ ${branchName}
 ${franchiseData?.location || ''}
 ${franchiseData?.phone || ''}`;
 
-      smsMessage = `KarachiXpress: Hello ${customerName}! You're on the waitlist at ${branchName}. Position: #${position} (${partySize} guests). Est. wait: ~${estWait} mins. We'll text you when your table is ready!`;
+      smsMessage = `KarachiXpress: Hello ${customerName}! You're on waitlist at ${branchName}. Pos: #${position} (${partySize} guests). Est: ~${estWait}m. Check live: ${kioskLink}`;
 
     } else if (status === 'ready') {
       emailSubject = `Your Table is Ready! - ${branchName}`;
@@ -375,6 +393,13 @@ ${franchiseData?.phone || ''}`;
                 ${status === 'waiting' ? `<p style="margin: 0;"><strong>Estimated Wait:</strong> ~${estWait} minutes</p>` : ''}
                 ${status === 'ready' ? `<p style="margin: 0; color: #15803d; font-weight: 700;">Your table is ready right now! Please visit the host stand.</p>` : ''}
               </div>
+              ${status === 'waiting' && kioskLink ? `
+              <div style="text-align: center; margin: 20px 0;">
+                <a href="${kioskLink}" target="_blank" style="display: inline-block; background-color: #D32F2F; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 14px; padding: 10px 22px; border-radius: 6px; box-shadow: 0 2px 8px rgba(211,47,47,0.3);">
+                  Track Live Queue Online &rarr;
+                </a>
+              </div>
+              ` : ''}
               <p style="margin: 16px 0 0; font-size: 13px; color: #6b7280;">${franchiseData?.location ? `📍 ${franchiseData.location}` : ''} ${franchiseData?.phone ? `• 📞 ${franchiseData.phone}` : ''}</p>
             </td>
           </tr>

@@ -27,7 +27,7 @@ import { auth, db, firebaseConfig } from '../../firebase';
 import { triggerReservationNotifications, triggerWaitlistNotifications } from '../../lib/notifications';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { 
-  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon
+  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon, Sun, Menu, X, Tv, ExternalLink
 } from 'lucide-react';
 
 export default function AdminDashboard() {
@@ -37,6 +37,20 @@ export default function AdminDashboard() {
   const [password, setPassword] = useState('');
   const [activeTab, setActiveTab] = useState('reservations');
   const [authError, setAuthError] = useState('');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isDark, setIsDark] = useState(true);
+
+  useEffect(() => {
+    const saved = localStorage.getItem('theme');
+    setIsDark(saved !== 'light');
+  }, []);
+
+  const toggleTheme = () => {
+    const nextMode = isDark ? 'light' : 'dark';
+    setIsDark(!isDark);
+    document.documentElement.setAttribute('data-theme', nextMode);
+    localStorage.setItem('theme', nextMode);
+  };
 
   // Stripe Connect Callback States
   const [connectingStripe, setConnectingStripe] = useState(false);
@@ -186,26 +200,82 @@ export default function AdminDashboard() {
 
   return (
     <div className="admin-container animate-fade-in">
-      <aside className="admin-sidebar">
-        <div className="admin-brand" style={{flexDirection: 'column', alignItems: 'flex-start', gap: '0.25rem'}}>
-          <div style={{display:'flex', alignItems:'center', gap:'0.75rem'}}>
-             <img src="/logo.webp" alt="Logo" style={{height: '32px'}} />
-             <span style={{fontWeight: 700, fontSize: '1.2rem', color: 'var(--color-primary)'}}>KX Admin</span>
+      {/* Mobile Header Bar */}
+      <header className="admin-mobile-header">
+        <button 
+          onClick={() => setSidebarOpen(!sidebarOpen)} 
+          className="btn-outline" 
+          style={{ padding: '0.45rem', border: '1px solid var(--color-border)', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--color-surface)', color: 'var(--color-text)', cursor: 'pointer' }}
+          aria-label="Toggle Navigation Menu"
+        >
+          {sidebarOpen ? <X size={20} /> : <Menu size={20} />}
+        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+          <img src="/logo.webp" alt="Logo" style={{ height: '26px' }} />
+          <span style={{ fontWeight: 700, fontSize: '1.05rem', color: 'var(--color-primary)' }}>KX Admin</span>
+          <span className="badge badge-warning" style={{ fontSize: '0.65rem' }}>{user.role?.toUpperCase()}</span>
+        </div>
+        <button 
+          onClick={toggleTheme} 
+          className="btn-outline" 
+          style={{ padding: '0.45rem', border: '1px solid var(--color-border)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--color-surface)', color: 'var(--color-text)', cursor: 'pointer' }}
+          aria-label="Toggle Theme"
+        >
+          {isDark ? <Sun size={18} /> : <Moon size={18} />}
+        </button>
+      </header>
+
+      {/* Drawer Overlay for Mobile */}
+      <div 
+        className={`admin-drawer-overlay ${sidebarOpen ? 'active' : ''}`} 
+        onClick={() => setSidebarOpen(false)} 
+      />
+
+      <aside className={`admin-sidebar ${sidebarOpen ? 'open' : ''}`}>
+        <div className="admin-brand" style={{flexDirection: 'column', alignItems: 'flex-start', gap: '0.25rem', position: 'relative'}}>
+          <div style={{display:'flex', alignItems:'center', justifyContent: 'space-between', width: '100%'}}>
+            <div style={{display:'flex', alignItems:'center', gap:'0.75rem'}}>
+              <img src="/logo.webp" alt="Logo" style={{height: '32px'}} />
+              <span style={{fontWeight: 700, fontSize: '1.2rem', color: 'var(--color-primary)'}}>KX Admin</span>
+            </div>
+            <button 
+              onClick={() => setSidebarOpen(false)} 
+              className="btn-outline"
+              style={{ display: 'none', padding: '0.25rem', border: 'none', background: 'transparent', color: 'var(--color-text-muted)', cursor: 'pointer' }}
+              id="mobile-sidebar-close"
+            >
+              <X size={20} />
+            </button>
           </div>
           <span className="badge badge-warning" style={{marginTop: '0.5rem'}}>{user.role?.toUpperCase()}</span>
         </div>
         <nav className="admin-nav">
           {user.role === 'super_admin' && (
-            <button className={`admin-nav-item ${activeTab==='franchises'?'active':''}`} onClick={()=>setActiveTab('franchises')}><Building size={20}/> Franchises & Staff</button>
+            <button className={`admin-nav-item ${activeTab==='franchises'?'active':''}`} onClick={()=>{setActiveTab('franchises'); setSidebarOpen(false);}}><Building size={20}/> Franchises & Staff</button>
           )}
-          <button className={`admin-nav-item ${activeTab==='ramadan'?'active':''}`} onClick={()=>setActiveTab('ramadan')} style={{color: '#f59e0b'}}><Moon size={20}/> 🌙 Ramadan Buffet</button>
-          <button className={`admin-nav-item ${activeTab==='reservations'?'active':''}`} onClick={()=>setActiveTab('reservations')}><CalendarDays size={20}/> Reservations</button>
-          <button className={`admin-nav-item ${activeTab==='waitlist'?'active':''}`} onClick={()=>setActiveTab('waitlist')}><List size={20}/> Waitlist Overview</button>
-          <button className={`admin-nav-item ${activeTab==='slots'?'active':''}`} onClick={()=>setActiveTab('slots')}><Layers size={20}/> Table Config</button>
-          <button className={`admin-nav-item ${activeTab==='reporting'?'active':''}`} onClick={()=>setActiveTab('reporting')}><BarChart3 size={20}/> Reporting</button>
-          <button className={`admin-nav-item ${activeTab==='settings'?'active':''}`} onClick={()=>setActiveTab('settings')}><Settings size={20}/> Settings</button>
+          <button className={`admin-nav-item ${activeTab==='ramadan'?'active':''}`} onClick={()=>{setActiveTab('ramadan'); setSidebarOpen(false);}} style={{color: '#f59e0b'}}><Moon size={20}/> 🌙 Ramadan Buffet</button>
+          <button className={`admin-nav-item ${activeTab==='reservations'?'active':''}`} onClick={()=>{setActiveTab('reservations'); setSidebarOpen(false);}}><CalendarDays size={20}/> Reservations</button>
+          <button className={`admin-nav-item ${activeTab==='waitlist'?'active':''}`} onClick={()=>{setActiveTab('waitlist'); setSidebarOpen(false);}}><List size={20}/> Waitlist Overview</button>
+          <button className={`admin-nav-item ${activeTab==='slots'?'active':''}`} onClick={()=>{setActiveTab('slots'); setSidebarOpen(false);}}><Layers size={20}/> Table Config</button>
+          <button className={`admin-nav-item ${activeTab==='reporting'?'active':''}`} onClick={()=>{setActiveTab('reporting'); setSidebarOpen(false);}}><BarChart3 size={20}/> Reporting</button>
+          <button className={`admin-nav-item ${activeTab==='settings'?'active':''}`} onClick={()=>{setActiveTab('settings'); setSidebarOpen(false);}}><Settings size={20}/> Settings</button>
+
+          {/* Kiosk Display Link */}
+          <a 
+            href={user.franchiseId && user.franchiseId !== 'all' ? `/kiosk?branch=${user.franchiseId}` : '/kiosk'} 
+            target="_blank" 
+            rel="noopener noreferrer" 
+            className="admin-nav-item"
+            onClick={()=>setSidebarOpen(false)}
+            style={{ textDecoration: 'none', marginTop: '0.5rem', borderTop: '1px solid var(--color-border)', paddingTop: '0.85rem' }}
+          >
+            <Tv size={20}/> <span>Live Kiosk</span> <ExternalLink size={14} style={{ marginLeft: 'auto', opacity: 0.6 }} />
+          </a>
         </nav>
-        <div style={{marginTop: 'auto', padding: '1rem'}}>
+        <div style={{marginTop: 'auto', padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.5rem'}}>
+          <button className="admin-nav-item" onClick={toggleTheme}>
+            {isDark ? <Sun size={20}/> : <Moon size={20}/>} {isDark ? 'Light Theme' : 'Dark Theme'}
+          </button>
           <button className="admin-nav-item" onClick={handleLogout} style={{color: 'var(--color-error)'}}>
             <LogOut size={20}/> Logout
           </button>
@@ -400,8 +470,19 @@ function WaitlistTab({ userFranchiseId }) {
   return (
     <div className="animate-fade-in">
       <div className="dashboard-header">
-        <h1 className="dashboard-title">Waitlist Management</h1>
-        <div style={{display:'flex', alignItems: 'center', gap: '1rem'}}>
+        <div style={{display:'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap'}}>
+          <h1 className="dashboard-title">Waitlist Management</h1>
+          <a
+            href={userFranchiseId !== 'all' ? `/kiosk?branch=${userFranchiseId}` : (newParty.franchiseId ? `/kiosk?branch=${newParty.franchiseId}` : '/kiosk')}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-outline"
+            style={{display: 'inline-flex', alignItems: 'center', gap: '0.4rem', textDecoration: 'none', padding: '0.45rem 0.85rem', fontSize: '0.85rem'}}
+          >
+            <Tv size={16} /> Open Kiosk Display ↗
+          </a>
+        </div>
+        <div style={{display:'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap'}}>
           <button className={`btn ${!viewHistory ? 'btn-primary' : 'btn-outline'}`} onClick={()=>setViewHistory(false)}>Active Queue</button>
           <button className={`btn ${viewHistory ? 'btn-primary' : 'btn-outline'}`} onClick={()=>setViewHistory(true)}>Backend History</button>
         </div>
@@ -410,11 +491,11 @@ function WaitlistTab({ userFranchiseId }) {
       {!viewHistory ? (
       <>
       <form className="add-panel" onSubmit={handleAdd} style={{display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'end'}}>
-        <div className="form-group" style={{margin: 0, flex: '1 1 150px'}}>
+        <div className="form-group" style={{margin: 0, flex: '1 1 200px'}}>
           <label className="form-label">Customer Name</label>
           <input type="text" required className="form-control" value={newParty.name} onChange={e=>setNewParty({...newParty, name:e.target.value})} placeholder="Walk-in Name" />
         </div>
-        <div className="form-group" style={{margin: 0, flex: '1 1 150px'}}>
+        <div className="form-group" style={{margin: 0, flex: '1 1 200px'}}>
           <label className="form-label">Phone Num</label>
           <input 
             type="tel" 
@@ -426,7 +507,7 @@ function WaitlistTab({ userFranchiseId }) {
             placeholder="+1 (416) 123-4567" 
           />
         </div>
-        <div className="form-group" style={{margin: 0, flex: '1 1 150px'}}>
+        <div className="form-group" style={{margin: 0, flex: '1 1 200px'}}>
           <label className="form-label">Email (Optional)</label>
           <input 
             type="email" 
@@ -438,7 +519,7 @@ function WaitlistTab({ userFranchiseId }) {
         </div>
         
         {userFranchiseId === 'all' && (
-        <div className="form-group" style={{margin: 0, flex: '1 1 150px'}}>
+        <div className="form-group" style={{margin: 0, flex: '1 1 200px'}}>
           <label className="form-label">Branch Assign</label>
           <select className="form-control" value={newParty.franchiseId} onChange={e=>setNewParty({...newParty, franchiseId: e.target.value})}>
             <option value="">Select Branch...</option>
@@ -447,7 +528,7 @@ function WaitlistTab({ userFranchiseId }) {
         </div>
         )}
 
-        <div className="form-group" style={{margin: 0, flex: '1 1 150px'}}>
+        <div className="form-group" style={{margin: 0, flex: '1 1 200px'}}>
           <label className="form-label">Wait Time</label>
           <select className="form-control" value={newParty.estWaitTimeMins} onChange={e=>setNewParty({...newParty, estWaitTimeMins: parseInt(e.target.value)})}>
             <option value={15}>15 mins</option>
@@ -458,7 +539,7 @@ function WaitlistTab({ userFranchiseId }) {
             <option value={120}>2 hours</option>
           </select>
         </div>
-        <div className="form-group" style={{margin: 0, flex: '1 1 150px'}}>
+        <div className="form-group" style={{margin: 0, flex: '1 1 200px'}}>
           <label className="form-label">Group Size</label>
           <select className="form-control" value={newParty.partySize} onChange={e=>{
             const s = parseInt(e.target.value);
@@ -471,7 +552,7 @@ function WaitlistTab({ userFranchiseId }) {
         <button type="submit" className="btn btn-primary" style={{height: 'fit-content'}}>Add Walk-in</button>
       </form>
 
-      <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: '2rem'}}>
+      <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 400px), 1fr))', gap: '1rem'}}>
         {activeBrackets.map(b => (
           <div key={b.id}>
             <h3 className="title-primary" style={{fontSize: '1.25rem', marginBottom: '1rem'}}>{b.name} ({b.minSize}-{b.maxSize})</h3>

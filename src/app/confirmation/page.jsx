@@ -55,13 +55,14 @@ function ConfirmationContent() {
             We look forward to welcoming you! To ensure a pleasant experience for all our guests, please review the following before booking.
           </p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', color: 'var(--color-text-muted)', lineHeight: 1.5, fontSize: '0.85rem' }}>
-            <p style={{ margin: 0 }}><strong>Table Time:</strong> Each table is reserved for a maximum of 90 minutes from your scheduled reservation time, as the same table may be reserved for another family afterward. We appreciate your understanding in helping us welcome everyone on time.</p>
-            <p style={{ margin: 0 }}><strong>Arrival &amp; Grace Period:</strong> We kindly request that your entire party arrive together and on time to enjoy the full table time. A 10-minute grace period is provided, after which reservations will be cancelled and deposits forfeited. Please note that arriving separately or late will not extend your reserved table time.</p>
-            <p style={{ margin: 0 }}><strong>Reservation Deposit:</strong> Your booking deposit will be applied toward your final food bill.</p>
+            <p style={{ margin: 0 }}><strong>Grace Period:</strong> We kindly request that your party arrive on time. A 10-minute grace period is provided, after which your reservation will be treated as a walk-in. Seating will then be subject to table availability and the existing waiting list.</p>
+            <p style={{ margin: 0 }}><strong>Table Time:</strong> Your table is reserved for 90 minutes, starting from your scheduled reservation time, regardless of guest arrival times. Unfortunately, extensions are not possible, as the same table is reserved for another party afterward. We appreciate your understanding in helping us honour everyone's reservation.</p>
+            <p style={{ margin: 0 }}><strong>Group Arrival:</strong> We encourage your entire party to arrive together to make the most of your reserved time.</p>
+            <p style={{ margin: 0 }}><strong>Reservation Deposit:</strong> Your deposit will be applied toward your final food bill.</p>
             <p style={{ margin: 0 }}><strong>Gratuity:</strong> A 15% gratuity applies to parties of 5 or more.</p>
           </div>
           <p style={{ margin: '0.75rem 0 0', fontWeight: 600, color: 'var(--color-text)', fontSize: '0.9rem' }}>
-            Thank you for your understanding and cooperation. We look forward to serving you!
+            Thank you for your cooperation. We look forward to welcoming you!
           </p>
         </div>
 

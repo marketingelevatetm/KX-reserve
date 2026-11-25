@@ -823,13 +823,16 @@ export default function Home() {
               gap: '0.9rem'
             }}>
               <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.55 }}>
-                <strong>Table Time:</strong> Each table is reserved for a maximum of 90 minutes from your scheduled reservation time, as the same table may be reserved for another family afterward. We appreciate your understanding in helping us welcome everyone on time.
+                <strong>Grace Period:</strong> We kindly request that your party arrive on time. A 10-minute grace period is provided, after which your reservation will be treated as a walk-in. Seating will then be subject to table availability and the existing waiting list.
               </p>
               <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.55 }}>
-                <strong>Arrival &amp; Grace Period:</strong> We kindly request that your entire party arrive together and on time to enjoy the full table time. A 10-minute grace period is provided, after which reservations will be cancelled and deposits forfeited. Please note that arriving separately or late will not extend your reserved table time.
+                <strong>Table Time:</strong> Your table is reserved for 90 minutes, starting from your scheduled reservation time, regardless of guest arrival times. Unfortunately, extensions are not possible, as the same table is reserved for another party afterward. We appreciate your understanding in helping us honour everyone's reservation.
               </p>
               <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.55 }}>
-                <strong>Reservation Deposit:</strong> Your booking deposit will be applied toward your final food bill.
+                <strong>Group Arrival:</strong> We encourage your entire party to arrive together to make the most of your reserved time.
+              </p>
+              <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.55 }}>
+                <strong>Reservation Deposit:</strong> Your deposit will be applied toward your final food bill.
               </p>
               <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.55 }}>
                 <strong>Gratuity:</strong> A 15% gratuity applies to parties of 5 or more.
@@ -843,7 +846,7 @@ export default function Home() {
               textAlign: 'center',
               marginBottom: '1.75rem'
             }}>
-              Thank you for your understanding and cooperation. We look forward to serving you!
+              Thank you for your cooperation. We look forward to welcoming you!
             </p>
 
             <div style={{

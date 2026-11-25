@@ -1,11 +1,13 @@
 "use client";
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { Sun, Moon } from 'lucide-react';
 import { db } from '../firebase';
 import { doc, onSnapshot } from 'firebase/firestore';
 
 const Navbar = () => {
+  const pathname = usePathname();
   const [isDark, setIsDark] = useState(false);
   const [showRamadanLink, setShowRamadanLink] = useState(false);
 
@@ -48,6 +50,11 @@ const Navbar = () => {
     document.documentElement.setAttribute('data-theme', nextMode);
     localStorage.setItem('theme', nextMode);
   };
+
+  // Do not show the customer navbar on Admin dashboard or Kiosk display
+  if (pathname?.startsWith('/admin') || pathname?.startsWith('/kiosk')) {
+    return null;
+  }
 
   return (
     <nav className="navbar">

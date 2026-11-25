@@ -320,13 +320,20 @@ ${branchPhone}`;
 
     // Template 1G: Ramadan Buffet Declined / Cancelled (Card Hold Released)
     if (status === 'declined' || status === 'cancelled') {
-      const subject = `Reservation CANCELLED - KarachiXpress (Ramadan Buffet)`;
+      const isDeclined = status === 'declined';
+      const subject = isDeclined
+        ? `Reservation DECLINED - KarachiXpress (Ramadan Buffet)`
+        : `Reservation CANCELLED - KarachiXpress (Ramadan Buffet)`;
+
+      const mainText = isDeclined
+        ? `Table Reservation for ${customerName} at ${branchName} has been declined. Kindly contact ${branchName} for support.`
+        : `Unfortunately your Ramadan Iftar Buffet booking request for ${date} could not be accommodated and has been cancelled.`;
 
       const text = `Hello ${customerName},
 
-Unfortunately Your Ramadan Iftar Buffet booking request for ${date} could not be accommodated and has been DECLINED due to unavailability and/or customer cancellation.
+${mainText}
 
-Card Pre-Authorization: The hold of ${totalAmount} has been immediately voided and released back to your card. No charges were made
+Card Pre-Authorization: The hold of ${totalAmount} has been immediately voided and released back to your card. No charges were made.
 
 We apologize for the inconvenience and welcome you to reserve for another date.
 
@@ -340,7 +347,7 @@ ${branchPhone}`;
 
       const contentHtml = `
         <p style="margin: 0 0 14px; font-size: 15px; font-weight: 600; color: #111827;">Hello ${escapeHtml(customerName)},</p>
-        <p style="margin: 0 0 16px;">Unfortunately Your Ramadan Iftar Buffet booking request for <strong>${escapeHtml(date)}</strong> could not be accommodated and has been <strong>DECLINED</strong> due to unavailability and/or customer cancellation.</p>
+        <p style="margin: 0 0 16px; font-size: 15px; line-height: 1.5; color: ${isDeclined ? '#991b1b' : '#374151'};"><strong>${escapeHtml(mainText)}</strong></p>
 
         <div style="background-color: #fef2f2; border: 1px solid #fee2e2; border-left: 4px solid #ef4444; border-radius: 6px; padding: 14px 16px; margin: 18px 0;">
           <strong style="display: block; color: #991b1b; font-size: 13px; margin-bottom: 4px;">Card Pre-Authorization:</strong>
@@ -349,7 +356,7 @@ ${branchPhone}`;
           </p>
         </div>
 
-        <p style="margin: 18px 0 0; color: #4b5563;">We apologize for the inconvenience and welcome you to reserve for another date.</p>
+        <p style="margin: 18px 0 0; color: #4b5563;">Kindly contact ${escapeHtml(branchName)} for support or if you have any questions.</p>
       `;
 
       const html = wrapHtmlEmail({
@@ -445,13 +452,18 @@ ${branchPhone}`;
 
   // Template 1C: Reservation Declined / Cancelled
   if (status === 'declined' || status === 'cancelled') {
-    const subject = status === 'declined'
+    const isDeclined = status === 'declined';
+    const subject = isDeclined
       ? `Reservation DECLINED - KarachiXpress`
       : `Reservation CANCELLED - KarachiXpress`;
 
+    const mainMessage = isDeclined
+      ? `Table Reservation for ${customerName} at ${branchName} has been declined. Kindly contact ${branchName} for support.`
+      : `Unfortunately we are unable to confirm your table reservation for ${partySize} guests at this moment due to limited availability or the reservation has been cancelled by customer. The reservation request has therefore been CANCELLED.`;
+
     const text = `Hello ${customerName},
 
-Unfortunately we are unable to confirm your table reservation for ${partySize} guests at this moment due to limited availability or the reservation has been cancelled by customer. The reservation request has therefore been CANCELLED.
+${mainMessage}
 
 Date: ${date}
 
@@ -459,7 +471,7 @@ Time: ${time}
 
 Location: ${branchName}
 
-If you did not request this cancellation or have any questions, please contact the branch directly. We look forward to serving you in the future.
+If you have any questions, please contact the branch directly. We look forward to serving you in the future.
 
 ---
 
@@ -471,7 +483,7 @@ ${branchPhone}`;
 
     const contentHtml = `
       <p style="margin: 0 0 14px; font-size: 15px; font-weight: 600; color: #111827;">Hello ${escapeHtml(customerName)},</p>
-      <p style="margin: 0 0 16px;">Unfortunately we are unable to confirm your table reservation for <strong>${escapeHtml(partySize)} guests</strong> at this moment due to limited availability or the reservation has been cancelled by customer. The reservation request has therefore been <strong>CANCELLED</strong>.</p>
+      <p style="margin: 0 0 16px; font-size: 15px; line-height: 1.5; color: ${isDeclined ? '#991b1b' : '#374151'};"><strong>${escapeHtml(mainMessage)}</strong></p>
 
       ${renderDetailsBox([
         { label: 'Date', value: date },
@@ -479,12 +491,12 @@ ${branchPhone}`;
         { label: 'Location', value: branchName }
       ])}
 
-      <p style="margin: 18px 0 0; color: #4b5563;">If you did not request this cancellation or have any questions, please contact the branch directly. We look forward to serving you in the future.</p>
+      <p style="margin: 18px 0 0; color: #4b5563;">Kindly contact ${escapeHtml(branchName)} for support or if you have any questions. We look forward to serving you in the future.</p>
     `;
 
     const html = wrapHtmlEmail({
       title: subject,
-      badgeText: 'CANCELLED',
+      badgeText: isDeclined ? 'DECLINED' : 'CANCELLED',
       badgeColor: '#b91c1c',
       badgeBg: '#fee2e2',
       contentHtml,
