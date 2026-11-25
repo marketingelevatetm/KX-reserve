@@ -187,7 +187,7 @@ export default function AdminDashboard() {
   const renderContent = () => {
     const fId = user?.franchiseId || 'all';
     switch (activeTab) {
-      case 'franchises': return <FranchisesTab />;
+      case 'franchises': return <FranchisesTab currentUser={user} />;
       case 'ramadan': return <RamadanTab userFranchiseId={fId} isSuperAdmin={user?.role === 'super_admin'} />;
       case 'waitlist': return <WaitlistTab userFranchiseId={fId} />;
       case 'reservations': return <ReservationsTab userFranchiseId={fId} />;
@@ -1181,7 +1181,7 @@ function SlotsTab({ userFranchiseId }) {
   );
 }
 
-function FranchisesTab() {
+function FranchisesTab({ currentUser }) {
   const [franchises, setFranchises] = useState([]);
   const [staff, setStaff] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1214,24 +1214,62 @@ function FranchisesTab() {
           phone: newFranchise.phone || '',
           email: newFranchise.email || ''
         });
+        alert(`Branch "${newFranchise.name}" updated successfully.`);
       } else {
         await addDoc(collection(db, 'franchises'), {
           ...newFranchise,
           createdAt: serverTimestamp()
         });
+        alert(`Branch "${newFranchise.name}" added successfully.`);
       }
       setNewFranchise({name: '', location: '', phone: '', email: ''});
       setShowAddFranchise(false);
     } catch(err) {
       console.error(err);
-      alert('Failed to save franchise');
+      alert('Failed to save franchise: ' + err.message);
     }
   };
 
-  const handleAddStaff = async (e) => {
+  const handleDeleteFranchise = async (franchise) => {
+    if (!window.confirm(`Are you sure you want to delete the franchise "${franchise.name}"? This action cannot be undone.`)) {
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'franchises', franchise.id));
+      if (newFranchise.id === franchise.id) {
+        setNewFranchise({ name: '', location: '', phone: '', email: '' });
+        setShowAddFranchise(false);
+      }
+      alert(`Branch "${franchise.name}" has been deleted.`);
+    } catch(err) {
+      console.error(err);
+      alert('Failed to delete franchise: ' + err.message);
+    }
+  };
+
+  const handleSaveStaff = async (e) => {
     e.preventDefault();
-    if(!newStaff.email || !newStaff.password || !newStaff.franchiseId) return alert('Fill all required fields');
+    if(!newStaff.email || !newStaff.franchiseId) return alert('Fill all required fields');
     
+    // Update existing staff role / branch
+    if (newStaff.id) {
+      try {
+        await updateDoc(doc(db, 'admins', newStaff.id), {
+          role: newStaff.role,
+          franchiseId: newStaff.franchiseId
+        });
+        setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseId: '' });
+        setShowAddStaff(false);
+        alert('Staff permissions updated successfully.');
+      } catch(err) {
+        console.error(err);
+        alert('Failed to update staff: ' + err.message);
+      }
+      return;
+    }
+
+    // Create new staff
+    if (!newStaff.password) return alert('Password is required for new staff accounts.');
     try {
       // Create a secondary app to avoid logging out the super_admin
       const secondaryApp = initializeApp(firebaseConfig, "SecondaryApp" + Math.random());
@@ -1258,53 +1296,137 @@ function FranchisesTab() {
     }
   };
 
+  const handleDeleteStaff = async (staffMember) => {
+    if (currentUser && staffMember.id === currentUser.uid) {
+      return alert("You cannot delete your own currently logged-in admin account.");
+    }
+    if (!window.confirm(`Are you sure you want to remove staff account "${staffMember.email}"?`)) {
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, 'admins', staffMember.id));
+      if (newStaff.id === staffMember.id) {
+        setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseId: '' });
+        setShowAddStaff(false);
+      }
+      alert(`Staff account "${staffMember.email}" has been removed.`);
+    } catch(err) {
+      console.error(err);
+      alert('Failed to delete staff: ' + err.message);
+    }
+  };
+
   if (loading) return <div>Loading...</div>;
 
   return (
     <div className="animate-fade-in">
       <div className="dashboard-header">
-        <h2 className="dashboard-title">System Franchises</h2>
-        <div style={{display:'flex', gap:'1rem'}}>
-          <button className="btn btn-outline" onClick={() => setShowAddStaff(!showAddStaff)}>+ Add Staff</button>
-          <button className="btn btn-primary" onClick={() => {
-            setNewFranchise({name: '', location: '', phone: '', email: ''});
-            setShowAddFranchise(!showAddFranchise);
-          }}>+ Add Franchise</button>
+        <div style={{display:'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap'}}>
+          <h2 className="dashboard-title">System Franchises & Staff</h2>
+        </div>
+        <div style={{display:'flex', gap:'0.75rem', flexWrap: 'wrap'}}>
+          <button 
+            className={`btn ${showAddStaff ? 'btn-primary' : 'btn-outline'}`} 
+            onClick={() => {
+              if (showAddStaff && newStaff.id) {
+                setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseId: '' });
+              }
+              setShowAddStaff(!showAddStaff);
+              if (!showAddStaff) setShowAddFranchise(false);
+            }}
+            style={{display: 'inline-flex', alignItems: 'center', gap: '0.4rem'}}
+          >
+            {showAddStaff ? <X size={16} /> : '+'} Add Staff
+          </button>
+          <button 
+            className={`btn ${showAddFranchise ? 'btn-primary' : 'btn-outline'}`} 
+            onClick={() => {
+              setNewFranchise({name: '', location: '', phone: '', email: ''});
+              setShowAddFranchise(!showAddFranchise);
+              if (!showAddFranchise) setShowAddStaff(false);
+            }}
+            style={{display: 'inline-flex', alignItems: 'center', gap: '0.4rem'}}
+          >
+            {showAddFranchise ? <X size={16} /> : '+'} Add Franchise
+          </button>
         </div>
       </div>
 
       {showAddFranchise && (
-        <div className="add-panel" style={{gridTemplateColumns: '1fr 1fr 1fr 1fr auto'}}>
+        <form onSubmit={handleSaveFranchise} className="add-panel" style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: '1rem', alignItems: 'end'}}>
+          <div style={{ gridColumn: '1 / -1', marginBottom: '0.25rem' }}>
+            <strong style={{ color: 'var(--color-primary)', fontSize: '1rem' }}>
+              {newFranchise.id ? `Editing Branch: ${newFranchise.name}` : 'Add New Branch'}
+            </strong>
+          </div>
           <div className="form-group" style={{marginBottom: 0}}>
             <label className="form-label">Branch Name</label>
-            <input type="text" className="form-control" placeholder="e.g. Clifton Branch" value={newFranchise.name} onChange={e=>setNewFranchise({...newFranchise, name: e.target.value})}/>
+            <input type="text" required className="form-control" placeholder="e.g. Clifton Branch" value={newFranchise.name} onChange={e=>setNewFranchise({...newFranchise, name: e.target.value})}/>
           </div>
           <div className="form-group" style={{marginBottom: 0}}>
             <label className="form-label">Location/Address</label>
-            <input type="text" className="form-control" placeholder="e.g. Block 4, Clifton" value={newFranchise.location} onChange={e=>setNewFranchise({...newFranchise, location: e.target.value})}/>
+            <input type="text" required className="form-control" placeholder="e.g. Block 4, Clifton" value={newFranchise.location} onChange={e=>setNewFranchise({...newFranchise, location: e.target.value})}/>
           </div>
           <div className="form-group" style={{marginBottom: 0}}>
             <label className="form-label">Contact Phone</label>
-            <input type="text" className="form-control" placeholder="e.g. 0300-123... " value={newFranchise.phone} onChange={e=>setNewFranchise({...newFranchise, phone: e.target.value})}/>
+            <input 
+              type="text" 
+              className="form-control" 
+              placeholder="e.g. +1 (416) 123-4567" 
+              value={newFranchise.phone} 
+              onChange={e=>setNewFranchise({...newFranchise, phone: e.target.value})}
+              onBlur={e=>setNewFranchise({...newFranchise, phone: formatPhoneNumber(e.target.value)})}
+            />
           </div>
           <div className="form-group" style={{marginBottom: 0}}>
             <label className="form-label">Contact Email</label>
             <input type="email" className="form-control" placeholder="e.g. info@kx.com" value={newFranchise.email} onChange={e=>setNewFranchise({...newFranchise, email: e.target.value})}/>
           </div>
-          <button className="btn btn-primary" onClick={handleSaveFranchise}>{newFranchise.id ? 'Update Branch' : 'Save Branch'}</button>
-        </div>
+          <div style={{display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center'}}>
+            <button type="submit" className="btn btn-primary" style={{flex: '1 1 120px'}}>
+              {newFranchise.id ? 'Update Branch' : 'Save Branch'}
+            </button>
+            <button 
+              type="button" 
+              className="btn btn-outline" 
+              onClick={() => {
+                setNewFranchise({name: '', location: '', phone: '', email: ''});
+                setShowAddFranchise(false);
+              }}
+              style={{flex: '1 1 80px'}}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
       )}
 
       {showAddStaff && (
-        <div className="add-panel" style={{gridTemplateColumns: '1fr 1fr 1fr 1fr auto'}}>
+        <form onSubmit={handleSaveStaff} className="add-panel" style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: '1rem', alignItems: 'end'}}>
+          <div style={{ gridColumn: '1 / -1', marginBottom: '0.25rem' }}>
+            <strong style={{ color: 'var(--color-primary)', fontSize: '1rem' }}>
+              {newStaff.id ? `Editing Staff: ${newStaff.email}` : 'Create Staff Auth'}
+            </strong>
+          </div>
           <div className="form-group" style={{marginBottom: 0}}>
             <label className="form-label">Staff Email</label>
-            <input type="email" className="form-control" value={newStaff.email} onChange={e=>setNewStaff({...newStaff, email: e.target.value})}/>
+            <input 
+              type="email" 
+              required 
+              disabled={Boolean(newStaff.id)}
+              className="form-control" 
+              placeholder="staff@karachixpress.com" 
+              value={newStaff.email} 
+              onChange={e=>setNewStaff({...newStaff, email: e.target.value})}
+              style={newStaff.id ? { opacity: 0.7, cursor: 'not-allowed' } : {}}
+            />
           </div>
-          <div className="form-group" style={{marginBottom: 0}}>
-            <label className="form-label">Temp Password</label>
-            <input type="password" className="form-control" value={newStaff.password} onChange={e=>setNewStaff({...newStaff, password: e.target.value})}/>
-          </div>
+          {!newStaff.id && (
+            <div className="form-group" style={{marginBottom: 0}}>
+              <label className="form-label">Temp Password</label>
+              <input type="password" required className="form-control" placeholder="••••••••" value={newStaff.password} onChange={e=>setNewStaff({...newStaff, password: e.target.value})}/>
+            </div>
+          )}
           <div className="form-group" style={{marginBottom: 0}}>
             <label className="form-label">Role</label>
             <select className="form-control" value={newStaff.role} onChange={e=>setNewStaff({...newStaff, role: e.target.value})}>
@@ -1315,39 +1437,89 @@ function FranchisesTab() {
           </div>
           <div className="form-group" style={{marginBottom: 0}}>
             <label className="form-label">Assign Branch</label>
-            <select className="form-control" value={newStaff.franchiseId} onChange={e=>setNewStaff({...newStaff, franchiseId: e.target.value})}>
+            <select required className="form-control" value={newStaff.franchiseId} onChange={e=>setNewStaff({...newStaff, franchiseId: e.target.value})}>
               <option value="">Select Branch...</option>
               <option value="all">Global (All Branches)</option>
               {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
             </select>
           </div>
-          <button className="btn btn-primary" onClick={handleAddStaff}>Create Auth</button>
-        </div>
+          <div style={{display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center'}}>
+            <button type="submit" className="btn btn-primary" style={{flex: '1 1 120px'}}>
+              {newStaff.id ? 'Update Staff' : 'Create Auth'}
+            </button>
+            <button 
+              type="button" 
+              className="btn btn-outline" 
+              onClick={() => {
+                setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseId: '' });
+                setShowAddStaff(false);
+              }}
+              style={{flex: '1 1 80px'}}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
       )}
 
-      <div style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:'2rem'}}>
+      <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(min(100%, 460px), 1fr))', gap:'2rem'}}>
         {/* Branches List */}
         <div>
-           <h3 className="title-primary" style={{fontSize: '1.2rem', marginBottom: '1rem'}}>Active Branches ({franchises.length})</h3>
-           <div className="data-table-container" style={{overflowX: 'auto'}}>
+           <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem'}}>
+             <h3 className="title-primary" style={{fontSize: '1.2rem', margin: 0}}>Active Branches ({franchises.length})</h3>
+           </div>
+           <div className="data-table-container">
              <table className="data-table" style={{whiteSpace: 'nowrap'}}>
-               <thead><tr><th>Branch</th><th>Location</th><th>Phone</th><th>Email</th><th>Actions</th></tr></thead>
+               <thead>
+                 <tr>
+                   <th>Branch</th>
+                   <th>Location</th>
+                   <th>Phone</th>
+                   <th>Email</th>
+                   <th>Actions</th>
+                 </tr>
+               </thead>
                <tbody>
                  {franchises.map(f => (
                    <tr key={f.id}>
-                     <td style={{fontWeight: 600}}>{f.name}</td>
+                     <td style={{fontWeight: 600}}>
+                       {f.name}
+                     </td>
                      <td>{f.location}</td>
                      <td>{f.phone || '-'}</td>
                      <td>{f.email || '-'}</td>
                      <td>
-                        <button className="action-btn action-seat" style={{background: 'var(--color-primary)'}} onClick={() => {
-                           setNewFranchise(f);
-                           setShowAddFranchise(true);
-                           window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}>Edit</button>
+                       <div style={{display: 'flex', gap: '0.4rem', alignItems: 'center'}}>
+                         <button className="action-btn action-seat" style={{background: 'var(--color-primary)'}} onClick={() => {
+                            setNewFranchise(f);
+                            setShowAddFranchise(true);
+                            setShowAddStaff(false);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                         }}>Edit</button>
+                         <button 
+                           className="action-btn action-cancel" 
+                           onClick={() => handleDeleteFranchise(f)}
+                         >
+                           Delete
+                         </button>
+                         <a 
+                           href={`/kiosk?branch=${f.id}`} 
+                           target="_blank" 
+                           rel="noopener noreferrer" 
+                           className="action-btn"
+                           style={{background: 'rgba(255,255,255,0.08)', color: 'var(--color-text)', border: '1px solid var(--color-border)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.3rem'}}
+                         >
+                           <Tv size={12} /> Kiosk ↗
+                         </a>
+                       </div>
                      </td>
                    </tr>
                  ))}
+                 {franchises.length === 0 && (
+                   <tr>
+                     <td colSpan="5" style={{textAlign: 'center', color: 'var(--color-text-muted)', padding: '2rem'}}>No franchises added yet.</td>
+                   </tr>
+                 )}
                </tbody>
              </table>
            </div>
@@ -1355,21 +1527,63 @@ function FranchisesTab() {
 
         {/* Staff List */}
         <div>
-           <h3 className="title-primary" style={{fontSize: '1.2rem', marginBottom: '1rem'}}>System Access Directory</h3>
+           <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem'}}>
+             <h3 className="title-primary" style={{fontSize: '1.2rem', margin: 0}}>System Access Directory ({staff.length})</h3>
+           </div>
            <div className="data-table-container">
-             <table className="data-table">
-               <thead><tr><th>Account</th><th>Role</th><th>Branch Access</th></tr></thead>
+             <table className="data-table" style={{whiteSpace: 'nowrap'}}>
+               <thead>
+                 <tr>
+                   <th>Account</th>
+                   <th>Role</th>
+                   <th>Branch Access</th>
+                   <th>Actions</th>
+                 </tr>
+               </thead>
                <tbody>
                  {staff.map(s => {
                    const branch = franchises.find(f => f.id === s.franchiseId);
                    return (
                      <tr key={s.id}>
-                       <td>{s.email}</td>
-                       <td><span className={`badge ${s.role === 'super_admin' ? 'badge-primary' : (s.role === 'franchise_owner' ? 'badge-success' : '')}`}>{s.role?.replace('_', ' ')}</span></td>
-                       <td>{branch ? branch.name : s.franchiseId}</td>
+                       <td style={{fontWeight: 500}}>{s.email}</td>
+                       <td><span className={`badge ${s.role === 'super_admin' ? 'badge-primary' : (s.role === 'franchise_owner' ? 'badge-success' : 'badge-warning')}`}>{s.role?.replace('_', ' ')}</span></td>
+                       <td>{branch ? branch.name : (s.franchiseId === 'all' ? 'Global (All)' : s.franchiseId || 'Unassigned')}</td>
+                       <td>
+                         <div style={{display: 'flex', gap: '0.4rem', alignItems: 'center'}}>
+                           <button 
+                             className="action-btn action-seat" 
+                             style={{background: 'var(--color-primary)'}} 
+                             onClick={() => {
+                               setNewStaff({
+                                 id: s.id,
+                                 email: s.email,
+                                 role: s.role || 'staff',
+                                 franchiseId: s.franchiseId || '',
+                                 password: ''
+                               });
+                               setShowAddStaff(true);
+                               setShowAddFranchise(false);
+                               window.scrollTo({ top: 0, behavior: 'smooth' });
+                             }}
+                           >
+                             Edit
+                           </button>
+                           <button 
+                             className="action-btn action-cancel" 
+                             onClick={() => handleDeleteStaff(s)}
+                           >
+                             Delete
+                           </button>
+                         </div>
+                       </td>
                      </tr>
                    );
                  })}
+                 {staff.length === 0 && (
+                   <tr>
+                     <td colSpan="4" style={{textAlign: 'center', color: 'var(--color-text-muted)', padding: '2rem'}}>No staff accounts created yet.</td>
+                   </tr>
+                 )}
                </tbody>
              </table>
            </div>
