@@ -6,6 +6,20 @@ import { collection, addDoc, doc, updateDoc, serverTimestamp } from 'firebase/fi
 export async function POST(request) {
   try {
     const { to, body, documentId } = await request.json();
+
+    const smsDisabled =
+      process.env.NEXT_PUBLIC_DISABLE_NOTIFICATIONS === 'true' ||
+      process.env.NEXT_PUBLIC_DISABLE_SMS === 'true' ||
+      process.env.DISABLE_SMS_NOTIFICATIONS === 'true';
+
+    if (smsDisabled) {
+      console.log(`[SMS API DISABLED via env] Skipped Twilio SMS to ${to || 'unknown'}`);
+      return NextResponse.json({
+        success: true,
+        disabled: true,
+        status: 'skipped_via_env'
+      });
+    }
     
     const accountSid = process.env.TWILIO_ACCOUNT_SID;
     const authToken = process.env.TWILIO_AUTH_TOKEN;

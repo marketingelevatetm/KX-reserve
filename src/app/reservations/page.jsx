@@ -161,7 +161,7 @@ export default function ReservationsPage() {
         <p className="hero-subtitle" style={{ textAlign: 'left', margin: 0, fontSize: '1.4rem', maxWidth: '400px', marginTop: '1rem' }}>Track & Manage Your Reservations</p>
 
         <div style={{ marginTop: '3.5rem', textAlign: 'left', background: 'rgba(0,0,0,0.6)', padding: '2rem', borderRadius: '1rem', backdropFilter: 'blur(10px)', border: '1px solid rgba(255,255,255,0.1)', maxWidth: '500px' }}>
-          <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '2rem', color: 'var(--color-primary)', marginBottom: '1rem', letterSpacing: '1px' }}>Flavors Await You</h3>
+          <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '2rem', fontWeight: 300, color: 'var(--color-primary)', marginBottom: '1rem', letterSpacing: '1.2px' }}>Flavors Await You</h3>
           <p style={{ fontSize: '1.05rem', color: '#e0e0e0', lineHeight: 1.6, marginBottom: 0 }}>
             We're preparing your table with premium hospitality. Review active requests, check live waitlist spots, or browse your past reservation history.
           </p>

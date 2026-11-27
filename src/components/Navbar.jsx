@@ -51,8 +51,8 @@ const Navbar = () => {
     localStorage.setItem('theme', nextMode);
   };
 
-  // Do not show the customer navbar on Admin dashboard or Kiosk display
-  if (pathname?.startsWith('/admin') || pathname?.startsWith('/kiosk')) {
+  // Do not show the customer navbar on Admin dashboard, Kiosk display, or Queue pass
+  if (pathname?.startsWith('/admin') || pathname?.startsWith('/kiosk') || pathname?.startsWith('/queue')) {
     return null;
   }
 

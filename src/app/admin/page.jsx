@@ -555,7 +555,7 @@ function WaitlistTab({ userFranchiseId }) {
       <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 400px), 1fr))', gap: '1rem'}}>
         {activeBrackets.map(b => (
           <div key={b.id}>
-            <h3 className="title-primary" style={{fontSize: '1.25rem', marginBottom: '1rem'}}>{b.name} ({b.minSize}-{b.maxSize})</h3>
+            <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1rem' }}>{b.name} ({b.minSize}-{b.maxSize})</h3>
             {renderTable(waitlist[b.id] || [])}
           </div>
         ))}
@@ -563,7 +563,7 @@ function WaitlistTab({ userFranchiseId }) {
       </>
       ) : (
         <div>
-          <h3 className="title-primary" style={{fontSize: '1.25rem', marginBottom: '1rem'}}>Historical Metrics</h3>
+          <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1rem' }}>Historical Metrics</h3>
           <div className="data-table-container">
             <table className="data-table">
               <thead><tr><th>Name</th><th>Party</th><th>Committed Wait</th><th>Actual Duration</th><th>Final Status</th></tr></thead>
@@ -847,7 +847,7 @@ function ReservationsTab({ userFranchiseId }) {
           display:'flex', alignItems:'center', justifyContent:'center', zIndex: 999
         }}>
           <div className="booking-card animate-fade-in" style={{width: 400, padding: '2rem'}}>
-            <h3 className="title-primary" style={{fontSize:'1.5rem', marginBottom:'1rem'}}>Assign Table</h3>
+            <h3 style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1rem' }}>Assign Table</h3>
             <p style={{marginBottom:'1rem', color:'var(--color-text-muted)', fontSize:'0.9rem'}}>
               You are accepting the reservation for <strong>{acceptTarget.name}</strong> ({acceptTarget.partySize} Guests) at {acceptTarget.time}. Please assign an available table to block capacity.
             </p>
@@ -1466,7 +1466,7 @@ function FranchisesTab({ currentUser }) {
         {/* Branches List */}
         <div>
            <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem'}}>
-             <h3 className="title-primary" style={{fontSize: '1.2rem', margin: 0}}>Active Branches ({franchises.length})</h3>
+             <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>Active Branches ({franchises.length})</h3>
            </div>
            <div className="data-table-container">
              <table className="data-table" style={{whiteSpace: 'nowrap'}}>
@@ -1528,7 +1528,7 @@ function FranchisesTab({ currentUser }) {
         {/* Staff List */}
         <div>
            <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem'}}>
-             <h3 className="title-primary" style={{fontSize: '1.2rem', margin: 0}}>System Access Directory ({staff.length})</h3>
+             <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>System Access Directory ({staff.length})</h3>
            </div>
            <div className="data-table-container">
              <table className="data-table" style={{whiteSpace: 'nowrap'}}>
@@ -1868,7 +1868,7 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
         {(selectedBranchId || userFranchiseId !== 'all') ? (
           <div>
             <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem'}}>
-              <h3 className="title-primary" style={{fontSize: '1.2rem'}}>Party Size Brackets</h3>
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>Party Size Brackets</h3>
               <button className="btn btn-outline" onClick={addBracket}>+ Add Bracket</button>
             </div>
             
@@ -1897,7 +1897,7 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
               {brackets.length === 0 && <p style={{color: 'var(--color-text-muted)'}}>No brackets defined. Please add one.</p>}
             </div>
             <div style={{marginTop: '3rem'}}>
-              <h3 className="title-primary" style={{fontSize: '1.2rem', marginBottom: '1rem'}}>Notification Settings</h3>
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1rem' }}>Notification Settings</h3>
               <div style={{display: 'flex', gap: '2rem', marginBottom: '2rem'}}>
                 <label style={{display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer'}}>
                   <input type="checkbox" checked={notifs.emailEnabled} onChange={e => setNotifs({...notifs, emailEnabled: e.target.checked})} style={{width: '1.2rem', height: '1.2rem', accentColor: 'var(--color-primary)'}} />
@@ -1926,7 +1926,7 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
 
               {(selectedBranchId === 'hq' || userFranchiseId === 'hq') ? (
                 <div style={{marginTop: '2.5rem', borderTop: '1px solid var(--color-border)', paddingTop: '2rem'}}>
-                  <h3 className="title-primary" style={{fontSize: '1.2rem', marginBottom: '0.5rem'}}>Platform Stripe Connect (HQ)</h3>
+                  <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '0.5rem' }}>Platform Stripe Connect (HQ)</h3>
                   <p style={{color: 'var(--color-text-muted)', fontSize: '0.85rem', marginBottom: '1.5rem'}}>
                     Set up Stripe Connect Standard OAuth. These credentials authorize branches to link their own Stripe accounts.
                   </p>
@@ -1986,7 +1986,7 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
                 </div>
               ) : (
                 <div style={{marginTop: '2.5rem', borderTop: '1px solid var(--color-border)', paddingTop: '2rem'}}>
-                  <h3 className="title-primary" style={{fontSize: '1.2rem', marginBottom: '0.5rem'}}>Stripe Integration</h3>
+                  <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '0.5rem' }}>Stripe Integration</h3>
                   <p style={{color: 'var(--color-text-muted)', fontSize: '0.85rem', marginBottom: '1.5rem'}}>
                     Link this branch to Stripe to accept customer card authorizations.
                   </p>
@@ -2134,7 +2134,7 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
 
             {(userFranchiseId === 'all' && selectedBranchId === 'hq') && (
               <div style={{marginTop: '3rem', marginBottom: '3rem'}}>
-                <h3 className="title-primary" style={{fontSize: '1.2rem', marginBottom: '1rem'}}>Global Legal Links</h3>
+                <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1rem' }}>Global Legal Links</h3>
                 <div style={{display: 'flex', flexDirection: 'column', gap: '1rem', maxWidth: '600px'}}>
                   <div className="form-group" style={{margin: 0}}>
                     <label className="form-label">Terms and Conditions URL</label>
@@ -3287,7 +3287,7 @@ function ReportingTab({ userFranchiseId }) {
         {/* Cover Trends Chart */}
         <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-            <h3 className="title-primary" style={{ fontSize: '1.1rem', margin: 0 }}>Seated Guests Trend</h3>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>Seated Guests Trend</h3>
             <span className="badge badge-primary">Covers</span>
           </div>
           <div style={{ height: '220px', position: 'relative', width: '100%' }}>
@@ -3297,7 +3297,7 @@ function ReportingTab({ userFranchiseId }) {
 
         {/* Funnel & Status Distribution */}
         <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column' }}>
-          <h3 className="title-primary" style={{ fontSize: '1.1rem', marginBottom: '1.5rem' }}>Booking Funnel & Distribution</h3>
+          <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1.5rem' }}>Booking Funnel & Distribution</h3>
           
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', justifyContent: 'center', height: '100%' }}>
             {/* Seated progress */}
@@ -3363,7 +3363,7 @@ function ReportingTab({ userFranchiseId }) {
       {/* HQ Franchise Breakdown Section */}
       {selectedBranchId === 'all' && (
         <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', marginBottom: '1.5rem', marginTop: '1.5rem' }}>
-          <h3 className="title-primary" style={{ fontSize: '1.1rem', marginBottom: '1.25rem' }}>Franchise Contribution & Performance</h3>
+          <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1.25rem' }}>Franchise Contribution & Performance</h3>
           <div className="data-table-container" style={{ overflowX: 'auto' }}>
             <table className="data-table">
               <thead>
@@ -3400,7 +3400,7 @@ function ReportingTab({ userFranchiseId }) {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.5rem', marginBottom: '2rem', marginTop: '1.5rem' }}>
         {/* Party Size Distribution */}
         <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column' }}>
-          <h3 className="title-primary" style={{ fontSize: '1.1rem', marginBottom: '1.25rem' }}>Party Size Distribution</h3>
+          <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1.25rem' }}>Party Size Distribution</h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem', justifyContent: 'center', height: '100%' }}>
             {partySizeDist.map(item => (
               <div key={item.label}>
@@ -3418,7 +3418,7 @@ function ReportingTab({ userFranchiseId }) {
 
         {/* Popular Dining Hours */}
         <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column' }}>
-          <h3 className="title-primary" style={{ fontSize: '1.1rem', marginBottom: '1.25rem' }}>Popular Dining Brackets</h3>
+          <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1.25rem' }}>Popular Dining Brackets</h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem', justifyContent: 'center', height: '100%' }}>
             {popularTimes.map(item => (
               <div key={item.label}>
@@ -3437,7 +3437,7 @@ function ReportingTab({ userFranchiseId }) {
         {/* Cancellation & No-Show Impact */}
         <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           <div>
-            <h3 className="title-primary" style={{ fontSize: '1.1rem', marginBottom: '1.25rem' }}>Cancellation & No-Show Impact</h3>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1.25rem' }}>Cancellation & No-Show Impact</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.75rem' }}>
                 <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>Total No-Shows</span>

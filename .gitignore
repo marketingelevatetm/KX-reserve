@@ -42,3 +42,6 @@ next-env.d.ts
 DATABASE_SCHEMA.md
 NOTIFICATION_TEMPLATES.md
 NOTIFICATION_TEMPLATES -  V2.md
+
+
+floorplans/*

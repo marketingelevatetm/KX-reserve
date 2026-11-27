@@ -443,7 +443,7 @@ export default function Home() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#f59e0b', fontWeight: 700, fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
               <span>🌙</span> Ramadan Special 2026
             </div>
-            <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '2.2rem', color: '#f59e0b', margin: '0.5rem 0', lineHeight: 1.1 }}>Ramadan Iftar Buffet</h3>
+            <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '2.2rem', fontWeight: 300, color: '#f59e0b', margin: '0.5rem 0', lineHeight: 1.1, letterSpacing: '1.2px' }}>Ramadan Iftar Buffet</h3>
             <p style={{ fontSize: '0.95rem', color: '#e0e0e0', lineHeight: 1.5, marginBottom: '1.25rem' }}>
               Celebrate Ramadan with your family. Daily lavish Iftar buffet at exact sunset. Seats are limited!
             </p>
@@ -457,7 +457,7 @@ export default function Home() {
         )}
 
         <div style={{ marginTop: '2rem', textAlign: 'left', background: 'rgba(0,0,0,0.6)', padding: '2rem', borderRadius: '1rem', backdropFilter: 'blur(10px)', border: '1px solid rgba(255,255,255,0.1)', maxWidth: '520px' }}>
-          <h3 style={{fontWeight:100, fontFamily: 'var(--font-display)', fontSize: '2rem', color: 'var(--color-primary)', marginBottom: '1rem', letterSpacing: '1px' }}>Experience Authentic Spice</h3>
+          <h3 style={{ fontWeight: 300, fontFamily: 'var(--font-display)', fontSize: '2rem', color: 'var(--color-primary)', marginBottom: '1rem', letterSpacing: '1.2px' }}>Experience Authentic Spice</h3>
           <p style={{ fontSize: '1.05rem', color: '#e0e0e0', lineHeight: 1.6, marginBottom: '1.5rem' }}>
             Join us at the table where tradition meets modern culinary excellence. Relish in the fiery hand-ground spices, smoky charcoal BBQ, and rich curries directly imported from the bustling streets of Karachi to your plate.
           </p>
@@ -523,7 +523,7 @@ export default function Home() {
       case 0:
         return (
           <div className="animate-fade-in">
-             <h3 className="title-primary" style={{fontSize: '1.8rem',letterSpacing:1.2, marginBottom: '1.5rem'}}>Select Branch</h3>
+             <h3 className="title-primary" style={{ fontSize: '1.8rem', letterSpacing: '1.2px', marginBottom: '1.5rem' }}>Select Branch</h3>
              {franchises.length === 0 ? <p style={{color:'var(--color-text-muted)'}}>Loading branches...</p> : (
                <div style={{display:'grid', gap:'1rem'}}>
                   {franchises.map(f => (
@@ -648,7 +648,7 @@ export default function Home() {
 
         return (
           <div className="animate-fade-in">
-            <h3 className="title-primary" style={{ fontSize: '1.5rem',letterSpacing:1.2, marginBottom: '1.5rem' }}>Review Request</h3>
+            <h3 className="title-primary" style={{ fontSize: '1.5rem', letterSpacing: '1.2px', marginBottom: '1.5rem' }}>Review Request</h3>
 
             <div className="payment-box">
               <h4 style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Clock size={20} /> Reservation Request</h4>

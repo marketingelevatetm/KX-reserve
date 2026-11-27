@@ -41,10 +41,10 @@
 .nav-title {
   color: var(--color-primary);
   font-family: var(--font-display);
-  font-weight: normal;
+  font-weight: 300;
   font-size: 1.85rem;
   margin: 0;
-  letter-spacing: -0.02em;
+  letter-spacing: 1.2px;
   line-height: 1;
 }
 

@@ -1,7 +1,7 @@
 @font-face {
   font-family: 'The Killer Way';
   src: url('/fonts/The Killer Way Font/TheKillerWay.otf') format('opentype');
-  font-weight: normal;
+  font-weight: 300 400;
   font-style: normal;
 }
 
@@ -131,11 +131,35 @@ body {
 .title-primary {
   font-family: var(--font-display);
   font-size: 2.5rem;
-  font-weight: normal;
+  font-weight: 300 !important;
   color: var(--color-primary);
   margin-bottom: 0.5rem;
-  letter-spacing: -0.025em; /* Apple Optical Tracking for large titles */
+  letter-spacing: 1.2px !important;
   line-height: 1.1;
+}
+
+/* Killer Way Brand Display Font Rules:
+   - Light font weight: 300 (never bold)
+   - Letter-spacing: 1.2px
+   - Minimum font size: 20px (1.25rem)
+*/
+.hero-title,
+.kiosk-title,
+.nav-title,
+.customer-position-badge,
+.title-primary {
+  font-family: var(--font-display);
+  font-weight: 300 !important;
+  letter-spacing: 1.2px !important;
+}
+
+.dashboard-section-title {
+  font-family: var(--font-system);
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--color-text);
+  letter-spacing: -0.01em;
+  margin-bottom: 0.75rem;
 }
 
 .gradient-text-gold {
