@@ -314,6 +314,11 @@ export default function ReservationsPage() {
                       </div>
                       <div style={{ fontSize: '0.9rem', marginBottom: '1rem' }}>
                         <strong>{r.date}</strong> at <strong>{r.time}</strong> • <strong>{r.partySize} Guests</strong>
+                        {r.table && (
+                          <span style={{ marginLeft: '0.45rem', color: 'var(--color-success)', fontWeight: 700 }}>
+                            • {String(r.table).split('+').map(t => `T-${t.trim()}`).join(' + ')}
+                          </span>
+                        )}
                         {r.type === 'ramadan' && (
                           <div style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
                             ({r.adultsCount || 0} Adults, {r.kidsCount || 0} Kids, {r.infantsCount || 0} Infants) — Total ${ (r.totalAmount || 0).toFixed(2) }

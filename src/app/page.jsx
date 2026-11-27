@@ -128,7 +128,9 @@ export default function Home() {
           else if (formData.bracket === 'large') cap = s.capLarge || 0;
         }
 
-        const booked = dayRes.filter(r => r.time === s.time && r.date === s.date && r.bracket === formData.bracket).length;
+        const booked = dayRes
+          .filter(r => r.time === s.time && r.date === s.date && r.bracket === formData.bracket)
+          .reduce((acc, r) => acc + ((Array.isArray(r.tables) && r.tables.length > 1) ? r.tables.length : 1), 0);
 
         // Time rule evaluation
         const targetDateStr = `${s.date}T${s.time}:00`;

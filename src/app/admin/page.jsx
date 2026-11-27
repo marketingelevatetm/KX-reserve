@@ -27,8 +27,12 @@ import { auth, db, firebaseConfig } from '../../firebase';
 import { triggerReservationNotifications, triggerWaitlistNotifications } from '../../lib/notifications';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { 
-  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon, Sun, Menu, X, Tv, ExternalLink
+  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon, Sun, Menu, X, Tv, ExternalLink, Map as MapIcon
 } from 'lucide-react';
+import ScheduleStudio from '../../components/admin/ScheduleStudio';
+import FloorPlanBuilder from '../../components/admin/FloorPlanBuilder';
+import ReservationWorkspace from '../../components/admin/ReservationWorkspace';
+import AdminModal from '../../components/admin/AdminModal';
 
 export default function AdminDashboard() {
   const [user, setUser] = useState(null);
@@ -256,7 +260,7 @@ export default function AdminDashboard() {
           <button className={`admin-nav-item ${activeTab==='ramadan'?'active':''}`} onClick={()=>{setActiveTab('ramadan'); setSidebarOpen(false);}} style={{color: '#f59e0b'}}><Moon size={20}/> 🌙 Ramadan Buffet</button>
           <button className={`admin-nav-item ${activeTab==='reservations'?'active':''}`} onClick={()=>{setActiveTab('reservations'); setSidebarOpen(false);}}><CalendarDays size={20}/> Reservations</button>
           <button className={`admin-nav-item ${activeTab==='waitlist'?'active':''}`} onClick={()=>{setActiveTab('waitlist'); setSidebarOpen(false);}}><List size={20}/> Waitlist Overview</button>
-          <button className={`admin-nav-item ${activeTab==='slots'?'active':''}`} onClick={()=>{setActiveTab('slots'); setSidebarOpen(false);}}><Layers size={20}/> Table Config</button>
+          <button className={`admin-nav-item ${activeTab==='slots'?'active':''}`} onClick={()=>{setActiveTab('slots'); setSidebarOpen(false);}}><Layers size={20}/> Timing & Floor Plan</button>
           <button className={`admin-nav-item ${activeTab==='reporting'?'active':''}`} onClick={()=>{setActiveTab('reporting'); setSidebarOpen(false);}}><BarChart3 size={20}/> Reporting</button>
           <button className={`admin-nav-item ${activeTab==='settings'?'active':''}`} onClick={()=>{setActiveTab('settings'); setSidebarOpen(false);}}><Settings size={20}/> Settings</button>
 
@@ -595,588 +599,129 @@ function WaitlistTab({ userFranchiseId }) {
 }
 
 function ReservationsTab({ userFranchiseId }) {
-  const [reservations, setReservations] = useState([]);
-  const [returningIds, setReturningIds] = useState(new Set());
-  const [franchises, setFranchises] = useState([]);
-  const [myFranchiseDoc, setMyFranchiseDoc] = useState(null);
-  
-  // Modal state
-  const [acceptTarget, setAcceptTarget] = useState(null);
-  const [tableAssigned, setTableAssigned] = useState('');
-
-  useEffect(() => {
-    if (userFranchiseId === 'all') {
-      const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
-        setFranchises(snap.docs.map(d => ({id: d.id, ...d.data()})));
-      });
-    } else {
-      const unsubMyF = onSnapshot(doc(db, 'franchises', userFranchiseId), snap => {
-        if (snap.exists()) setMyFranchiseDoc({ id: snap.id, ...snap.data() });
-      });
-    }
-
-    // 1. Snapshot reservations sorted by timestamp
-    const q = query(collection(db, 'reservations'), orderBy('timestamp', 'desc'));
-    const unsub = onSnapshot(q, (snap) => {
-      const arr = [];
-      snap.forEach(doc => {
-        const d = { id: doc.id, ...doc.data() };
-        if (userFranchiseId !== 'all' && d.franchiseId !== userFranchiseId) return;
-        arr.push(d);
-      });
-      setReservations(arr);
-    });
-
-    // 2. Fetch all successful past bookings to calculate 'returning guests' set.
-    // In production we'd do a grouped query, but for simple app grabbing confirmed instances IDs into a set.
-    const fetchReturning = async () => {
-      try {
-        const retQ = query(collection(db, 'reservations'), where('status', '==', 'confirmed'));
-        const docsSnap = await getDocs(retQ);
-        const userCounts = {};
-        docsSnap.forEach(d => {
-           const data = d.data();
-           if (userFranchiseId !== 'all' && data.franchiseId !== userFranchiseId) return;
-           let uid = data.userId;
-           userCounts[uid] = (userCounts[uid] || 0) + 1;
-        });
-        const returningSet = new Set(Object.keys(userCounts).filter(k => userCounts[k] >= 1));
-        setReturningIds(returningSet);
-      } catch (err) {
-        console.error(err);
-      }
-    };
-    fetchReturning();
-
-    return () => unsub();
-  }, []);
-
-  const initiateAccept = (res) => {
-    setAcceptTarget(res);
-    setTableAssigned('');
-  };
-
-  const confirmAccept = async () => {
-    if(!tableAssigned) return alert('Please assign a table number to block capacity.');
-    try {
-      // Capture Stripe hold authorization if it exists
-      if (acceptTarget.paymentIntentId && acceptTarget.paymentStatus === 'authorized') {
-        const capRes = await fetch('/api/capture-payment', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            paymentIntentId: acceptTarget.paymentIntentId,
-            franchiseId: acceptTarget.franchiseId,
-            reservationId: acceptTarget.id
-          })
-        });
-        const capData = await capRes.json();
-        if (!capRes.ok) {
-          return alert('Stripe hold capture failed: ' + (capData.error || 'Unknown Stripe error'));
-        }
-      }
-
-      const nextPayStatus = acceptTarget.paymentIntentId ? 'paid' : (acceptTarget.paymentStatus || 'authorized');
-
-      await updateDoc(doc(db, 'reservations', acceptTarget.id), { 
-        status: 'confirmed', 
-        table: tableAssigned,
-        paymentStatus: nextPayStatus
-      });
-
-      // Trigger status confirmation alert for customer
-      try {
-        const updatedResDoc = {
-          ...acceptTarget,
-          status: 'confirmed',
-          table: tableAssigned,
-          paymentStatus: nextPayStatus
-        };
-        const fDoc = franchises.find(f => f.id === acceptTarget.franchiseId) || myFranchiseDoc;
-        triggerReservationNotifications(updatedResDoc, fDoc);
-      } catch (notifErr) {
-        console.error("Failed to trigger reservation confirmation alert: ", notifErr);
-      }
-
-      setAcceptTarget(null);
-      alert('Reservation confirmed and payment captured successfully!');
-    } catch(err) {
-      console.error(err);
-      alert('Error assigning table.');
-    }
-  };
-
-  const updateStatus = async (id, status) => {
-    try {
-      const resDoc = reservations.find(r => r.id === id);
-      if (['declined', 'cancelled'].includes(status) && resDoc?.paymentIntentId && resDoc?.paymentStatus === 'authorized') {
-        const cancelRes = await fetch('/api/cancel-payment', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            paymentIntentId: resDoc.paymentIntentId,
-            franchiseId: resDoc.franchiseId,
-            reservationId: id
-          })
-        });
-        const cancelData = await cancelRes.json();
-        if (!cancelRes.ok) {
-          console.error('Stripe cancel authorization failed:', cancelData.error);
-        }
-      }
-
-      const nextPayStatus = ['declined', 'cancelled'].includes(status) && resDoc?.paymentStatus === 'authorized' ? 'void' : (resDoc?.paymentStatus || 'authorized');
-
-      await updateDoc(doc(db, 'reservations', id), { 
-        status,
-        paymentStatus: nextPayStatus
-      });
-
-      // Trigger status update alert for customer
-      try {
-        const updatedResDoc = {
-          ...resDoc,
-          status,
-          paymentStatus: nextPayStatus
-        };
-        const fDoc = franchises.find(f => f.id === resDoc.franchiseId) || myFranchiseDoc;
-        triggerReservationNotifications(updatedResDoc, fDoc);
-      } catch (notifErr) {
-        console.error("Failed to trigger reservation status update notification: ", notifErr);
-      }
-    } catch(err) {
-      console.error(err);
-    }
-  };
-
-  const renderBadge = (status) => {
-    switch(status) {
-      case 'pending': return <span className="badge badge-warning">Pending Review</span>;
-      case 'confirmed': return <span className="badge badge-primary">Confirmed</span>;
-      case 'seated': return <span className="badge badge-success">Seated</span>;
-      default: return <span className="badge badge-error">{status}</span>;
-    }
-  }
-
-  const toggleAutoAccept = async () => {
-    if (!myFranchiseDoc) return;
-    try {
-      await updateDoc(doc(db, 'franchises', myFranchiseDoc.id), {
-        autoAcceptReservations: !myFranchiseDoc.autoAcceptReservations
-      });
-    } catch(err) {
-      console.error(err);
-    }
-  };
-
-  return (
-    <div className="animate-fade-in">
-      <div className="dashboard-header" style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-        <h1 className="dashboard-title">Reservation Requests</h1>
-        {myFranchiseDoc && (
-          <div style={{display: 'flex', alignItems: 'center', gap: '0.5rem'}}>
-            <span style={{fontWeight: 600, color: 'var(--color-text-muted)'}}>Auto-Accept Reservations:</span>
-            <button onClick={toggleAutoAccept} className={`btn ${myFranchiseDoc.autoAcceptReservations ? 'btn-primary' : 'btn-outline'}`} style={{padding: '0.4rem 1rem'}}>
-              {myFranchiseDoc.autoAcceptReservations ? 'ON' : 'OFF'}
-            </button>
-          </div>
-        )}
-      </div>
-
-      <div className="data-table-container relative">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Ref</th>
-              <th>Customer</th>
-              <th>Date & Time</th>
-              <th>Party</th>
-              <th>Table</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {reservations.map(r => {
-              const returning = returningIds.has(r.userId);
-              return (
-                <tr key={r.id} style={{background: r.status === 'pending' ? 'rgba(230,119,0,0.03)' : 'transparent'}}>
-                  <td style={{fontFamily: 'monospace', fontWeight: 'bold'}}>{r.bookingRef}</td>
-                  <td>
-                    <div style={{fontWeight: 600, display:'flex', alignItems:'center', gap:'0.25rem'}}>
-                      {r.name}
-                      {returning && <Star size={14} color="var(--color-secondary)" fill="var(--color-secondary)" title="Returning Customer"/>}
-                    </div>
-                    {userFranchiseId === 'all' && <div style={{fontSize: '0.75rem', color: 'var(--color-primary)'}}>📍 {franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>}
-                    <div style={{fontSize: '0.8rem', color: 'var(--color-text-muted)'}}>{r.email}</div>
-                  </td>
-                  <td>
-                    <div>{r.date}</div>
-                    <strong style={{color: 'var(--color-primary)'}}>{r.time}</strong>
-                  </td>
-                  <td>{r.partySize} Guests</td>
-                  <td>
-                    {r.table ? <strong>T-{r.table}</strong> : <span style={{color:'var(--color-text-muted)'}}>--</span>}
-                  </td>
-                  <td>{renderBadge(r.status)}</td>
-                  <td style={{display: 'flex', gap: '0.5rem'}}>
-                    {r.status === 'pending' && (
-                      <>
-                        <button className="action-btn action-seat" style={{background:'var(--color-primary)'}} onClick={()=>initiateAccept(r)}>Accept & Assign</button>
-                        <button className="action-btn action-cancel" onClick={()=>updateStatus(r.id, 'declined')}>Decline</button>
-                      </>
-                    )}
-                    {r.status === 'confirmed' && (
-                      <>
-                        <button className="action-btn action-seat" onClick={()=>updateStatus(r.id, 'seated')}>Seat</button>
-                        <button className="action-btn action-cancel" onClick={()=>updateStatus(r.id, 'no-show')}>No Show</button>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
-            {reservations.length === 0 && <tr><td colSpan="7" style={{textAlign: 'center', color: 'var(--color-text-muted)'}}>No requests found.</td></tr>}
-          </tbody>
-        </table>
-      </div>
-
-      {acceptTarget && (
-        <div style={{
-          position:'fixed', top:0, left:0, right:0, bottom:0, background:'rgba(0,0,0,0.5)', 
-          display:'flex', alignItems:'center', justifyContent:'center', zIndex: 999
-        }}>
-          <div className="booking-card animate-fade-in" style={{width: 400, padding: '2rem'}}>
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1rem' }}>Assign Table</h3>
-            <p style={{marginBottom:'1rem', color:'var(--color-text-muted)', fontSize:'0.9rem'}}>
-              You are accepting the reservation for <strong>{acceptTarget.name}</strong> ({acceptTarget.partySize} Guests) at {acceptTarget.time}. Please assign an available table to block capacity.
-            </p>
-            <div className="form-group">
-              <label className="form-label">Table Number/Zone</label>
-              <input type="text" autoFocus className="form-control" placeholder="e.g. 12, P1, VIP" value={tableAssigned} onChange={e=>setTableAssigned(e.target.value)} />
-            </div>
-            <div style={{display:'flex', gap:'1rem', justifyContent:'flex-end'}}>
-              <button className="btn btn-outline" onClick={()=>setAcceptTarget(null)}>Cancel</button>
-              <button className="btn btn-primary" onClick={confirmAccept}>Confirm & Block Slot</button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
+  return <ReservationWorkspace userFranchiseId={userFranchiseId} />;
 }
 
 function SlotsTab({ userFranchiseId }) {
   const [slots, setSlots] = useState([]);
+  const [reservations, setReservations] = useState([]);
   const [franchises, setFranchises] = useState([]);
-  const [newSlot, setNewSlot] = useState({ date: new Date().toISOString().split('T')[0], startTime: '09:00', endTime: '18:00', capacities: {}, franchiseId: '' });
-  const [activeBrackets, setActiveBrackets] = useState([]);
-
-  // Date filters & recurring slot generator states
-  const [dateMode, setDateMode] = useState('single'); // 'single', 'multiple', 'pattern'
-  const [multipleDates, setMultipleDates] = useState([]);
-  const [tempDateInput, setTempDateInput] = useState('');
-  const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
-  const [endDate, setEndDate] = useState(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]);
-  const [selectedPattern, setSelectedPattern] = useState('weekends'); // 'weekends', 'saturdays', 'sundays', 'weekdays', 'all'
+  const [selectedBranchId, setSelectedBranchId] = useState(
+    userFranchiseId === 'all' ? '' : userFranchiseId
+  );
+  const [studioMode, setStudioMode] = useState('schedule'); // 'schedule' | 'floorplan'
 
   useEffect(() => {
-    if (userFranchiseId === 'all') {
-      const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
-        setFranchises(snap.docs.map(d => ({id: d.id, ...d.data()})));
-      });
-    }
+    const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      setFranchises(list);
+      if (userFranchiseId === 'all' && !selectedBranchId && list.length > 0) {
+        const firstNonHq = list.find(f => f.id !== 'hq') || list[0];
+        setSelectedBranchId(firstNonHq.id);
+      }
+    });
 
-    const q = query(collection(db, 'slots'));
-    const unsub = onSnapshot(q, (snap) => {
+    const unsubSlots = onSnapshot(collection(db, 'slots'), snap => {
       const arr = [];
-      snap.forEach(doc => {
-        const d = { id: doc.id, ...doc.data() };
-        if (userFranchiseId !== 'all' && d.franchiseId !== userFranchiseId) return;
-        arr.push(d);
-      });
-      // Sort locally: date then time
-      arr.sort((a,b) => {
-        if(a.date !== b.date) return a.date > b.date ? 1 : -1;
-        return a.time > b.time ? 1 : -1;
+      snap.forEach(docSnap => {
+        arr.push({ id: docSnap.id, ...docSnap.data() });
       });
       setSlots(arr);
     });
-    return () => unsub();
-  }, []);
 
-  useEffect(() => {
-    const targetFid = userFranchiseId === 'all' ? newSlot.franchiseId : userFranchiseId;
-    if (!targetFid) {
-       setActiveBrackets([]);
-       return;
-    }
-    const unsub = onSnapshot(doc(db, 'franchises', targetFid), docSnap => {
-       if (docSnap.exists()) {
-          const brackets = docSnap.data().partyBrackets || [];
-          setActiveBrackets(brackets);
-          const initCap = {};
-          brackets.forEach(b => initCap[b.id] = newSlot.capacities[b.id] || 5);
-          setNewSlot(prev => ({...prev, capacities: initCap}));
-       }
+    const unsubRes = onSnapshot(collection(db, 'reservations'), snap => {
+      const arr = [];
+      snap.forEach(docSnap => {
+        arr.push({ id: docSnap.id, ...docSnap.data() });
+      });
+      setReservations(arr);
     });
-    return () => unsub();
-  }, [newSlot.franchiseId, userFranchiseId]);
 
-  const handleBulkAdd = async (e) => {
-    e.preventDefault();
-    if (!newSlot.startTime || !newSlot.endTime) return alert("Fill all fields");
-    if (userFranchiseId === 'all' && !newSlot.franchiseId) return alert("Select a target branch for these slots!");
+    return () => {
+      unsubF();
+      unsubSlots();
+      unsubRes();
+    };
+  }, [userFranchiseId]);
 
-    let resolvedDates = [];
-    if (dateMode === 'single') {
-      if (!newSlot.date) return alert("Please select a date");
-      resolvedDates.push(newSlot.date);
-    } else if (dateMode === 'multiple') {
-      if (multipleDates.length === 0) return alert("Please add at least one date");
-      resolvedDates.push(...multipleDates);
-    } else if (dateMode === 'pattern') {
-      if (!startDate || !endDate) return alert("Please select start and end dates");
-      
-      const curr = new Date(startDate + 'T00:00:00');
-      const end = new Date(endDate + 'T00:00:00');
-      if (curr > end) return alert("Start Date must be before End Date");
-      
-      while (curr <= end) {
-        const day = curr.getDay(); // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
-        let matches = false;
-        if (selectedPattern === 'weekends' && (day === 0 || day === 6)) matches = true;
-        else if (selectedPattern === 'saturdays' && day === 6) matches = true;
-        else if (selectedPattern === 'sundays' && day === 0) matches = true;
-        else if (selectedPattern === 'weekdays' && day >= 1 && day <= 5) matches = true;
-        else if (selectedPattern === 'all') matches = true;
-
-        if (matches) {
-          const yyyy = curr.getFullYear();
-          const mm = String(curr.getMonth() + 1).padStart(2, '0');
-          const dd = String(curr.getDate()).padStart(2, '0');
-          resolvedDates.push(`${yyyy}-${mm}-${dd}`);
-        }
-        curr.setDate(curr.getDate() + 1);
-      }
-      
-      if (resolvedDates.length === 0) {
-        return alert("No dates matched the pattern within the selected range!");
-      }
-    }
-
-    const [startH, startM] = newSlot.startTime.split(':').map(Number);
-    const [endH, endM] = newSlot.endTime.split(':').map(Number);
-    let currentMins = startH * 60 + startM;
-    const finalMins = endH * 60 + endM;
-
-    if (currentMins >= finalMins) return alert("End time must be after Start time");
-
-    const timeSlots = [];
-    while (currentMins < finalMins) {
-      const h = Math.floor(currentMins / 60).toString().padStart(2, '0');
-      const m = (currentMins % 60).toString().padStart(2, '0');
-      timeSlots.push(`${h}:${m}`);
-      currentMins += 90;
-    }
-
-    try {
-      const batchList = [];
-      const branchId = userFranchiseId === 'all' ? newSlot.franchiseId : userFranchiseId;
-      const processedCaps = {};
-      for(const bId in newSlot.capacities) {
-        processedCaps[bId] = parseInt(newSlot.capacities[bId] || 0);
-      }
-
-      for (const d of resolvedDates) {
-        for (const t of timeSlots) {
-          batchList.push({
-            date: d,
-            time: t,
-            capacities: processedCaps,
-            franchiseId: branchId
-          });
-        }
-      }
-
-      if (batchList.length > 300) {
-        if (!confirm(`You are about to generate ${batchList.length} slots across ${resolvedDates.length} days. Proceed?`)) {
-          return;
-        }
-      }
-
-      // Safe chunked batch writes
-      const batchLimit = 500;
-      let batch = writeBatch(db);
-      let count = 0;
-      
-      for (const slotData of batchList) {
-        const ref = doc(collection(db, 'slots'));
-        batch.set(ref, slotData);
-        count++;
-        if (count === batchLimit) {
-          await batch.commit();
-          batch = writeBatch(db);
-          count = 0;
-        }
-      }
-      if (count > 0) {
-        await batch.commit();
-      }
-
-      alert(`Successfully generated ${batchList.length} slots across ${resolvedDates.length} days!`);
-      if (dateMode === 'multiple') setMultipleDates([]);
-
-    } catch (err) {
-      console.error(err);
-      alert('Error saving bulk slots: ' + err.message);
-    }
-  };
-
-  const removeSlot = async (id) => {
-    try {
-      await deleteDoc(doc(db, 'slots', id));
-    } catch(err) {
-      console.error(err);
-    }
-  };
+  const activeBranchId = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
+  const activeFranchiseDoc = franchises.find(f => f.id === activeBranchId) || null;
+  const branchSlots = slots.filter(s => s.franchiseId === activeBranchId);
+  const branchReservations = reservations.filter(r => r.franchiseId === activeBranchId);
 
   return (
-    <div className="animate-fade-in">
-      <div className="dashboard-header">
-        <h1 className="dashboard-title">Slot Capacity Configuration</h1>
-        <div style={{color: 'var(--color-text-muted)'}}>Manage Table Availabilities</div>
-      </div>
-      
-      <div className="add-panel" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', padding: '1.25rem', background: 'var(--color-surface)', borderRadius: '12px', border: '1px solid var(--color-border)', marginBottom: '2rem' }}>
-        <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.75rem' }}>
-          <button type="button" className={`btn ${dateMode === 'single' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.4rem 1rem', fontSize: '0.85rem' }} onClick={() => setDateMode('single')}>Single Date</button>
-          <button type="button" className={`btn ${dateMode === 'multiple' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.4rem 1rem', fontSize: '0.85rem' }} onClick={() => setDateMode('multiple')}>Multiple Dates</button>
-          <button type="button" className={`btn ${dateMode === 'pattern' ? 'btn-primary' : 'btn-outline'}`} style={{ padding: '0.4rem 1rem', fontSize: '0.85rem' }} onClick={() => setDateMode('pattern')}>Date Range & Pattern</button>
+    <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <div className="dashboard-header" style={{ marginBottom: '0.25rem' }}>
+        <div>
+          <h1 className="dashboard-title" style={{ marginBottom: '0.2rem' }}>Table & Timing Studio</h1>
+          <div style={{ fontSize: '0.84rem', color: 'var(--color-text-muted)' }}>
+            Configure daily time shifts on the calendar or design your dining room floor plan.
+          </div>
         </div>
 
-        <form onSubmit={handleBulkAdd} style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'end', width: '100%' }}>
-          {dateMode === 'single' && (
-            <div className="form-group" style={{ margin: 0, minWidth: '150px' }}>
-              <label className="form-label">Date</label>
-              <input type="date" required className="form-control" value={newSlot.date} onChange={e=>setNewSlot({...newSlot, date:e.target.value})} />
-            </div>
-          )}
-
-          {dateMode === 'multiple' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: '220px' }}>
-              <label className="form-label" style={{ margin: 0 }}>Select & Add Dates</label>
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <input type="date" className="form-control" value={tempDateInput} onChange={e => setTempDateInput(e.target.value)} />
-                <button type="button" className="btn btn-outline" style={{ whiteSpace: 'nowrap' }} onClick={() => {
-                  if (tempDateInput && !multipleDates.includes(tempDateInput)) {
-                    setMultipleDates([...multipleDates, tempDateInput].sort());
-                    setTempDateInput('');
-                  }
-                }}>+ Add</button>
-              </div>
-              {multipleDates.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem', marginTop: '0.5rem', maxWidth: '300px', maxHeight: '100px', overflowY: 'auto' }}>
-                  {multipleDates.map(d => (
-                    <span key={d} className="badge badge-primary" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}>
-                      {d}
-                      <span style={{ cursor: 'pointer', fontWeight: 'bold' }} onClick={() => setMultipleDates(multipleDates.filter(x => x !== d))}>×</span>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {dateMode === 'pattern' && (
-            <>
-              <div className="form-group" style={{ margin: 0, minWidth: '130px' }}>
-                <label className="form-label">Start Date</label>
-                <input type="date" required className="form-control" value={startDate} onChange={e=>setStartDate(e.target.value)} />
-              </div>
-              <div className="form-group" style={{ margin: 0, minWidth: '130px' }}>
-                <label className="form-label">End Date</label>
-                <input type="date" required className="form-control" value={endDate} onChange={e=>setEndDate(e.target.value)} />
-              </div>
-              <div className="form-group" style={{ margin: 0, minWidth: '180px' }}>
-                <label className="form-label">Recurrence Pattern</label>
-                <select className="form-control" value={selectedPattern} onChange={e=>setSelectedPattern(e.target.value)}>
-                  <option value="weekends">Every Weekend (Sat & Sun)</option>
-                  <option value="saturdays">Saturdays Only</option>
-                  <option value="sundays">Sundays Only</option>
-                  <option value="weekdays">Weekdays (Mon - Fri)</option>
-                  <option value="all">Every Day</option>
-                </select>
-              </div>
-            </>
-          )}
-
-          <div className="form-group" style={{margin: 0, minWidth: '100px'}}>
-            <label className="form-label">Start Time</label>
-            <input type="time" required className="form-control" value={newSlot.startTime} onChange={e=>setNewSlot({...newSlot, startTime:e.target.value})} />
-          </div>
-          <div className="form-group" style={{margin: 0, minWidth: '100px'}}>
-            <label className="form-label">End Time</label>
-            <input type="time" required className="form-control" value={newSlot.endTime} onChange={e=>setNewSlot({...newSlot, endTime:e.target.value})} />
-          </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
           {userFranchiseId === 'all' && (
-            <div className="form-group" style={{margin: 0, minWidth: '130px'}}>
-              <label className="form-label">Branch Assign</label>
-              <select className="form-control" value={newSlot.franchiseId} onChange={e=>setNewSlot({...newSlot, franchiseId: e.target.value})}>
-                <option value="">Select Branch...</option>
-                {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-              </select>
-            </div>
+            <select
+              className="form-control"
+              style={{ width: 'auto', padding: '0.42rem 0.75rem', fontSize: '0.85rem' }}
+              value={selectedBranchId}
+              onChange={e => setSelectedBranchId(e.target.value)}
+            >
+              {franchises.filter(f => f.id !== 'hq').map(f => (
+                <option key={f.id} value={f.id}>{f.name}</option>
+              ))}
+            </select>
           )}
-          {activeBrackets.length > 0 ? activeBrackets.map(b => (
-            <div className="form-group" style={{margin: 0, minWidth: '80px'}} key={b.id}>
-              <label className="form-label">{b.name} Cap</label>
-              <input type="number" min="0" required className="form-control" value={newSlot.capacities[b.id] || ''} onChange={e => setNewSlot(s => ({...s, capacities: {...s.capacities, [b.id]: e.target.value}}))} />
-            </div>
-          )) : (
-            <div style={{color: 'var(--color-warning)', paddingBottom: '0.5rem', fontSize: '0.85rem'}}>Select branch with active brackets.</div>
-          )}
-          <button type="submit" className="btn btn-primary" style={{height: 'fit-content', whiteSpace: 'nowrap'}}>Generate Slots</button>
-        </form>
+
+          {/* Segmented Apple-style Switcher */}
+          <div style={{ display: 'inline-flex', padding: '3px', borderRadius: '10px', background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
+            <button
+              type="button"
+              onClick={() => setStudioMode('schedule')}
+              className={`btn ${studioMode === 'schedule' ? 'btn-primary' : ''}`}
+              style={{
+                padding: '0.38rem 0.85rem',
+                fontSize: '0.82rem',
+                background: studioMode === 'schedule' ? 'var(--color-primary)' : 'transparent',
+                color: studioMode === 'schedule' ? 'white' : 'var(--color-text-muted)'
+              }}
+            >
+              <CalendarDays size={15} /> Timing Calendar
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudioMode('floorplan')}
+              className={`btn ${studioMode === 'floorplan' ? 'btn-primary' : ''}`}
+              style={{
+                padding: '0.38rem 0.85rem',
+                fontSize: '0.82rem',
+                background: studioMode === 'floorplan' ? 'var(--color-primary)' : 'transparent',
+                color: studioMode === 'floorplan' ? 'white' : 'var(--color-text-muted)'
+              }}
+            >
+              <MapIcon size={15} /> Floor Plan Builder
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div className="data-table-container">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Time</th>
-              {userFranchiseId === 'all' && <th>Branch</th>}
-              <th>Capacity Allocations</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {slots.map(s => {
-               const bName = franchises.find(f => f.id === s.franchiseId)?.name || s.franchiseId;
-               return (
-                 <tr key={s.id}>
-                   <td><strong>{s.date}</strong></td>
-                   <td>{s.time}</td>
-                   {userFranchiseId === 'all' && <td>{bName}</td>}
-                   <td>
-                     {s.capacities && Object.entries(s.capacities).map(([k,v]) => {
-                        const bracketName = activeBrackets.find(b => b.id === k)?.name || k.split('_')[1] || 'Group';
-                        return <div key={k}>{bracketName}: <strong>{v}</strong> Tables</div>
-                     })}
-                     {s.capSmall !== undefined && <div>Small: <strong>{s.capSmall}</strong> Tables</div>}
-                     {s.capLarge !== undefined && <div>Large: <strong>{s.capLarge}</strong> Tables</div>}
-                   </td>
-                   <td>
-                     <button className="action-btn action-cancel" onClick={()=>removeSlot(s.id)}>Remove</button>
-                   </td>
-                 </tr>
-               )
-             })}
-            {slots.length === 0 && <tr><td colSpan="6" style={{textAlign: 'center', color: 'var(--color-text-muted)'}}>No slots generated. Customers will have no booking options.</td></tr>}
-          </tbody>
-        </table>
-      </div>
+      {!activeBranchId ? (
+        <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--color-text-muted)', background: 'var(--color-surface)', borderRadius: '14px', border: '1px solid var(--color-border)' }}>
+          Please select a franchise branch to configure timing and floor plans.
+        </div>
+      ) : studioMode === 'schedule' ? (
+        <ScheduleStudio
+          branchId={activeBranchId}
+          franchiseDoc={activeFranchiseDoc}
+          slots={branchSlots}
+          reservations={branchReservations}
+        />
+      ) : (
+        <FloorPlanBuilder
+          branchId={activeBranchId}
+          franchiseDoc={activeFranchiseDoc}
+        />
+      )}
     </div>
   );
 }
@@ -4014,15 +3559,15 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
       )}
 
       {/* Accept / Assign Table Modal */}
-      {acceptTarget && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(8px)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
-          <div className="glass-panel" style={{ width: '100%', maxWidth: '420px', padding: '2rem', background: 'var(--color-surface)' }}>
-            <h3 style={{ fontSize: '1.3rem', fontWeight: 700, marginBottom: '1rem', color: 'var(--color-text)' }}>
-              Confirm & Charge Ramadan Reservation
-            </h3>
-            <p style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem', marginBottom: '1.25rem' }}>
-              Assign a table for <strong>{acceptTarget.name}</strong> ({acceptTarget.partySize} guests).
-            </p>
+      <AdminModal
+        open={Boolean(acceptTarget)}
+        onClose={() => setAcceptTarget(null)}
+        title="Confirm & Charge Ramadan Reservation"
+        subtitle={acceptTarget ? `Assign a table for ${acceptTarget.name} (${acceptTarget.partySize} guests)` : ''}
+        maxWidth="430px"
+      >
+        {acceptTarget && (
+          <div>
             <div className="form-group">
               <label className="form-label">Table Number / Section</label>
               <input type="text" required className="form-control" placeholder="e.g. Table R-12" value={tableAssigned} onChange={e => setTableAssigned(e.target.value)} autoFocus />
@@ -4040,8 +3585,8 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AdminModal>
     </div>
   );
 }
