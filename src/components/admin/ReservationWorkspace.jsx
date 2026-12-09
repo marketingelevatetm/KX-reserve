@@ -738,7 +738,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                 padding: '0.34rem 0.8rem',
                 borderRadius: '999px',
                 border: otherDatesStats.pendingOther > 0 ? '1px solid rgba(255, 149, 0, 0.5)' : '1px solid var(--color-border)',
-                background: otherDatesStats.pendingOther > 0 ? 'rgba(255, 149, 0, 0.14)' : 'rgba(255,255,255,0.04)',
+                background: otherDatesStats.pendingOther > 0 ? 'rgba(255, 149, 0, 0.14)' : 'var(--subtle-bg)',
                 color: otherDatesStats.pendingOther > 0 ? '#ff9500' : 'var(--color-text-muted)',
                 fontSize: '0.78rem',
                 fontWeight: 700,
@@ -895,7 +895,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                       {r.name}
                       {returning && <Star size={12} color="#ff9500" fill="#ff9500" />}
                     </div>
-                    <span style={{ fontSize: '0.74rem', fontWeight: 700, background: 'rgba(255,255,255,0.07)', padding: '0.12rem 0.42rem', borderRadius: '6px', whiteSpace: 'nowrap' }}>
+                    <span style={{ fontSize: '0.74rem', fontWeight: 700, background: 'var(--subtle-bg)', padding: '0.12rem 0.42rem', borderRadius: '6px', whiteSpace: 'nowrap' }}>
                       <Users size={11} style={{ marginRight: '2px', verticalAlign: '-1px' }} />{r.partySize}
                     </span>
                   </div>
@@ -1001,7 +1001,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
 
               <div style={{ display: 'flex', gap: '0.65rem', fontSize: '0.74rem', color: 'var(--color-text-muted)' }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                  <span style={{ width: 9, height: 9, borderRadius: 3, border: '1.5px solid rgba(255,255,255,0.4)' }} /> Free
+                  <span style={{ width: 9, height: 9, borderRadius: 3, border: '1.5px solid var(--subtle-border)' }} /> Free
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                   <span style={{ width: 9, height: 9, borderRadius: 3, background: 'rgba(255, 65, 6, 0.7)' }} /> Reserved
@@ -1016,7 +1016,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
             </div>
           </div>
 
-          <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', background: 'rgba(255,255,255,0.03)', padding: '0.45rem 0.75rem', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', background: 'var(--subtle-card-bg)', padding: '0.45rem 0.75rem', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <AlertCircle size={14} color="var(--color-primary)" />
             Click any table to see all bookings & time blocks on it. When dragging/selecting a ticket, only overlapping 90-minute windows lock a table.
           </div>
@@ -1128,7 +1128,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                   border = isCombined ? '2.5px solid #f59e0b' : isSeated ? '2px solid #34c759' : '2px solid var(--color-primary)';
                 } else {
                   bg = 'var(--glass-bg)';
-                  border = '1.5px solid rgba(255,255,255,0.22)';
+                  border = '1.5px solid var(--subtle-border)';
                 }
               }
 
@@ -1294,7 +1294,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                           <button className="action-btn action-seat" onClick={() => updateStatus(r, 'seated')}>
                             Seat
                           </button>
-                          <button className="action-btn" style={{ background: 'rgba(255,255,255,0.08)', color: 'var(--color-text)' }} onClick={() => openAssignModal(r)}>
+                          <button className="action-btn" style={{ background: 'var(--subtle-bg)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }} onClick={() => openAssignModal(r)}>
                             Table
                           </button>
                           <button className="action-btn action-cancel" onClick={() => updateStatus(r, 'no-show')}>
@@ -1415,7 +1415,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                   background: isSelected
                     ? 'rgba(255, 65, 6, 0.14)'
                     : info?.total > 0
-                    ? 'rgba(255,255,255,0.03)'
+                    ? 'var(--subtle-card-bg)'
                     : 'transparent',
                   cursor: 'pointer',
                   display: 'flex',
@@ -1436,7 +1436,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
 
                 {info?.total > 0 ? (
                   <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                    <span style={{ fontSize: '0.66rem', fontWeight: 700, color: 'var(--color-text)', background: 'rgba(255,255,255,0.08)', padding: '1px 5px', borderRadius: '5px', textAlign: 'center' }}>
+                    <span style={{ fontSize: '0.66rem', fontWeight: 700, color: 'var(--color-text)', background: 'var(--subtle-bg)', padding: '1px 5px', borderRadius: '5px', textAlign: 'center' }}>
                       {info.total} res
                     </span>
                     {info.pending > 0 && (
@@ -1704,7 +1704,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                           <button
                             type="button"
                             className="action-btn"
-                            style={{ background: 'rgba(255,255,255,0.08)', color: 'var(--color-text)' }}
+                            style={{ background: 'var(--subtle-bg)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
                             onClick={() => {
                               setInspectTableModal(null);
                               openAssignModal(b);

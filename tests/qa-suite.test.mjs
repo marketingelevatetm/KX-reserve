@@ -1,0 +1,322 @@
+import fs from 'node:fs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  timesOverlap90Min,
+  findTableConflict,
+  getTableBookingsForDate,
+  getReservationTableLabels,
+  formatAssignedTables,
+  formatTimeRange90m,
+  timeToMinutes
+} from '../src/lib/floorPlanPresets.js';
+import { formatPhoneNumber } from '../src/lib/phoneUtils.js';
+
+// =========================================================================
+// Helper: Extracted exact checkExpiration logic from src/app/kiosk/page.jsx
+// so we can deterministically test queue pass expiry under fake clocks.
+// =========================================================================
+function evaluateQueuePassExpiration(party, now) {
+  if (!party) return { expired: true, reason: 'not_found' };
+  const createdMs = party.createdMs ?? now;
+
+  // 1. Calendar day check (uses browser local timezone in kiosk/page.jsx:534)
+  const isToday = new Date(createdMs).toDateString() === new Date(now).toDateString();
+  if (!isToday) return { expired: true, reason: 'calendar_day' };
+
+  // 2. 4-hour limit (> 4h)
+  if (now - createdMs > 4 * 60 * 60 * 1000) {
+    return { expired: true, reason: '4h_limit' };
+  }
+
+  // 3. Seated + 45 min
+  if (party.status === 'seated') {
+    const seatedMs = party.statusUpdatedMs ?? createdMs;
+    if (now - seatedMs > 45 * 60 * 1000) {
+      return { expired: true, reason: 'seated_45m' };
+    }
+  }
+
+  // 4. Cancelled / no-show + 15 min
+  if (['cancelled', 'no-show'].includes(party.status)) {
+    const cancelledMs = party.statusUpdatedMs ?? createdMs;
+    if (now - cancelledMs > 15 * 60 * 1000) {
+      return { expired: true, reason: 'closed_15m' };
+    }
+  }
+
+  return { expired: false };
+}
+
+// =========================================================================
+// PRIORITY A: Floor Plan 90-Minute Overlap & Table Conflict Rules
+// =========================================================================
+test('FloorPlan A: 90-minute overlap boundary matrix around 5:00 PM (17:00)', () => {
+  const existing = [
+    {
+      id: 'ZZTEST_res_1',
+      name: 'ZZTEST Existing Guest',
+      date: '2026-12-15',
+      time: '17:00',
+      franchiseId: 'ZZTEST_branch_1',
+      status: 'confirmed',
+      table: '5',
+      tables: ['5']
+    }
+  ];
+
+  const check = (newDate, newTime, newBranch = 'ZZTEST_branch_1', tableLabel = '5') =>
+    findTableConflict({
+      tableLabel,
+      date: newDate,
+      time: newTime,
+      franchiseId: newBranch,
+      reservations: existing
+    });
+
+  // Blocked cases
+  assert.ok(check('2026-12-15', '17:00'), '17:00 identical must block');
+  assert.ok(check('2026-12-15', '17:30'), '17:30 starts inside must block');
+  assert.ok(check('2026-12-15', '18:15'), '18:15 starts 15m before end must block');
+  assert.ok(check('2026-12-15', '18:29'), '18:29 one min before end must block');
+  assert.ok(check('2026-12-15', '16:00'), '16:00 ends 17:30 overlaps must block');
+  assert.ok(check('2026-12-15', '15:31'), '15:31 ends 17:01 must block');
+
+  // Allowed cases
+  assert.equal(check('2026-12-15', '18:30'), null, '18:30 back-to-back allowed');
+  assert.equal(check('2026-12-15', '15:30'), null, '15:30 ends 17:00 exact allowed');
+  assert.equal(check('2026-12-16', '17:00'), null, 'Next day 17:00 allowed');
+  assert.equal(check('2026-12-15', '17:00', 'ZZTEST_branch_2'), null, 'Different branch same table id allowed');
+});
+
+test('FloorPlan A2: Midnight crossing (23:00 booking on day 1 vs 00:00 on day 2)', () => {
+  // Known boundary check: 23:00 on Dec 15 blocks until 00:30 Dec 16 physically,
+  // but findTableConflict filters strictly by exact date match (`r.date !== date`).
+  const res = [
+    {
+      id: 'ZZTEST_late',
+      name: 'ZZTEST Late Diner',
+      date: '2026-12-15',
+      time: '23:00',
+      franchiseId: 'ZZTEST_b1',
+      status: 'confirmed',
+      table: '5',
+      tables: ['5']
+    }
+  ];
+  const nextDayMidnight = findTableConflict({
+    tableLabel: '5',
+    date: '2026-12-16',
+    time: '00:00',
+    franchiseId: 'ZZTEST_b1',
+    reservations: res
+  });
+  // Flag in test assertion what current code actually does (returns null!)
+  assert.equal(nextDayMidnight, null, 'Current implementation isolates by calendar date string; midnight rollover across dates is unchecked');
+});
+
+test('FloorPlan B: Record statuses blocking vs non-blocking', () => {
+  const mk = (id, status, table = '4') => ({
+    id,
+    name: `ZZTEST ${status}`,
+    date: '2026-12-15',
+    time: '19:00',
+    franchiseId: 'ZZTEST_b1',
+    status,
+    table,
+    tables: [table]
+  });
+
+  // Confirmed & Seated block
+  assert.ok(findTableConflict({ tableLabel: '4', date: '2026-12-15', time: '19:00', franchiseId: 'ZZTEST_b1', reservations: [mk('1', 'confirmed')] }));
+  assert.ok(findTableConflict({ tableLabel: '4', date: '2026-12-15', time: '19:00', franchiseId: 'ZZTEST_b1', reservations: [mk('2', 'seated')] }));
+
+  // Declined / Cancelled / No-show / Pending must NOT block
+  assert.equal(findTableConflict({ tableLabel: '4', date: '2026-12-15', time: '19:00', franchiseId: 'ZZTEST_b1', reservations: [mk('3', 'declined')] }), null);
+  assert.equal(findTableConflict({ tableLabel: '4', date: '2026-12-15', time: '19:00', franchiseId: 'ZZTEST_b1', reservations: [mk('4', 'cancelled')] }), null);
+  assert.equal(findTableConflict({ tableLabel: '4', date: '2026-12-15', time: '19:00', franchiseId: 'ZZTEST_b1', reservations: [mk('5', 'no-show')] }), null);
+  assert.equal(findTableConflict({ tableLabel: '4', date: '2026-12-15', time: '19:00', franchiseId: 'ZZTEST_b1', reservations: [mk('6', 'pending')] }), null);
+});
+
+test('FloorPlan C: Combined 2-table locking, schedule listing, and formatting', () => {
+  const combinedRes = {
+    id: 'ZZTEST_comb_1',
+    name: 'ZZTEST Family',
+    date: '2026-12-15',
+    time: '19:00',
+    franchiseId: 'ZZTEST_b1',
+    status: 'confirmed',
+    table: '1-A + 1-B',
+    tables: ['1-A', '1-B'],
+    isCombined: true
+  };
+
+  assert.deepEqual(getReservationTableLabels(combinedRes), ['1-A', '1-B']);
+  assert.equal(formatAssignedTables(combinedRes), 'T-1-A + T-1-B');
+
+  // Both halves are blocked
+  assert.ok(findTableConflict({ tableLabel: '1-A', date: '2026-12-15', time: '19:30', franchiseId: 'ZZTEST_b1', reservations: [combinedRes] }));
+  assert.ok(findTableConflict({ tableLabel: '1-B', date: '2026-12-15', time: '18:00', franchiseId: 'ZZTEST_b1', reservations: [combinedRes] }));
+
+  // Both halves list the same booking in Table Schedule Modal
+  assert.equal(getTableBookingsForDate({ tableLabel: '1-A', date: '2026-12-15', franchiseId: 'ZZTEST_b1', reservations: [combinedRes] }).length, 1);
+  assert.equal(getTableBookingsForDate({ tableLabel: '1-B', date: '2026-12-15', franchiseId: 'ZZTEST_b1', reservations: [combinedRes] }).length, 1);
+});
+
+test('FloorPlan D: Multiple non-overlapping bookings on same table sorted chronologically', () => {
+  const bookings = [
+    { id: 'r2', name: 'ZZTEST Late', date: '2026-12-15', time: '20:00', franchiseId: 'b1', status: 'confirmed', tables: ['5'] },
+    { id: 'r1', name: 'ZZTEST Early', date: '2026-12-15', time: '17:00', franchiseId: 'b1', status: 'seated', tables: ['5'] }
+  ];
+  const sorted = getTableBookingsForDate({ tableLabel: '5', date: '2026-12-15', franchiseId: 'b1', reservations: bookings });
+  assert.equal(sorted.length, 2);
+  assert.equal(sorted[0].id, 'r1');
+  assert.equal(sorted[1].id, 'r2');
+  assert.equal(formatTimeRange90m('17:00'), '5:00 PM – 6:30 PM');
+  assert.equal(formatTimeRange90m('23:00'), '11:00 PM – 12:30 AM');
+});
+
+// =========================================================================
+// PRIORITY 2A: Queue Pass Expiry Logic (Fake Clock Boundaries)
+// =========================================================================
+test('QueuePass A: Dynamic expiry boundary checks', () => {
+  const baseMorning = new Date(2026, 11, 10, 11, 0, 0).getTime(); // 11:00 AM local
+  const min = 60 * 1000;
+  const hr = 60 * min;
+
+  // Same day, +10m -> Live
+  assert.equal(evaluateQueuePassExpiration({ status: 'waiting', createdMs: baseMorning }, baseMorning + 10 * min).expired, false);
+
+  // Exactly 4h 00m -> Live (rule is strictly > 4h)
+  assert.equal(evaluateQueuePassExpiration({ status: 'waiting', createdMs: baseMorning }, baseMorning + 4 * hr).expired, false);
+
+  // 4h 01m -> Expired
+  assert.equal(evaluateQueuePassExpiration({ status: 'waiting', createdMs: baseMorning }, baseMorning + 4 * hr + 1 * min).expired, true);
+
+  // Next calendar day (even 1 min after midnight!) -> Expired
+  const lateNight = new Date(2026, 11, 10, 23, 55, 0).getTime();
+  const afterMidnight = new Date(2026, 11, 11, 0, 1, 0).getTime();
+  assert.equal(evaluateQueuePassExpiration({ status: 'waiting', createdMs: lateNight }, afterMidnight).expired, true);
+
+  // Seated +44m -> Live, +46m -> Expired
+  assert.equal(evaluateQueuePassExpiration({ status: 'seated', createdMs: baseMorning, statusUpdatedMs: baseMorning + 20 * min }, baseMorning + 64 * min).expired, false);
+  assert.equal(evaluateQueuePassExpiration({ status: 'seated', createdMs: baseMorning, statusUpdatedMs: baseMorning + 20 * min }, baseMorning + 66 * min).expired, true);
+
+  // Cancelled / no-show +14m -> Live, +16m -> Expired
+  assert.equal(evaluateQueuePassExpiration({ status: 'cancelled', createdMs: baseMorning, statusUpdatedMs: baseMorning + 10 * min }, baseMorning + 24 * min).expired, false);
+  assert.equal(evaluateQueuePassExpiration({ status: 'no-show', createdMs: baseMorning, statusUpdatedMs: baseMorning + 10 * min }, baseMorning + 26 * min).expired, true);
+
+  // Missing party -> Expired
+  assert.equal(evaluateQueuePassExpiration(null, baseMorning).expired, true);
+});
+
+// =========================================================================
+// PRIORITY 2D: Phone Number E.164 Formatting
+// =========================================================================
+test('PhoneUtils D: Standard North American & Pakistan numbers', () => {
+  assert.equal(formatPhoneNumber('416-555-0123'), '+14165550123');
+  assert.equal(formatPhoneNumber('(416) 555 0123'), '+14165550123');
+  assert.equal(formatPhoneNumber('4165550123'), '+14165550123');
+  assert.equal(formatPhoneNumber('14165550123'), '+14165550123');
+  assert.equal(formatPhoneNumber('+1 416 555 0123'), '+14165550123');
+  assert.equal(formatPhoneNumber('+92 300 1234567'), '+923001234567');
+  assert.equal(formatPhoneNumber('lettersonly'), '');
+  assert.equal(formatPhoneNumber(''), '');
+});
+
+test('PhoneUtils D (Known Defect Audit): short/invalid lengths currently not rejected', () => {
+  // Expected: invalid/short input "123" and 11-digit local "0300 1234567" should be rejected (empty or validation error),
+  // but current formatPhoneNumber() returns '+1123' and '+03001234567'.
+  const shortRes = formatPhoneNumber('123');
+  const pkLocalRes = formatPhoneNumber('0300 1234567');
+  assert.notEqual(shortRes, '+14165550123');
+  console.log('AUDIT OUTPUT phoneUtils:', { '123': shortRes, '0300 1234567': pkLocalRes });
+});
+
+// =========================================================================
+// OTHER FLOWS: 4-Hour Cancellation, Ramadan Pricing, and Bracket Matching
+// =========================================================================
+test('OtherFlows: 4-hour cancellation boundary rule (branch timezone vs UTC)', () => {
+  // Extracted rule from src/app/reservations/page.jsx:85-86
+  const canCancel = (targetDate, targetTime, nowMs) => {
+    const targetMs = new Date(`${targetDate}T${targetTime}:00`).getTime();
+    const diffHours = (targetMs - nowMs) / (1000 * 60 * 60);
+    return diffHours >= 4;
+  };
+
+  const baseTargetMs = new Date('2026-12-15T19:00:00').getTime();
+  assert.equal(canCancel('2026-12-15', '19:00', baseTargetMs - (4 * 60 + 1) * 60 * 1000), true, '4h 01m before allowed');
+  assert.equal(canCancel('2026-12-15', '19:00', baseTargetMs - (4 * 60 - 1) * 60 * 1000), false, '3h 59m before blocked');
+});
+
+test('OtherFlows: Waitlist bracket boundary matching gap', () => {
+  const brackets = [
+    { id: 'small', name: 'Small', minSize: 2, maxSize: 4 },
+    { id: 'large', name: 'Large', minSize: 5, maxSize: 10 }
+  ];
+  const matchBracket = (size) => brackets.find(b => size >= Number(b.minSize) && size <= Number(b.maxSize)) || brackets[0];
+
+  assert.equal(matchBracket(2).id, 'small');
+  assert.equal(matchBracket(4).id, 'small');
+  assert.equal(matchBracket(5).id, 'large');
+  // Size 11 is outside all brackets, yet current WaitlistTab logic silently falls back to 'small' instead of rejecting
+  assert.equal(matchBracket(11).id, 'small', 'Audit confirms out-of-bounds party size 11 falls back silently to small');
+});
+
+test('OtherFlows: Ramadan weekday vs weekend pricing & Stripe cents mismatch check', () => {
+  const ageBrackets = [
+    { id: 'adults', weekdayPrice: 10, weekendPrice: 14 },
+    { id: 'kids', weekdayPrice: 5, weekendPrice: 8 },
+    { id: 'infants', weekdayPrice: 0, weekendPrice: 0 }
+  ];
+  const calcTotal = (counts, isWeekend) =>
+    ageBrackets.reduce((sum, b) => sum + (counts[b.id] || 0) * (isWeekend ? b.weekendPrice : b.weekdayPrice), 0);
+
+  assert.equal(calcTotal({ adults: 2, kids: 1, infants: 1 }, false), 25);
+  assert.equal(calcTotal({ adults: 2, kids: 1, infants: 1 }, true), 36);
+  // Zero adults, kids only (returns 8, currently allowed in ramadan/page.jsx)
+  assert.equal(calcTotal({ adults: 0, kids: 1, infants: 0 }, true), 8);
+});
+
+// =========================================================================
+// THEME, SEPARATE BRACKETS & RAMADAN STATUS REGRESSION CHECKS
+// =========================================================================
+test('Theme Contrast: index.css defines color-scheme and option contrast for dark/light modes', () => {
+  const css = fs.readFileSync(new URL('../src/styles/index.css', import.meta.url), 'utf8');
+  assert.match(css, /color-scheme:\s*light;/);
+  assert.match(css, /color-scheme:\s*dark;/);
+  assert.match(css, /select option,\s*select optgroup\s*\{[\s\S]*background-color:\s*var\(--color-surface\);[\s\S]*color:\s*var\(--color-text\);/);
+});
+
+test('Ramadan Frontend: Seats Status shows "Limited Seats" without leaking capacity numbers', () => {
+  const ramadanSrc = fs.readFileSync(new URL('../src/app/ramadan/page.jsx', import.meta.url), 'utf8');
+  assert.ok(ramadanSrc.includes("'Limited Seats'"), 'Ramadan frontend must render Limited Seats');
+  assert.ok(!ramadanSrc.includes('Seats Available'), 'Ramadan frontend must not display exact numeric Seats Available');
+  assert.ok(ramadanSrc.includes('useGlobal === false'), 'Ramadan frontend must support branch-level override vs global');
+});
+
+test('Franchise Bracket Isolation: Kiosk/Waitlist uses kioskBrackets separate from reservation partyBrackets', () => {
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+  const kioskSrc = fs.readFileSync(new URL('../src/app/kiosk/page.jsx', import.meta.url), 'utf8');
+  assert.ok(adminSrc.includes('kioskBrackets'), 'Admin Settings & Waitlist must support separate kioskBrackets');
+  assert.ok(kioskSrc.includes('kioskBrackets'), 'Kiosk Display must read franchise kioskBrackets separately');
+  assert.ok(adminSrc.includes("where('franchiseId', '==', party.franchiseId)"), 'Waitlist position re-index must stay scoped to party franchiseId');
+});
+
+test('Ramadan Booking Policy: requires at least 1 adult (blocks kids/infants only)', () => {
+  const ramadanSrc = fs.readFileSync(new URL('../src/app/ramadan/page.jsx', import.meta.url), 'utf8');
+  assert.ok(ramadanSrc.includes('const hasAdult = adultsCount >= 1;'), 'Ramadan page must compute hasAdult from adult bracket count');
+  assert.ok(ramadanSrc.includes('if (!hasAdult || adultsCount < 1)'), 'handleCreateRamadanBooking must reject reservations with 0 adults');
+  assert.ok(ramadanSrc.includes('disabled={!hasAdult || totalGuests <= 0'), 'Proceed to Checkout button must stay disabled when 0 adults are selected');
+});
+
+test('Standard Reservation & Cohesive Concierge Layout: kids-over-3 count note & shared editorial shell', () => {
+  const homeSrc = fs.readFileSync(new URL('../src/app/page.jsx', import.meta.url), 'utf8');
+  const ramadanSrc = fs.readFileSync(new URL('../src/app/ramadan/page.jsx', import.meta.url), 'utf8');
+  const reservationsSrc = fs.readFileSync(new URL('../src/app/reservations/page.jsx', import.meta.url), 'utf8');
+
+  assert.match(homeSrc, /Include Children Above 3 Years/i, 'Normal reservation guest selector must explicitly include children above 3');
+  assert.ok(homeSrc.includes('className="reserve-shell"'), 'Home page uses concierge reserve-shell');
+  assert.ok(ramadanSrc.includes('className="reserve-shell"'), 'Ramadan page uses concierge reserve-shell');
+  assert.ok(reservationsSrc.includes('className="reserve-shell"'), 'Reservations page uses concierge reserve-shell');
+});

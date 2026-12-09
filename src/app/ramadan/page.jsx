@@ -7,7 +7,7 @@ import { collection, addDoc, serverTimestamp, query, where, getDocs, onSnapshot,
 import { triggerReservationNotifications } from '../../lib/notifications';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { onAuthStateChanged } from 'firebase/auth';
-import { Moon, Sun, Calendar, Users, CreditCard, Clock, MapPin, AlertCircle, Info, CheckCircle2, Sparkles } from 'lucide-react';
+import { Moon, Calendar, Users, CreditCard, Clock, MapPin, AlertCircle, Info, Sparkles, Check, ChevronRight, ShieldCheck } from 'lucide-react';
 import { loadStripe } from '@stripe/stripe-js';
 
 const DEFAULT_AGE_BRACKETS = [
@@ -23,10 +23,12 @@ export default function RamadanBuffetPage() {
 
   // Franchise & Config State
   const [franchises, setFranchises] = useState([]);
+  const [globalConfig, setGlobalConfig] = useState(null);
+  const [branchConfig, setBranchConfig] = useState(null);
   const [ramadanConfig, setRamadanConfig] = useState({
+    enabled: true,
     startDate: new Date().toISOString().split('T')[0],
     endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-    enabled: true,
     weekendDays: [0, 5, 6], // Sunday (0), Friday (5), Saturday (6)
     specialWeekendDates: [],
     ageBrackets: DEFAULT_AGE_BRACKETS,
@@ -51,35 +53,56 @@ export default function RamadanBuffetPage() {
   const [step, setStep] = useState(1);
   const [bookedSeatsCount, setBookedSeatsCount] = useState(0);
 
-  // Fetch Franchises & Ramadan Config
+  // Fetch Franchises & Global Ramadan Config
   useEffect(() => {
     const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(f => f.id !== 'hq');
       setFranchises(list);
       if (list.length > 0 && !franchiseId) {
         setFranchiseId(list[0].id);
       }
     });
 
-    const unsubC = onSnapshot(doc(db, 'ramadanConfig', 'global'), docSnap => {
-      if (docSnap.exists()) {
-        const data = docSnap.data();
-        setRamadanConfig(prev => ({
-          ...prev,
-          ...data,
-          ageBrackets: data.ageBrackets && data.ageBrackets.length > 0 ? data.ageBrackets : DEFAULT_AGE_BRACKETS
-        }));
-        if (data.startDate && new Date(data.startDate) > new Date()) {
-          setDate(data.startDate);
-        }
-      }
+    const unsubGlobal = onSnapshot(doc(db, 'ramadanConfig', 'global'), docSnap => {
+      setGlobalConfig(docSnap.exists() ? docSnap.data() : null);
     });
 
     return () => {
       unsubF();
-      unsubC();
+      unsubGlobal();
     };
   }, []);
+
+  // Listen to Franchise-Level Ramadan Config override when branch changes
+  useEffect(() => {
+    if (!franchiseId) {
+      setBranchConfig(null);
+      return;
+    }
+    const unsubBranch = onSnapshot(doc(db, 'ramadanConfig', franchiseId), docSnap => {
+      setBranchConfig(docSnap.exists() ? docSnap.data() : null);
+    });
+    return () => unsubBranch();
+  }, [franchiseId]);
+
+  // Resolve Effective Ramadan Config (Franchise Override vs Global Default)
+  useEffect(() => {
+    const effective = (branchConfig && branchConfig.useGlobal === false)
+      ? branchConfig
+      : (globalConfig || {});
+
+    setRamadanConfig(prev => ({
+      ...prev,
+      ...effective,
+      ageBrackets: effective.ageBrackets && effective.ageBrackets.length > 0
+        ? effective.ageBrackets
+        : DEFAULT_AGE_BRACKETS
+    }));
+
+    if (effective.startDate && new Date(effective.startDate) > new Date()) {
+      setDate(effective.startDate);
+    }
+  }, [globalConfig, branchConfig]);
 
   // Fetch user auth
   useEffect(() => {
@@ -131,25 +154,34 @@ export default function RamadanBuffetPage() {
     fetchBookings();
   }, [franchiseId, date]);
 
-  // Stripe Loader
+  // Stripe Loader & Theme-Aware Card Text Styling
   useEffect(() => {
-    if (step === 3 && franchiseId && !stripeInstance) {
+    if (step !== 3) {
+      if (cardElement) {
+        cardElement.destroy();
+        setCardElement(null);
+        setStripeInstance(null);
+      }
+      return;
+    }
+    if (franchiseId && !stripeInstance) {
       const selectedFranchise = franchises.find(f => f.id === franchiseId);
       const pubKey = selectedFranchise?.stripePublishableKey || process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
       if (pubKey) {
         loadStripe(pubKey).then(stripe => {
           setStripeInstance(stripe);
           if (stripe && typeof window !== 'undefined' && window.Stripe) {
+            const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
             const elements = stripe.elements();
             const card = elements.create('card', {
               hidePostalCode: true,
               style: {
                 base: {
-                  color: '#ffffff',
-                  fontFamily: 'Moula, sans-serif',
+                  color: isDark ? '#ffffff' : '#1d1d1f',
+                  fontFamily: 'Moula, system-ui, sans-serif',
                   fontSmoothing: 'antialiased',
                   fontSize: '16px',
-                  '::placeholder': { color: '#86868b' }
+                  '::placeholder': { color: isDark ? '#86868b' : '#6e6e73' }
                 },
                 invalid: { color: '#ff3b30', iconColor: '#ff3b30' }
               }
@@ -165,6 +197,25 @@ export default function RamadanBuffetPage() {
       }
     }
   }, [step, franchiseId, franchises]);
+
+  useEffect(() => {
+    if (!cardElement) return;
+    const updateCardTheme = () => {
+      const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+      cardElement.update({
+        style: {
+          base: {
+            color: isDark ? '#ffffff' : '#1d1d1f',
+            '::placeholder': { color: isDark ? '#86868b' : '#6e6e73' }
+          }
+        }
+      });
+    };
+    updateCardTheme();
+    const observer = new MutationObserver(updateCardTheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => observer.disconnect();
+  }, [cardElement]);
 
   // Weekend Evaluation Helper
   const checkIsWeekend = (dateStr) => {
@@ -193,8 +244,12 @@ export default function RamadanBuffetPage() {
     totalGuests += qty;
   });
 
+  const adultBracket = ageBracketsList.find(b => b.id === 'adults' || /adult/i.test(b.name || ''));
+  const adultsCount = adultBracket ? (bracketCounts[adultBracket.id] || 0) : (bracketCounts.adults || 0);
+  const hasAdult = adultsCount >= 1;
   const maxCapacity = ramadanConfig.dailyCapacity || 60;
   const remainingSeats = Math.max(0, maxCapacity - bookedSeatsCount);
+  const selectedBranchObj = franchises.find(f => f.id === franchiseId);
 
   const updateQuantity = (bracketId, delta) => {
     setBracketCounts(prev => {
@@ -207,6 +262,9 @@ export default function RamadanBuffetPage() {
   const handleCreateRamadanBooking = async (e) => {
     e.preventDefault();
     if (loading) return;
+    if (!hasAdult || adultsCount < 1) {
+      return alert("At least 1 adult is required for a Ramadan Iftar reservation.");
+    }
     if (!name || !email || !phone) {
       return alert("Please fill in your name, email, and phone number.");
     }
@@ -231,7 +289,7 @@ export default function RamadanBuffetPage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            amount: grandTotal,
+            amount: Math.round(grandTotal * 100),
             franchiseId,
             metadata: {
               type: 'ramadan',
@@ -313,315 +371,427 @@ export default function RamadanBuffetPage() {
     }
   };
 
-  return (
-    <div className="home-wrapper" style={{ paddingBottom: '4rem' }}>
-      {/* Hero Section */}
-      <div className="hero-section" style={{ background: 'linear-gradient(rgba(0,0,0,0.7), rgba(0,0,0,0.85)), url("/main%20image.webp") center/cover no-repeat' }}>
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(245, 158, 11, 0.2)', border: '1px solid rgba(245, 158, 11, 0.4)', color: '#f59e0b', padding: '0.4rem 1.2rem', borderRadius: '9999px', fontSize: '0.9rem', fontWeight: 600, marginBottom: '1rem' }}>
-          <Moon size={16} /> Ramadan Special 2026
-        </div>
-        <h1 className="hero-title" style={{ color: '#f59e0b' }}>🌙 Ramadan Iftar Buffet</h1>
-        <p className="hero-subtitle">
-          Celebrate the holy month of Ramadan with an exquisite daily Iftar feast. Limited seats available per day.
-        </p>
-      </div>
+  const ramadanSteps = ['Location', 'Guests', 'Confirm'];
 
-      {/* Main Container */}
-      <div className="main-container" style={{ marginTop: '-2.5rem', maxWidth: '780px' }}>
-        <div className="booking-card glass-panel animate-fade-in" style={{ borderTop: '4px solid #f59e0b' }}>
-          
-          {/* Step Navigator */}
-          <div className="step-indicator">
-            <div className={`step ${step >= 1 ? 'completed' : ''}`}>1</div>
-            <div className={`step ${step >= 2 ? 'completed' : ''}`}>2</div>
-            <div className={`step ${step >= 3 ? 'active' : ''}`}>3</div>
+  return (
+    <div className="reserve-shell">
+      {/* Left Editorial Showcase */}
+      <div className="reserve-showcase ramadan-showcase">
+        <div className="reserve-showcase-inner">
+          <div className="reserve-topbar">
+            <div className="reserve-eyebrow-pill" style={{ borderColor: 'rgba(245, 158, 11, 0.4)', color: '#fbbf24' }}>
+              <Moon size={13} color="#fbbf24" />
+              <span>Ramadan Special 2026</span>
+            </div>
+            <Link href="/" className="reserve-signout-btn" style={{ textDecoration: 'none' }}>
+              Standard Table Booking →
+            </Link>
           </div>
 
-          {/* STEP 1: Branch & Date Selection */}
-          {step === 1 && (
-            <div className="animate-fade-in">
-              <h2 style={{ fontSize: '1.6rem', fontWeight: 700, marginBottom: '0.5rem', color: 'var(--color-text)' }}>
-                1. Select Location & Date
-              </h2>
-              <p style={{ color: 'var(--color-text-muted)', marginBottom: '1.5rem', fontSize: '0.95rem' }}>
-                Choose your preferred KarachiXpress branch and date for the Iftar Buffet.
+          <div>
+            <div className="reserve-hero-copy">
+              <h1 className="reserve-display-title" style={{ color: '#fbbf24' }}>Ramadan Iftar Buffet</h1>
+              <p className="reserve-hero-subtitle">
+                Celebrate the holy month of Ramadan with your family over an abundant daily Iftar feast served fresh at sunset.
               </p>
+              <div className="reserve-pillars">
+                <span className="reserve-pillar-chip"><Clock size={13} color="#fbbf24" /> Exact Iftar Seating</span>
+                <span className="reserve-pillar-chip"><Users size={13} color="#fbbf24" /> High Chairs Available</span>
+                <span className="reserve-pillar-chip"><ShieldCheck size={13} color="#fbbf24" /> Hold Only Until Seated</span>
+              </div>
+            </div>
+          </div>
 
-              {/* Franchise Select */}
-              <div className="form-group">
-                <label className="form-label" style={{ fontWeight: 600 }}>Select Branch</label>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-                  {franchises.map(f => (
-                    <div
-                      key={f.id}
-                      className={`bracket-card ${franchiseId === f.id ? 'selected' : ''}`}
-                      onClick={() => setFranchiseId(f.id)}
-                      style={{ padding: '1.2rem', borderRadius: 'var(--radius-lg)', textAlign: 'left', alignItems: 'flex-start' }}
+          <div className="reserve-story-card">
+            <h3 className="reserve-story-title" style={{ color: '#fbbf24' }}>Evening Iftar Hospitality</h3>
+            <p style={{ fontSize: '0.94rem', color: 'rgba(249, 247, 242, 0.82)', lineHeight: 1.6, margin: 0 }}>
+              Dates, refreshing Rooh Afza, sizzling charcoal grill platters, aromatic biryanis, and festive desserts — prepared for your family gathering.
+            </p>
+            <div className="reserve-metrics">
+              <div>
+                <div className="reserve-metric-value" style={{ color: '#fbbf24' }}>Iftar</div>
+                <div className="reserve-metric-label">Sunset Opening</div>
+              </div>
+              <div>
+                <div className="reserve-metric-value">30m</div>
+                <div className="reserve-metric-label">Early Arrival</div>
+              </div>
+              <div>
+                <div className="reserve-metric-value">{franchises.length || 2}+</div>
+                <div className="reserve-metric-label">Branches</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Right Booking Concierge Panel */}
+      <div className="reserve-panel">
+        <div className="concierge-container animate-fade-in">
+          <div className="concierge-bezel">
+            <div className="concierge-card">
+              {/* Step Rail (3 columns) */}
+              <div className="step-rail" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }} role="navigation" aria-label="Ramadan booking steps">
+                {ramadanSteps.map((label, idx) => {
+                  const s = idx + 1;
+                  const isActive = step === s;
+                  const isCompleted = s < step;
+                  return (
+                    <button
+                      type="button"
+                      key={label}
+                      disabled={!isCompleted || loading}
+                      onClick={() => { if (isCompleted && !loading) setStep(s); }}
+                      className={`step-pill ${isActive ? 'active' : ''} ${isCompleted ? 'completed clickable' : ''}`}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700, fontSize: '1.1rem', color: franchiseId === f.id ? 'var(--color-primary)' : 'var(--color-text)' }}>
-                        <MapPin size={18} /> {f.name}
-                      </div>
-                      <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginTop: '0.25rem' }}>
-                        {f.location || 'Karachi'}
+                      <span className="step-pill-num">
+                        {isCompleted ? <Check size={12} /> : s}
                       </span>
-                    </div>
-                  ))}
-                </div>
+                      <span className="step-pill-label">{label}</span>
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Date Select */}
-              <div className="form-group" style={{ marginTop: '1.5rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                  <label className="form-label" style={{ fontWeight: 600, margin: 0 }}>Select Ramadan Date</label>
-                  {isWeekendActive && (
-                    <span className="badge" style={{ background: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                      <Sparkles size={14} /> Weekend Rate Active
+              {(selectedBranchObj || step > 1) && (
+                <div className="summary-pill-bar">
+                  {selectedBranchObj && (
+                    <span className="summary-chip">
+                      <MapPin size={12} color="#f59e0b" />
+                      {selectedBranchObj.name}
+                    </span>
+                  )}
+                  {date && (
+                    <span className="summary-chip">
+                      <Calendar size={12} color="#f59e0b" />
+                      {new Date(date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                    </span>
+                  )}
+                  {step > 1 && (
+                    <span className="summary-chip">
+                      <Users size={12} color="#f59e0b" />
+                      {totalGuests} Guests • ${grandTotal.toFixed(2)}
                     </span>
                   )}
                 </div>
-                <input
-                  type="date"
-                  className="date-picker"
-                  value={date}
-                  min={ramadanConfig.startDate}
-                  max={ramadanConfig.endDate}
-                  onChange={e => setDate(e.target.value)}
-                />
-              </div>
+              )}
 
-              {/* Time Indicator & Seats Remaining */}
-              <div style={{ background: 'var(--color-surface)', padding: '1.2rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--color-border)', marginBottom: '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-                <div>
-                  <div style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Buffet Timing</div>
-                  <div style={{ fontSize: '1.15rem', fontWeight: 700, color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.2rem' }}>
-                    <Clock size={18} /> Exact Iftar Time (Sunset)
+              {/* STEP 1: Branch & Date Selection */}
+              {step === 1 && (
+                <div className="animate-fade-in">
+                  <h2 className="reserve-step-heading">Location & Date</h2>
+                  <p className="reserve-step-caption">
+                    Choose your preferred KarachiXpress branch and evening for the Iftar Buffet.
+                  </p>
+
+                  <div className="form-group" style={{ marginBottom: '1.2rem' }}>
+                    <label className="form-label">Select Branch</label>
+                    <div className="branch-grid">
+                      {franchises.map(f => {
+                        const isSelected = franchiseId === f.id;
+                        return (
+                          <button
+                            type="button"
+                            key={f.id}
+                            className={`branch-option ${isSelected ? 'selected' : ''}`}
+                            onClick={() => setFranchiseId(f.id)}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', minWidth: 0 }}>
+                              <div className="branch-icon-badge">
+                                <MapPin size={18} />
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--color-text)' }}>{f.name}</div>
+                                <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)', marginTop: '0.15rem' }}>{f.location || 'Karachi'}</div>
+                              </div>
+                            </div>
+                            <div className="branch-check-badge">
+                              {isSelected ? <Check size={14} /> : <ChevronRight size={14} />}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
 
-                <div>
-                  <div style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Seats Status</div>
-                  <div style={{ fontSize: '1.15rem', fontWeight: 700, color: remainingSeats > 10 ? 'var(--color-success)' : 'var(--color-warning)', marginTop: '0.2rem' }}>
-                    {remainingSeats > 0 ? `${remainingSeats} Seats Available` : 'Fully Booked'}
-                  </div>
-                </div>
-              </div>
-
-              <button
-                className="btn btn-primary"
-                style={{ width: '100%', padding: '0.9rem', fontSize: '1.05rem' }}
-                disabled={remainingSeats <= 0}
-                onClick={() => setStep(2)}
-              >
-                Continue to Guest Selection
-              </button>
-            </div>
-          )}
-
-          {/* STEP 2: Guests Breakdown & Pricing */}
-          {step === 2 && (
-            <div className="animate-fade-in">
-              <h2 style={{ fontSize: '1.6rem', fontWeight: 700, marginBottom: '0.5rem', color: 'var(--color-text)' }}>
-                2. Guest Breakdown & Age Brackets
-              </h2>
-              <p style={{ color: 'var(--color-text-muted)', marginBottom: '1.5rem', fontSize: '0.95rem' }}>
-                Specify guest count by age bracket to ensure proper seating and high chairs allocation.
-              </p>
-
-              {/* Dynamic Age Brackets Counters */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', marginBottom: '2rem' }}>
-                {ageBracketsList.map(b => {
-                  const currentPrice = isWeekendActive ? (b.weekendPrice ?? b.weekdayPrice) : b.weekdayPrice;
-                  const qty = bracketCounts[b.id] || 0;
-
-                  return (
-                    <div
-                      key={b.id}
-                      style={{
-                        background: 'var(--color-surface)',
-                        padding: '1.25rem',
-                        borderRadius: 'var(--radius-lg)',
-                        border: '1px solid var(--color-border)',
-                        display: 'flex',
-                        justify: 'space-between',
-                        alignItems: 'center',
-                        flexWrap: 'wrap',
-                        gap: '1rem'
-                      }}
-                    >
-                      <div>
-                        {/* USER REQUESTED FORMAT: NAME: Age X to Y */}
-                        <div style={{ fontWeight: 700, fontSize: '1.1rem', color: 'var(--color-text)', textTransform: 'uppercase' }}>
-                          {b.name}: <span style={{ color: 'var(--color-primary)', textTransform: 'none' }}>Age {b.minAge} to {b.maxAge}</span>
-                        </div>
-                        <div style={{ fontSize: '0.875rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
-                          {currentPrice > 0 ? (
-                            <span>
-                              <strong>${currentPrice.toFixed(2)}</strong> / person
-                              {isWeekendActive && b.weekendPrice !== b.weekdayPrice && (
-                                <span style={{ color: '#f59e0b', fontSize: '0.8rem', marginLeft: '0.5rem' }}>(Weekend Rate)</span>
-                              )}
-                            </span>
-                          ) : (
-                            <span style={{ color: 'var(--color-success)', fontWeight: 600 }}>FREE ($0) — tracked for seating/high chairs</span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Counter Controls */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-                        <button
-                          className="btn btn-outline"
-                          style={{ width: '38px', height: '38px', padding: 0, borderRadius: '50%', fontSize: '1.2rem', fontWeight: 700 }}
-                          onClick={() => updateQuantity(b.id, -1)}
-                        >
-                          -
-                        </button>
-                        <span style={{ fontSize: '1.25rem', fontWeight: 700, minWidth: '28px', textAlign: 'center' }}>
-                          {qty}
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.4rem' }}>
+                      <label className="form-label" style={{ margin: 0 }}>Select Ramadan Date</label>
+                      {isWeekendActive && (
+                        <span className="badge" style={{ background: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                          <Sparkles size={13} /> Weekend Rate Active
                         </span>
-                        <button
-                          className="btn btn-outline"
-                          style={{ width: '38px', height: '38px', padding: 0, borderRadius: '50%', fontSize: '1.2rem', fontWeight: 700 }}
-                          onClick={() => updateQuantity(b.id, 1)}
-                        >
-                          +
-                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="date"
+                      className="date-picker"
+                      value={date}
+                      min={ramadanConfig.startDate}
+                      max={ramadanConfig.endDate}
+                      onChange={e => setDate(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="ramadan-meta-grid">
+                    <div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.07em', fontWeight: 600 }}>Buffet Timing</div>
+                      <div style={{ fontSize: '1rem', fontWeight: 700, color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.25rem' }}>
+                        <Clock size={16} /> Exact Iftar Time (Sunset)
                       </div>
                     </div>
-                  );
-                })}
-              </div>
 
-              {/* Price Calculation Summary */}
-              <div className="payment-box">
-                {ageBracketsList.map(b => {
-                  const qty = bracketCounts[b.id] || 0;
-                  if (qty === 0) return null;
-                  const currentPrice = isWeekendActive ? (b.weekendPrice ?? b.weekdayPrice) : b.weekdayPrice;
-                  const lineTotal = qty * currentPrice;
-
-                  return (
-                    <div key={b.id} className="payment-row">
-                      <span>{b.name} ({qty} × ${currentPrice.toFixed(2)})</span>
-                      <span>${lineTotal.toFixed(2)}</span>
+                    <div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.07em', fontWeight: 600 }}>Seats Status</div>
+                      <div style={{ fontSize: '1rem', fontWeight: 700, color: remainingSeats > 0 ? '#f59e0b' : 'var(--color-error)', marginTop: '0.25rem' }}>
+                        {remainingSeats > 0 ? 'Limited Seats' : 'Fully Booked'}
+                      </div>
                     </div>
-                  );
-                })}
-
-                <div className="payment-total">
-                  <span>Total Payable ({totalGuests} Guests)</span>
-                  <span>${grandTotal.toFixed(2)}</span>
-                </div>
-              </div>
-
-              <div className="nav-buttons">
-                <button className="btn btn-outline" onClick={() => setStep(1)}>Back</button>
-                <button className="btn btn-primary" onClick={() => setStep(3)}>Proceed to Checkout</button>
-              </div>
-            </div>
-          )}
-
-          {/* STEP 3: Contact & Payment Authorization */}
-          {step === 3 && (
-            <div className="animate-fade-in">
-              <h2 style={{ fontSize: '1.6rem', fontWeight: 700, marginBottom: '0.5rem', color: 'var(--color-text)' }}>
-                3. Final Authorization & Confirmation
-              </h2>
-              <p style={{ color: 'var(--color-text-muted)', marginBottom: '1.5rem', fontSize: '0.95rem' }}>
-                Please review your contact info, read the Ramadan notices, and authorize your reservation card hold.
-              </p>
-
-              {/* MANDATORY RAMADAN NOTICES BOX */}
-              <div style={{ background: 'rgba(245, 158, 11, 0.08)', border: '1.5px solid rgba(245, 158, 11, 0.4)', borderRadius: 'var(--radius-lg)', padding: '1.4rem', marginBottom: '2rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#f59e0b', fontWeight: 700, fontSize: '1.1rem', marginBottom: '0.75rem' }}>
-                  <AlertCircle size={22} /> Important Ramadan Guidelines
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', color: 'var(--color-text)', fontSize: '0.95rem', lineHeight: 1.5 }}>
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.6rem' }}>
-                    <Clock size={18} style={{ color: '#f59e0b', marginTop: '2px', flexShrink: 0 }} />
-                    <span><strong>Arrival Notice:</strong> Please arrive <strong>30 minutes before actual Iftar time</strong> so our team can seat your party smoothly.</span>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.6rem' }}>
-                    <Info size={18} style={{ color: '#f59e0b', marginTop: '2px', flexShrink: 0 }} />
-                    <span><strong>Prayer Facility Notice:</strong> Please note there is <strong>no dedicated prayer area on-site</strong>. The buffet will open immediately at exact Iftar time.</span>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.6rem' }}>
-                    <CreditCard size={18} style={{ color: '#f59e0b', marginTop: '2px', flexShrink: 0 }} />
-                    <span><strong>Payment Notice:</strong> Your card is only <strong>authorized</strong> now. Your payment will only be charged when the staff accepts & seats your reservation at the branch.</span>
-                  </div>
-                </div>
-              </div>
 
-              {/* Contact Form */}
-              <form onSubmit={handleCreateRamadanBooking}>
-                <div className="form-group">
-                  <label className="form-label">Full Name</label>
-                  <input
-                    type="text"
-                    required
-                    className="form-control"
-                    value={name}
-                    onChange={e => setName(e.target.value)}
-                    placeholder="Guest Name"
-                  />
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                  <div className="form-group">
-                    <label className="form-label">Email Address</label>
-                    <input
-                      type="email"
-                      required
-                      className="form-control"
-                      value={email}
-                      onChange={e => setEmail(e.target.value)}
-                      placeholder="guest@example.com"
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Phone Number</label>
-                    <input
-                      type="tel"
-                      required
-                      className="form-control"
-                      value={phone}
-                      onChange={e => setPhone(e.target.value)}
-                      onBlur={e => setPhone(formatPhoneNumber(e.target.value))}
-                      placeholder="+1 (416) 123-4567"
-                    />
-                  </div>
-                </div>
-
-                {/* Stripe Card Container */}
-                <div className="form-group" style={{ marginTop: '1rem' }}>
-                  <label className="form-label">Card Information (Authorization Hold)</label>
-                  <div
-                    id="ramadan-card-element"
-                    style={{
-                      padding: '1rem',
-                      background: 'var(--color-surface)',
-                      border: '1px solid var(--color-border)',
-                      borderRadius: 'var(--radius-md)'
-                    }}
-                  ></div>
-                </div>
-
-                {stripeError && (
-                  <div style={{ color: 'var(--color-error)', margin: '1rem 0', fontSize: '0.9rem', textAlign: 'center' }}>
-                    {stripeError}
-                  </div>
-                )}
-
-                <div className="nav-buttons">
-                  <button type="button" className="btn btn-outline" onClick={() => setStep(2)}>Back</button>
-                  <button type="submit" className="btn btn-primary" style={{ background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: 'white' }} disabled={loading}>
-                    {loading ? 'Authorizing Card...' : `Authorize Hold & Reserve ($${grandTotal.toFixed(2)})`}
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ width: '100%', padding: '0.9rem 1.25rem', borderRadius: '12px' }}
+                    disabled={remainingSeats <= 0 || !franchiseId}
+                    onClick={() => setStep(2)}
+                  >
+                    <span>Continue to Guest Selection</span>
+                    <ChevronRight size={17} />
                   </button>
                 </div>
-              </form>
-            </div>
-          )}
+              )}
 
+              {/* STEP 2: Guests Breakdown & Pricing */}
+              {step === 2 && (
+                <div className="animate-fade-in">
+                  <h2 className="reserve-step-heading">Guest Breakdown</h2>
+                  <p className="reserve-step-caption">
+                    Specify party count by age bracket. At least 1 adult is required with children or infants.
+                  </p>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginBottom: '1.25rem' }}>
+                    {ageBracketsList.map(b => {
+                      const currentPrice = isWeekendActive ? (b.weekendPrice ?? b.weekdayPrice) : b.weekdayPrice;
+                      const qty = bracketCounts[b.id] || 0;
+
+                      return (
+                        <div
+                          key={b.id}
+                          className={`ramadan-bracket-row ${qty > 0 ? 'has-count' : ''}`}
+                        >
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--color-text)', textTransform: 'uppercase' }}>
+                              {b.name}: <span style={{ color: 'var(--color-primary)', textTransform: 'none' }}>Age {b.minAge} to {b.maxAge}</span>
+                            </div>
+                            <div style={{ fontSize: '0.84rem', color: 'var(--color-text-muted)', marginTop: '0.18rem' }}>
+                              {currentPrice > 0 ? (
+                                <span>
+                                  <strong>${currentPrice.toFixed(2)}</strong> / person
+                                  {isWeekendActive && b.weekendPrice !== b.weekdayPrice && (
+                                    <span style={{ color: '#f59e0b', fontSize: '0.78rem', marginLeft: '0.45rem', fontWeight: 600 }}>(Weekend Rate)</span>
+                                  )}
+                                </span>
+                              ) : (
+                                <span style={{ color: 'var(--color-success)', fontWeight: 600 }}>FREE ($0) — tracked for seating/high chairs</span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                            <button
+                              type="button"
+                              className="ramadan-qty-btn"
+                              disabled={qty <= 0}
+                              onClick={() => updateQuantity(b.id, -1)}
+                              aria-label={`Decrease ${b.name}`}
+                            >
+                              -
+                            </button>
+                            <span style={{ fontSize: '1.15rem', fontWeight: 700, minWidth: '26px', textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>
+                              {qty}
+                            </span>
+                            <button
+                              type="button"
+                              className="ramadan-qty-btn"
+                              onClick={() => updateQuantity(b.id, 1)}
+                              aria-label={`Increase ${b.name}`}
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {!hasAdult && (
+                    <div style={{
+                      background: 'rgba(239, 68, 68, 0.1)',
+                      border: '1px solid rgba(239, 68, 68, 0.35)',
+                      color: 'var(--color-error)',
+                      borderRadius: '11px',
+                      padding: '0.75rem 0.9rem',
+                      fontSize: '0.84rem',
+                      fontWeight: 600,
+                      marginBottom: '1rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.5rem'
+                    }}>
+                      <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                      <span>At least 1 Adult must be included in a Ramadan Buffet reservation.</span>
+                    </div>
+                  )}
+
+                  {remainingSeats < totalGuests && (
+                    <div style={{
+                      background: 'rgba(239, 68, 68, 0.1)',
+                      border: '1px solid rgba(239, 68, 68, 0.35)',
+                      color: 'var(--color-error)',
+                      borderRadius: '11px',
+                      padding: '0.75rem 0.9rem',
+                      fontSize: '0.84rem',
+                      fontWeight: 600,
+                      marginBottom: '1rem'
+                    }}>
+                      Only {remainingSeats} seat(s) left for {date}. Please reduce guest count or choose another date.
+                    </div>
+                  )}
+
+                  {/* Price Calculation Summary */}
+                  <div className="payment-box" style={{ borderRadius: '14px', padding: '1rem 1.15rem', marginBottom: 0 }}>
+                    {ageBracketsList.map(b => {
+                      const qty = bracketCounts[b.id] || 0;
+                      if (qty === 0) return null;
+                      const currentPrice = isWeekendActive ? (b.weekendPrice ?? b.weekdayPrice) : b.weekdayPrice;
+                      const lineTotal = qty * currentPrice;
+
+                      return (
+                        <div key={b.id} className="payment-row">
+                          <span>{b.name} ({qty} × ${currentPrice.toFixed(2)})</span>
+                          <strong>${lineTotal.toFixed(2)}</strong>
+                        </div>
+                      );
+                    })}
+
+                    <div className="payment-total">
+                      <span>Total Payable ({totalGuests} Guests)</span>
+                      <span>${grandTotal.toFixed(2)}</span>
+                    </div>
+                  </div>
+
+                  <div className="nav-buttons" style={{ marginTop: '1.35rem', paddingTop: '1.1rem', borderTop: '1px solid var(--color-border)' }}>
+                    <button type="button" className="btn btn-outline" onClick={() => setStep(1)} style={{ borderRadius: '11px' }}>Back</button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!hasAdult || totalGuests <= 0 || remainingSeats < totalGuests}
+                      onClick={() => setStep(3)}
+                      style={{ borderRadius: '11px' }}
+                    >
+                      <span>Proceed to Checkout</span>
+                      <ChevronRight size={17} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 3: Contact & Payment Authorization */}
+              {step === 3 && (
+                <div className="animate-fade-in">
+                  <h2 className="reserve-step-heading">Confirm & Authorize</h2>
+                  <p className="reserve-step-caption">
+                    Review important Iftar guidelines, guest details, and authorize your card hold.
+                  </p>
+
+                  <div className="ramadan-notice-panel">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#f59e0b', fontWeight: 700, fontSize: '0.96rem', marginBottom: '0.65rem' }}>
+                      <AlertCircle size={18} /> Important Ramadan Guidelines
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', color: 'var(--color-text)', fontSize: '0.86rem', lineHeight: 1.5 }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.55rem' }}>
+                        <Clock size={16} style={{ color: '#f59e0b', marginTop: '2px', flexShrink: 0 }} />
+                        <span><strong>Arrival Notice:</strong> Please arrive <strong>30 minutes before actual Iftar time</strong> so our team can seat your party smoothly.</span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.55rem' }}>
+                        <Info size={16} style={{ color: '#f59e0b', marginTop: '2px', flexShrink: 0 }} />
+                        <span><strong>Prayer Facility Notice:</strong> Please note there is <strong>no dedicated prayer area on-site</strong>. The buffet opens immediately at exact Iftar time.</span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.55rem' }}>
+                        <CreditCard size={16} style={{ color: '#f59e0b', marginTop: '2px', flexShrink: 0 }} />
+                        <span><strong>Payment Notice:</strong> Your card is only <strong>authorized</strong> now. Payment captures only when staff accepts & seats your reservation.</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleCreateRamadanBooking}>
+                    <div className="form-group">
+                      <label className="form-label">Full Name</label>
+                      <input
+                        type="text"
+                        required
+                        className="form-control"
+                        value={name}
+                        onChange={e => setName(e.target.value)}
+                        placeholder="Guest Name"
+                      />
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
+                      <div className="form-group">
+                        <label className="form-label">Email Address</label>
+                        <input
+                          type="email"
+                          required
+                          className="form-control"
+                          value={email}
+                          onChange={e => setEmail(e.target.value)}
+                          placeholder="guest@example.com"
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Phone Number</label>
+                        <input
+                          type="tel"
+                          required
+                          className="form-control"
+                          value={phone}
+                          onChange={e => setPhone(e.target.value)}
+                          onBlur={e => setPhone(formatPhoneNumber(e.target.value))}
+                          placeholder="+1 (416) 123-4567"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="form-group" style={{ marginTop: '0.35rem', marginBottom: '0.5rem' }}>
+                      <label className="form-label">Card Information (Authorization Hold)</label>
+                      <div id="ramadan-card-element" className="stripe-frame"></div>
+                    </div>
+
+                    {stripeError && (
+                      <div style={{ color: 'var(--color-error)', margin: '0.75rem 0', fontSize: '0.86rem', textAlign: 'center' }}>
+                        {stripeError}
+                      </div>
+                    )}
+
+                    <div className="nav-buttons" style={{ marginTop: '1.35rem', paddingTop: '1.1rem', borderTop: '1px solid var(--color-border)' }}>
+                      <button type="button" className="btn btn-outline" onClick={() => setStep(2)} style={{ borderRadius: '11px' }}>Back</button>
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        style={{ background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: 'white', borderRadius: '11px', fontWeight: 700 }}
+                        disabled={loading || !hasAdult}
+                      >
+                        {loading ? 'Authorizing Card...' : `Authorize Hold & Reserve ($${grandTotal.toFixed(2)})`}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -20,6 +20,7 @@
 }
 
 :root {
+  color-scheme: light;
   /* KarachiXpress Brand Palette */
   --color-primary: #ff4106; /* Vibrant Orange-Red */
   --color-primary-light: #ff6a3b;
@@ -35,8 +36,12 @@
   --color-surface-hover: #f1f3f5;
   
   --color-text: #1d1d1f;
-  --color-text-muted: #6e6e73;
-  --color-border: #e5e5ea;
+  --color-text-muted: #5e5e63;
+  --color-border: #d8d8df;
+
+  --subtle-bg: rgba(0, 0, 0, 0.045);
+  --subtle-card-bg: rgba(0, 0, 0, 0.025);
+  --subtle-border: rgba(0, 0, 0, 0.16);
   
   /* Status Colors */
   --color-success: #34c759;
@@ -49,8 +54,8 @@
   --shadow-lg: 0 20px 40px -8px rgba(0, 0, 0, 0.12), 0 8px 16px -4px rgba(0, 0, 0, 0.06);
   --shadow-glow: 0 10px 30px -5px rgba(255, 65, 6, 0.3);
   
-  --glass-bg: rgba(255, 255, 255, 0.72);
-  --glass-border: rgba(255, 255, 255, 0.5);
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(0, 0, 0, 0.09);
   --glass-blur: 20px;
   
   /* Typography */
@@ -75,21 +80,26 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --color-background: #0f0f10;
   --color-surface: #1c1c1e;
   --color-surface-hover: #2c2c2e;
   
   --color-text: #f5f5f7;
-  --color-text-muted: #86868b;
+  --color-text-muted: #98989f;
   --color-border: #2c2c2e;
   --color-secondary: #ffffff;
+
+  --subtle-bg: rgba(255, 255, 255, 0.06);
+  --subtle-card-bg: rgba(255, 255, 255, 0.03);
+  --subtle-border: rgba(255, 255, 255, 0.18);
   
   --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 8px 24px -4px rgba(0, 0, 0, 0.4), 0 2px 6px -1px rgba(0, 0, 0, 0.3);
   --shadow-lg: 0 20px 40px -8px rgba(0, 0, 0, 0.6), 0 8px 16px -4px rgba(0, 0, 0, 0.4);
   --shadow-glow: 0 10px 30px -5px rgba(255, 65, 6, 0.4);
   
-  --glass-bg: rgba(28, 28, 30, 0.72);
+  --glass-bg: rgba(28, 28, 30, 0.78);
   --glass-border: rgba(255, 255, 255, 0.12);
 }
 
@@ -261,7 +271,7 @@ body {
   font-size: 1rem;
   line-height: 1.5;
   color: var(--color-text);
-  background-color: var(--color-background);
+  background-color: var(--color-surface);
   background-clip: padding-box;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -274,6 +284,42 @@ body {
   border-color: var(--color-primary);
   box-shadow: 0 0 0 4px rgba(255, 65, 6, 0.18);
   background-color: var(--color-surface);
+}
+
+select,
+select.form-control {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+}
+
+select option,
+select optgroup {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+select option:disabled {
+  color: var(--color-text-muted);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-text-muted);
+  opacity: 0.8;
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.85;
 }
 
 /* --- Fluid Animations & Spring Transitions --- */

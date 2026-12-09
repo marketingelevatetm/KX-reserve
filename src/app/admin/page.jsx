@@ -153,7 +153,7 @@ export default function AdminDashboard() {
 
   if (connectingStripe) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100vh', background: 'var(--color-background)', color: 'white' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100vh', background: 'var(--color-background)', color: 'var(--color-text)' }}>
         <Clock size={48} style={{ color: 'var(--color-primary)', marginBottom: '1.5rem', animation: 'spin 1.5s linear infinite' }} />
         <h2 style={{ fontSize: '1.5rem', fontWeight: 600 }}>Connecting Stripe Account...</h2>
         <p style={{ color: 'var(--color-text-muted)', marginTop: '0.5rem' }}>Please do not close or refresh this page.</p>
@@ -345,10 +345,15 @@ function WaitlistTab({ userFranchiseId }) {
     }
     const unsub = onSnapshot(doc(db, 'franchises', targetFid), docSnap => {
        if (docSnap.exists()) {
-          const brackets = docSnap.data().partyBrackets || [
-            { id: 'small', name: 'Small Groups', minSize: 2, maxSize: 5 },
-            { id: 'large', name: 'Large Groups', minSize: 5, maxSize: 10 }
-          ];
+          const d = docSnap.data();
+          const brackets = (d.kioskBrackets && d.kioskBrackets.length > 0)
+            ? d.kioskBrackets
+            : (d.partyBrackets && d.partyBrackets.length > 0
+              ? d.partyBrackets
+              : [
+                  { id: 'small', name: 'Small Groups', minSize: 2, maxSize: 5 },
+                  { id: 'large', name: 'Large Groups', minSize: 5, maxSize: 10 }
+                ]);
           setActiveBrackets(brackets);
        }
     });
@@ -401,10 +406,11 @@ function WaitlistTab({ userFranchiseId }) {
       const partyRef = doc(db, 'waitlist', party.id);
       batch.update(partyRef, { status: newStatus, statusUpdatedAt: serverTimestamp() });
 
-      // Auto-bump logic: If removing from active queue, decrement positions of everyone behind them.
+      // Auto-bump logic: Only decrement positions within the SAME franchise & bracket.
       if (['seated', 'no-show', 'cancelled'].includes(newStatus) && ['waiting', 'ready'].includes(party.status)) {
         const qBehind = query(
           collection(db, 'waitlist'),
+          where('franchiseId', '==', party.franchiseId),
           where('bracket', '==', party.bracket)
         );
         const behindSnap = await getDocs(qBehind);
@@ -1052,7 +1058,7 @@ function FranchisesTab({ currentUser }) {
                            target="_blank" 
                            rel="noopener noreferrer" 
                            className="action-btn"
-                           style={{background: 'rgba(255,255,255,0.08)', color: 'var(--color-text)', border: '1px solid var(--color-border)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.3rem'}}
+                           style={{background: 'var(--subtle-bg)', color: 'var(--color-text)', border: '1px solid var(--color-border)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.3rem'}}
                          >
                            <Tv size={12} /> Kiosk ↗
                          </a>
@@ -1142,6 +1148,7 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
   const [franchises, setFranchises] = useState([]);
   const [selectedBranchId, setSelectedBranchId] = useState(userFranchiseId === 'all' ? '' : userFranchiseId);
   const [brackets, setBrackets] = useState([]);
+  const [kioskBrackets, setKioskBrackets] = useState([]);
   const [notifs, setNotifs] = useState({ emailEnabled: true, smsEnabled: true });
   const [customMessage, setCustomMessage] = useState("");
   const [stripeMode, setStripeMode] = useState("test"); // 'test' | 'live'
@@ -1182,6 +1189,7 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
   useEffect(() => {
     if (!selectedBranchId && userFranchiseId === 'all') {
       setBrackets([]);
+      setKioskBrackets([]);
       return;
     }
     const branchToFetch = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
@@ -1189,6 +1197,14 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
       if (docSnap.exists()) {
         const data = docSnap.data();
         setBrackets(data.partyBrackets || []);
+        setKioskBrackets(
+          (data.kioskBrackets && data.kioskBrackets.length > 0)
+            ? data.kioskBrackets
+            : [
+                { id: 'small', name: 'Small Groups', minSize: 2, maxSize: 4 },
+                { id: 'large', name: 'Large Groups', minSize: 5, maxSize: 10 }
+              ]
+        );
         if (data.notificationSettings) setNotifs(data.notificationSettings);
         else setNotifs({ emailEnabled: true, smsEnabled: true });
         setCustomMessage(data.customMessage || "");
@@ -1246,6 +1262,7 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
       const target = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
       const updateData = {
         partyBrackets: brackets,
+        kioskBrackets: kioskBrackets,
         notificationSettings: notifs,
         customMessage: customMessage
       };
@@ -1391,6 +1408,28 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
     setBrackets(brackets.filter(b => b.id !== id));
   };
 
+  const addKioskBracket = () => {
+    setKioskBrackets([...kioskBrackets, { id: 'kb_' + Date.now(), name: 'New Walk-in Bracket', minSize: 1, maxSize: 4 }]);
+  };
+
+  const updateKioskBracket = (id, key, val) => {
+    setKioskBrackets(kioskBrackets.map(b => b.id === id ? { ...b, [key]: key === 'name' ? val : Number(val) } : b));
+  };
+
+  const removeKioskBracket = (id) => {
+    setKioskBrackets(kioskBrackets.filter(b => b.id !== id));
+  };
+
+  const copyFromReservationBrackets = () => {
+    if (brackets.length === 0) return;
+    setKioskBrackets(brackets.map((b, i) => ({
+      id: b.id || ('kb_' + Date.now() + '_' + i),
+      name: b.name,
+      minSize: Number(b.minSize) || 1,
+      maxSize: Number(b.maxSize) || 4
+    })));
+  };
+
   return (
     <div className="animate-fade-in">
       <div className="dashboard-header">
@@ -1412,14 +1451,18 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
 
         {(selectedBranchId || userFranchiseId !== 'all') ? (
           <div>
-            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem'}}>
-              <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>Party Size Brackets</h3>
-              <button className="btn btn-outline" onClick={addBracket}>+ Add Bracket</button>
+            {/* Section 1: Reservation Party Size Brackets */}
+            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem'}}>
+              <div>
+                <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>Reservation Party Size Brackets</h3>
+                <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>Used for online table bookings &amp; deposit amounts for this branch.</p>
+              </div>
+              <button className="btn btn-outline" onClick={addBracket}>+ Add Reservation Bracket</button>
             </div>
             
-            <div style={{display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '2rem'}}>
+            <div style={{display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '2.25rem'}}>
               {brackets.map((b, i) => (
-                <div key={b.id} style={{display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr auto', gap: '1rem', alignItems: 'end', background: 'var(--color-surface)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--color-border)'}}>
+                <div key={b.id} style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.85rem', alignItems: 'end', background: 'var(--color-surface)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--color-border)'}}>
                   <div>
                     <label className="form-label" style={{fontSize: '0.8rem'}}>Bracket Name</label>
                     <input type="text" className="form-control" value={b.name} onChange={e => updateBracket(b.id, 'name', e.target.value)} />
@@ -1439,7 +1482,46 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
                   <button className="btn btn-outline" style={{borderColor: 'var(--color-error)', color: 'var(--color-error)'}} onClick={() => removeBracket(b.id)}>Remove</button>
                 </div>
               ))}
-              {brackets.length === 0 && <p style={{color: 'var(--color-text-muted)'}}>No brackets defined. Please add one.</p>}
+              {brackets.length === 0 && <p style={{color: 'var(--color-text-muted)'}}>No reservation brackets defined. Please add one.</p>}
+            </div>
+
+            {/* Section 2: Kiosk & Walk-in Party Size Brackets (Separated per Franchise) */}
+            <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '2rem', marginBottom: '2rem' }}>
+              <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem'}}>
+                <div>
+                  <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>Kiosk &amp; Walk-in Waitlist Brackets</h3>
+                  <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>Used independently for this branch&apos;s Waitlist Console, Kiosk Display, and Customer Queue Passes.</p>
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  {brackets.length > 0 && (
+                    <button type="button" className="btn btn-outline" style={{ fontSize: '0.82rem' }} onClick={copyFromReservationBrackets}>
+                      Copy Reservation Brackets
+                    </button>
+                  )}
+                  <button type="button" className="btn btn-outline" onClick={addKioskBracket}>+ Add Kiosk Bracket</button>
+                </div>
+              </div>
+
+              <div style={{display: 'flex', flexDirection: 'column', gap: '1rem'}}>
+                {kioskBrackets.map((b) => (
+                  <div key={b.id} style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.85rem', alignItems: 'end', background: 'var(--color-surface)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--color-border)'}}>
+                    <div>
+                      <label className="form-label" style={{fontSize: '0.8rem'}}>Walk-in Bracket Name</label>
+                      <input type="text" className="form-control" value={b.name} onChange={e => updateKioskBracket(b.id, 'name', e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="form-label" style={{fontSize: '0.8rem'}}>Min Size</label>
+                      <input type="number" className="form-control" value={b.minSize} onChange={e => updateKioskBracket(b.id, 'minSize', e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="form-label" style={{fontSize: '0.8rem'}}>Max Size</label>
+                      <input type="number" className="form-control" value={b.maxSize} onChange={e => updateKioskBracket(b.id, 'maxSize', e.target.value)} />
+                    </div>
+                    <button type="button" className="btn btn-outline" style={{borderColor: 'var(--color-error)', color: 'var(--color-error)'}} onClick={() => removeKioskBracket(b.id)}>Remove</button>
+                  </div>
+                ))}
+                {kioskBrackets.length === 0 && <p style={{color: 'var(--color-text-muted)'}}>No kiosk brackets defined. Please add one.</p>}
+              </div>
             </div>
             <div style={{marginTop: '3rem'}}>
               <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1rem' }}>Notification Settings</h3>
@@ -3030,9 +3112,13 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
   const [acceptTarget, setAcceptTarget] = useState(null);
   const [tableAssigned, setTableAssigned] = useState('');
 
-  // Ramadan Config State
-  const [ramadanConfig, setRamadanConfig] = useState({
+  // Scope Switch: 'global' | 'franchise'
+  const [configScope, setConfigScope] = useState(isSuperAdmin ? 'global' : 'franchise');
+  const [configBranchId, setConfigBranchId] = useState(isSuperAdmin ? '' : userFranchiseId);
+
+  const DEFAULT_RAMADAN = {
     enabled: true,
+    useGlobal: false,
     startDate: new Date().toISOString().split('T')[0],
     endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     dailyCapacity: 60,
@@ -3043,7 +3129,11 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
       { id: 'kids', name: 'Kids', minAge: 4, maxAge: 11, weekdayPrice: 5, weekendPrice: 8 },
       { id: 'infants', name: 'Infants', minAge: 0, maxAge: 3, weekdayPrice: 0, weekendPrice: 0 }
     ]
-  });
+  };
+
+  // Ramadan Config State
+  const [globalDefaults, setGlobalDefaults] = useState(DEFAULT_RAMADAN);
+  const [ramadanConfig, setRamadanConfig] = useState(DEFAULT_RAMADAN);
 
   const [savingConfig, setSavingConfig] = useState(false);
   const [newBracket, setNewBracket] = useState({ name: '', minAge: 0, maxAge: 18, weekdayPrice: 10, weekendPrice: 12 });
@@ -3051,13 +3141,17 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
 
   useEffect(() => {
     const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
-      setFranchises(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(f => f.id !== 'hq');
+      setFranchises(list);
+      if (isSuperAdmin && !configBranchId && list.length > 0) {
+        setConfigBranchId(list[0].id);
+      }
     });
 
-    const unsubConfig = onSnapshot(doc(db, 'ramadanConfig', 'global'), docSnap => {
+    const unsubGlobal = onSnapshot(doc(db, 'ramadanConfig', 'global'), docSnap => {
       if (docSnap.exists()) {
         const data = docSnap.data();
-        setRamadanConfig(prev => ({
+        setGlobalDefaults(prev => ({
           ...prev,
           ...data,
           weekendDays: data.weekendDays || [0, 5, 6],
@@ -3069,9 +3163,40 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
 
     return () => {
       unsubF();
-      unsubConfig();
+      unsubGlobal();
     };
   }, []);
+
+  const targetConfigDocId = configScope === 'global'
+    ? 'global'
+    : (isSuperAdmin ? configBranchId : userFranchiseId);
+
+  useEffect(() => {
+    if (!targetConfigDocId) return;
+    if (targetConfigDocId === 'global') {
+      setRamadanConfig(globalDefaults);
+      return;
+    }
+    const unsubBranch = onSnapshot(doc(db, 'ramadanConfig', targetConfigDocId), docSnap => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        setRamadanConfig({
+          ...globalDefaults,
+          ...data,
+          useGlobal: data.useGlobal !== undefined ? data.useGlobal : false,
+          weekendDays: data.weekendDays || globalDefaults.weekendDays || [0, 5, 6],
+          specialWeekendDates: data.specialWeekendDates || [],
+          ageBrackets: data.ageBrackets && data.ageBrackets.length > 0 ? data.ageBrackets : globalDefaults.ageBrackets
+        });
+      } else {
+        setRamadanConfig({
+          ...globalDefaults,
+          useGlobal: true
+        });
+      }
+    });
+    return () => unsubBranch();
+  }, [targetConfigDocId, globalDefaults]);
 
   useEffect(() => {
     const q = query(
@@ -3088,13 +3213,22 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
 
   const handleSaveConfig = async (e) => {
     if (e) e.preventDefault();
+    if (!targetConfigDocId) return alert('Select a franchise first.');
     setSavingConfig(true);
     try {
-      await setDoc(doc(db, 'ramadanConfig', 'global'), {
+      const payload = {
         ...ramadanConfig,
         updatedAt: serverTimestamp()
-      }, { merge: true });
-      alert('Ramadan Buffet configuration & age brackets saved successfully!');
+      };
+      if (targetConfigDocId === 'global') {
+        delete payload.useGlobal;
+      }
+      await setDoc(doc(db, 'ramadanConfig', targetConfigDocId), payload, { merge: true });
+      alert(
+        targetConfigDocId === 'global'
+          ? 'Global Ramadan Buffet configuration saved!'
+          : `Franchise Ramadan configuration saved (${ramadanConfig.useGlobal ? 'Using Global Defaults' : 'Custom Branch Override'})!`
+      );
     } catch (err) {
       console.error(err);
       alert('Failed to save Ramadan configuration: ' + err.message);
@@ -3249,15 +3383,13 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
           >
             📋 Bookings ({filtered.length})
           </button>
-          {isSuperAdmin && (
-            <button
-              className={`btn ${activeSubTab === 'config' ? 'btn-primary' : 'btn-outline'}`}
-              style={{ padding: '0.5rem 1.25rem', fontSize: '0.9rem', border: 'none', background: activeSubTab === 'config' ? '#f59e0b' : 'transparent', color: activeSubTab === 'config' ? '#000' : 'var(--color-text)' }}
-              onClick={() => setActiveSubTab('config')}
-            >
-              ⚙️ HQ Ramadan & Pricing Config
-            </button>
-          )}
+          <button
+            className={`btn ${activeSubTab === 'config' ? 'btn-primary' : 'btn-outline'}`}
+            style={{ padding: '0.5rem 1.25rem', fontSize: '0.9rem', border: 'none', background: activeSubTab === 'config' ? '#f59e0b' : 'transparent', color: activeSubTab === 'config' ? '#000' : 'var(--color-text)' }}
+            onClick={() => setActiveSubTab('config')}
+          >
+            ⚙️ Ramadan &amp; Pricing Config
+          </button>
         </div>
       </div>
 
@@ -3367,9 +3499,131 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
         </div>
       )}
 
-      {/* SUB-TAB 2: HQ GLOBAL CONFIGURATION & DYNAMIC AGE BRACKETS */}
-      {activeSubTab === 'config' && isSuperAdmin && (
+      {/* SUB-TAB 2: GLOBAL vs FRANCHISE-LEVEL RAMADAN CONFIGURATION */}
+      {activeSubTab === 'config' && (
         <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
+
+          {/* Global vs Franchise-Level Switch Card */}
+          <div style={{ background: 'var(--glass-bg)', padding: '1.5rem 1.75rem', borderRadius: 'var(--radius-xl)', border: '1px solid var(--glass-border)', boxShadow: 'var(--shadow-md)', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+              <div>
+                <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--color-text)', margin: 0 }}>
+                  Configuration Scope
+                </h3>
+                <p style={{ color: 'var(--color-text-muted)', fontSize: '0.84rem', margin: '0.2rem 0 0' }}>
+                  Switch between Global Defaults (shared across branches) and Franchise-Level settings.
+                </p>
+              </div>
+
+              {isSuperAdmin && (
+                <div style={{ display: 'inline-flex', padding: '3px', borderRadius: '10px', background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
+                  <button
+                    type="button"
+                    className={`btn ${configScope === 'global' ? 'btn-primary' : ''}`}
+                    style={{
+                      padding: '0.4rem 0.9rem',
+                      fontSize: '0.84rem',
+                      background: configScope === 'global' ? '#f59e0b' : 'transparent',
+                      color: configScope === 'global' ? '#000' : 'var(--color-text)'
+                    }}
+                    onClick={() => setConfigScope('global')}
+                  >
+                    🌐 Global Default
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${configScope === 'franchise' ? 'btn-primary' : ''}`}
+                    style={{
+                      padding: '0.4rem 0.9rem',
+                      fontSize: '0.84rem',
+                      background: configScope === 'franchise' ? '#f59e0b' : 'transparent',
+                      color: configScope === 'franchise' ? '#000' : 'var(--color-text)'
+                    }}
+                    onClick={() => setConfigScope('franchise')}
+                  >
+                    📍 Franchise Override
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {configScope === 'franchise' && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', borderTop: '1px solid var(--color-border)', paddingTop: '1rem' }}>
+                {isSuperAdmin && (
+                  <div style={{ minWidth: '220px' }}>
+                    <label className="form-label" style={{ fontSize: '0.78rem', marginBottom: '0.25rem' }}>Select Franchise</label>
+                    <select
+                      className="form-control"
+                      value={configBranchId}
+                      onChange={e => setConfigBranchId(e.target.value)}
+                    >
+                      {franchises.map(f => (
+                        <option key={f.id} value={f.id}>{f.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>Branch Mode:</span>
+                  <div style={{ display: 'inline-flex', padding: '3px', borderRadius: '10px', background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{
+                        padding: '0.35rem 0.85rem',
+                        fontSize: '0.82rem',
+                        background: ramadanConfig.useGlobal ? 'var(--color-primary)' : 'transparent',
+                        color: ramadanConfig.useGlobal ? '#fff' : 'var(--color-text)'
+                      }}
+                      onClick={() => setRamadanConfig({ ...ramadanConfig, useGlobal: true })}
+                    >
+                      Use Global Settings
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{
+                        padding: '0.35rem 0.85rem',
+                        fontSize: '0.82rem',
+                        background: !ramadanConfig.useGlobal ? '#f59e0b' : 'transparent',
+                        color: !ramadanConfig.useGlobal ? '#000' : 'var(--color-text)'
+                      }}
+                      onClick={() => setRamadanConfig({ ...ramadanConfig, useGlobal: false })}
+                    >
+                      Custom Franchise Settings
+                    </button>
+                  </div>
+
+                  {!ramadanConfig.useGlobal && (
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+                      onClick={() => setRamadanConfig({ ...globalDefaults, useGlobal: false })}
+                    >
+                      Copy Global Defaults
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {configScope === 'franchise' && ramadanConfig.useGlobal ? (
+            <div style={{ background: 'var(--color-surface)', padding: '2rem', borderRadius: 'var(--radius-xl)', border: '1px solid var(--color-border)', textAlign: 'center' }}>
+              <p style={{ color: 'var(--color-text)', fontWeight: 600, marginBottom: '0.5rem' }}>
+                This branch is currently inheriting Global Ramadan Settings.
+              </p>
+              <p style={{ color: 'var(--color-text-muted)', fontSize: '0.88rem', marginBottom: '1.25rem' }}>
+                Click &ldquo;Save Configuration&rdquo; to apply, or switch to &ldquo;Custom Franchise Settings&rdquo; above to override dates, daily capacity, or bracket pricing for this location only.
+              </p>
+              <button className="btn btn-primary" onClick={handleSaveConfig} disabled={savingConfig}>
+                {savingConfig ? 'Saving...' : 'Save Branch Mode (Use Global)'}
+              </button>
+            </div>
+          ) : (
+          <>
           
           {/* Main Date & Capacity Settings */}
           <div style={{ background: 'var(--glass-bg)', padding: '1.75rem', borderRadius: 'var(--radius-xl)', border: '1px solid var(--glass-border)', boxShadow: 'var(--shadow-md)' }}>
@@ -3554,6 +3808,8 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
               {savingConfig ? 'Saving All Configurations...' : '💾 Save All Ramadan & Weekend Settings'}
             </button>
           </div>
+          </>
+          )}
 
         </div>
       )}

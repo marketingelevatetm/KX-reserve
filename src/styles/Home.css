@@ -253,3 +253,723 @@
   box-shadow: 0 0 0 4px rgba(255, 65, 6, 0.18);
 }
 
+
+
+/* ==========================================================================
+   Editorial Hospitality Reservation Concierge (Home Redesign)
+   ========================================================================== */
+
+.reserve-shell {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr;
+  min-height: calc(100dvh - 80px);
+  width: 100%;
+  background:
+    radial-gradient(circle at 12% 18%, rgba(255, 65, 6, 0.08), transparent 45%),
+    radial-gradient(circle at 88% 82%, rgba(212, 175, 55, 0.07), transparent 42%),
+    var(--color-background);
+}
+
+/* Left Editorial Showcase Column */
+.reserve-showcase {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(2rem, 4.5vw, 4.25rem) clamp(1.5rem, 4vw, 3.75rem);
+  background-image:
+    linear-gradient(155deg, rgba(10, 10, 12, 0.88) 0%, rgba(14, 12, 11, 0.62) 48%, rgba(8, 8, 10, 0.94) 100%),
+    url('/main image.webp');
+  background-size: cover;
+  background-position: center;
+  border-right: 1px solid var(--color-border);
+  overflow: hidden;
+  color: #f9f7f2;
+}
+
+.reserve-showcase::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 30% 20%, rgba(255, 65, 6, 0.14), transparent 55%);
+  pointer-events: none;
+}
+
+.reserve-showcase-inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  justify-content: space-between;
+  gap: 2.25rem;
+  max-width: 600px;
+}
+
+.reserve-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.reserve-eyebrow-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.42rem 0.9rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(10px);
+  color: #f4ece1;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.reserve-eyebrow-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  box-shadow: 0 0 10px var(--color-primary);
+}
+
+.reserve-signout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.95rem;
+  border-radius: 999px;
+  background: rgba(12, 12, 14, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #f9f7f2;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.reserve-signout-btn:hover {
+  background: rgba(255, 65, 6, 0.22);
+  border-color: var(--color-primary);
+  transform: translateY(-1px);
+}
+
+.reserve-hero-copy {
+  margin-top: 0.5rem;
+}
+
+.reserve-display-title {
+  font-family: var(--font-display);
+  font-weight: 300;
+  letter-spacing: 1.2px;
+  font-size: clamp(2.5rem, 4.4vw, 4.4rem);
+  line-height: 1.06;
+  margin: 0;
+  color: #ffffff;
+  text-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.reserve-hero-subtitle {
+  margin: 1rem 0 0 0;
+  font-size: clamp(1rem, 1.35vw, 1.18rem);
+  line-height: 1.6;
+  color: rgba(249, 247, 242, 0.82);
+  max-width: 470px;
+}
+
+.reserve-pillars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 1.5rem;
+}
+
+.reserve-pillar-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.42rem 0.85rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(249, 247, 242, 0.9);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+/* Ramadan Spotlight Banner */
+.reserve-ramadan-card {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(16, 12, 8, 0.86));
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  border-radius: 18px;
+  padding: 1.4rem 1.5rem;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 20px 44px -18px rgba(0, 0, 0, 0.6);
+}
+
+.reserve-ramadan-title {
+  font-family: var(--font-display);
+  font-weight: 300;
+  letter-spacing: 1.2px;
+  font-size: clamp(1.55rem, 2.4vw, 2.05rem);
+  color: #fbbf24;
+  margin: 0.35rem 0 0.5rem;
+  line-height: 1.15;
+}
+
+/* Story & Heritage Glass Card */
+.reserve-story-card {
+  background: rgba(12, 12, 15, 0.66);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 18px;
+  padding: 1.5rem 1.65rem;
+  backdrop-filter: blur(14px);
+}
+
+.reserve-story-title {
+  font-family: var(--font-display);
+  font-weight: 300;
+  letter-spacing: 1.2px;
+  font-size: 1.65rem;
+  color: var(--color-primary);
+  margin: 0 0 0.6rem;
+}
+
+.reserve-metrics {
+  display: flex;
+  gap: 2.25rem;
+  padding-top: 1rem;
+  margin-top: 1.1rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.reserve-metric-value {
+  font-size: 1.55rem;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.reserve-metric-label {
+  font-size: 0.72rem;
+  color: rgba(249, 247, 242, 0.72);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-top: 0.25rem;
+  font-weight: 600;
+}
+
+/* Right Concierge Panel */
+.reserve-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(1.5rem, 3.5vw, 3rem) clamp(1rem, 3vw, 2.5rem);
+}
+
+.concierge-container {
+  width: 100%;
+  max-width: 540px;
+}
+
+/* Double-Bezel Shell */
+.concierge-bezel {
+  padding: 7px;
+  border-radius: 26px;
+  background: var(--subtle-bg);
+  border: 1px solid var(--subtle-border);
+  box-shadow:
+    0 24px 60px -22px rgba(0, 0, 0, 0.35),
+    0 1px 0 rgba(255, 255, 255, 0.06) inset;
+}
+
+.concierge-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 20px;
+  padding: clamp(1.35rem, 2.8vw, 2.2rem);
+}
+
+/* Stepper Rail */
+.step-rail {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 0.4rem;
+  margin-bottom: 1.5rem;
+  padding: 0.35rem;
+  border-radius: 14px;
+  background: var(--subtle-bg);
+  border: 1px solid var(--subtle-border);
+}
+
+.step-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  padding: 0.5rem 0.3rem;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: default;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.step-pill.clickable {
+  cursor: pointer;
+}
+
+.step-pill.clickable:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.step-pill.active {
+  background: var(--color-surface);
+  border-color: rgba(255, 65, 6, 0.45);
+  color: var(--color-text);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+.step-pill.completed {
+  color: var(--color-primary);
+}
+
+.step-pill-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: var(--subtle-bg);
+  color: var(--color-text-muted);
+}
+
+.step-pill.active .step-pill-num {
+  background: var(--color-primary);
+  color: #ffffff;
+}
+
+.step-pill.completed .step-pill-num {
+  background: rgba(255, 65, 6, 0.16);
+  color: var(--color-primary);
+}
+
+/* Live Selection Summary Strip */
+.summary-pill-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 1.35rem;
+}
+
+.summary-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.32rem 0.7rem;
+  border-radius: 999px;
+  background: var(--subtle-bg);
+  border: 1px solid var(--subtle-border);
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.reserve-step-heading {
+  font-family: var(--font-display);
+  font-weight: 300;
+  letter-spacing: 1.2px;
+  font-size: clamp(1.5rem, 2.2vw, 1.9rem);
+  color: var(--color-text);
+  margin: 0 0 0.35rem;
+  line-height: 1.15;
+}
+
+.reserve-step-caption {
+  font-size: 0.88rem;
+  color: var(--color-text-muted);
+  margin: 0 0 1.35rem;
+  line-height: 1.5;
+}
+
+/* Branch Cards */
+.branch-grid {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.branch-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+  padding: 1rem 1.1rem;
+  border-radius: 14px;
+  background: var(--subtle-bg);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.branch-option:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 65, 6, 0.5);
+  background: var(--color-surface-hover);
+}
+
+.branch-option.selected {
+  border-color: var(--color-primary);
+  background: rgba(255, 65, 6, 0.09);
+  box-shadow: 0 10px 24px -14px rgba(255, 65, 6, 0.55);
+}
+
+.branch-icon-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+
+.branch-option.selected .branch-icon-badge {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #ffffff;
+}
+
+.branch-check-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.branch-option.selected .branch-check-badge {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #ffffff;
+}
+
+/* Date Strip & Time Slots */
+.date-strip {
+  display: flex;
+  gap: 0.55rem;
+  overflow-x: auto;
+  padding-bottom: 0.45rem;
+  margin-bottom: 1.25rem;
+  scrollbar-width: thin;
+}
+
+.date-chip {
+  flex: 0 0 auto;
+  min-width: 78px;
+  padding: 0.65rem 0.75rem;
+  border-radius: 12px;
+  background: var(--subtle-bg);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+.date-chip:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 65, 6, 0.55);
+}
+
+.date-chip.selected {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #ffffff;
+  box-shadow: 0 8px 18px -8px rgba(255, 65, 6, 0.65);
+}
+
+.date-chip-day {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.8;
+  font-weight: 600;
+}
+
+.date-chip-num {
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.date-chip-month {
+  font-size: 0.7rem;
+  opacity: 0.85;
+}
+
+.time-slot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  gap: 0.65rem;
+  max-height: 250px;
+  overflow-y: auto;
+  padding-right: 0.2rem;
+}
+
+.time-slot-pill {
+  padding: 0.72rem 0.55rem;
+  border-radius: 11px;
+  background: var(--subtle-bg);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+  font-size: 0.86rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  text-align: center;
+  transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.time-slot-pill:hover {
+  transform: translateY(-2px);
+  border-color: var(--color-primary);
+}
+
+.time-slot-pill.selected {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #ffffff;
+  box-shadow: 0 8px 18px -8px rgba(255, 65, 6, 0.6);
+}
+
+/* Stripe Frame & Policy Box */
+.stripe-frame {
+  padding: 0.85rem 0.9rem;
+  border: 1px solid var(--color-border);
+  border-radius: 11px;
+  background: var(--color-background);
+  color: var(--color-text);
+}
+
+.policy-check-card {
+  margin-top: 1.15rem;
+  margin-bottom: 1rem;
+  background: var(--subtle-bg);
+  padding: 0.95rem 1rem;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+/* Auth Segmented Switch */
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+  padding: 0.3rem;
+  border-radius: 12px;
+  background: var(--subtle-bg);
+  border: 1px solid var(--subtle-border);
+  margin-bottom: 1.35rem;
+}
+
+.auth-tab {
+  padding: 0.58rem 0.75rem;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.auth-tab.active {
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
+}
+
+.reserve-security-note {
+  margin-top: 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  font-size: 0.78rem;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 960px) {
+  .reserve-shell {
+    grid-template-columns: 1fr;
+    min-height: auto;
+  }
+
+  .reserve-showcase {
+    border-right: none;
+    border-bottom: 1px solid var(--color-border);
+    padding: 2rem 1.25rem;
+  }
+
+  .reserve-showcase-inner {
+    max-width: 100%;
+    gap: 1.5rem;
+  }
+
+  .reserve-panel {
+    padding: 1.5rem 1rem 3rem;
+  }
+}
+
+@media (max-width: 520px) {
+  .concierge-bezel {
+    padding: 5px;
+    border-radius: 20px;
+  }
+
+  .concierge-card {
+    border-radius: 16px;
+    padding: 1.15rem 1rem;
+  }
+
+  .step-rail {
+    gap: 0.25rem;
+  }
+
+  .step-pill-label {
+    font-size: 0.65rem;
+  }
+
+  .reserve-metrics {
+    gap: 1.4rem;
+  }
+}
+
+/* Shared Ramadan & My Reservations Concierge Extensions */
+.ramadan-showcase {
+  background-image:
+    linear-gradient(155deg, rgba(14, 11, 6, 0.9) 0%, rgba(18, 13, 8, 0.66) 50%, rgba(10, 8, 5, 0.94) 100%),
+    url('/main image.webp');
+}
+
+.ramadan-bracket-row {
+  background: var(--subtle-bg);
+  padding: 1.05rem 1.15rem;
+  border-radius: 14px;
+  border: 1px solid var(--color-border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.ramadan-bracket-row.has-count {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.ramadan-qty-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 1.15rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease, transform 0.15s ease;
+}
+
+.ramadan-qty-btn:hover:not(:disabled) {
+  border-color: #f59e0b;
+  color: #f59e0b;
+  transform: translateY(-1px);
+}
+
+.ramadan-qty-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ramadan-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.75rem;
+  background: var(--subtle-bg);
+  padding: 1rem 1.1rem;
+  border-radius: 14px;
+  border: 1px solid var(--color-border);
+  margin: 1.25rem 0 1.4rem;
+}
+
+.ramadan-notice-panel {
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  border-radius: 14px;
+  padding: 1.15rem 1.2rem;
+  margin-bottom: 1.35rem;
+}
+
+.reservation-item-card {
+  padding: 1.05rem 1.15rem;
+  background: var(--subtle-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  border-left-width: 4px;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.reservation-item-card:hover {
+  background: var(--color-surface-hover);
+}
+
+.waitlist-stat-tile {
+  background: var(--subtle-bg);
+  border: 1px solid var(--color-border);
+  padding: 0.9rem 0.75rem;
+  border-radius: 12px;
+  text-align: center;
+}

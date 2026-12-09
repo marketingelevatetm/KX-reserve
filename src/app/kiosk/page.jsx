@@ -154,10 +154,15 @@ function KioskContent() {
     const unsubBrackets = onSnapshot(doc(db, 'franchises', selectedBranch), docSnap => {
       if (docSnap.exists()) {
         const data = docSnap.data();
-        setActiveBrackets(data.partyBrackets || [
-           { id: 'small', name: 'Small Groups', minSize: 2, maxSize: 5 },
-           { id: 'large', name: 'Large Groups', minSize: 5, maxSize: 10 }
-        ]);
+        const kioskList = (data.kioskBrackets && data.kioskBrackets.length > 0)
+          ? data.kioskBrackets
+          : (data.partyBrackets && data.partyBrackets.length > 0
+            ? data.partyBrackets
+            : [
+                { id: 'small', name: 'Small Groups', minSize: 2, maxSize: 5 },
+                { id: 'large', name: 'Large Groups', minSize: 5, maxSize: 10 }
+              ]);
+        setActiveBrackets(kioskList);
       }
     });
 
@@ -258,7 +263,7 @@ function KioskContent() {
         alignItems: 'center',
         justifyContent: 'center',
         background: 'var(--color-background)',
-        color: 'white',
+        color: 'var(--color-text)',
         gap: '1rem',
         padding: '2rem',
         textAlign: 'center'
@@ -396,7 +401,8 @@ function KioskContent() {
               <select 
                  value={selectedBranch || ""} 
                  onChange={(e) => handleSelectBranch(e.target.value)}
-                 style={{background: 'rgba(255,255,255,0.08)', border:'1px solid rgba(255,255,255,0.2)', color:'var(--color-text)', padding:'0.4rem 0.75rem', borderRadius:'6px', fontSize:'0.85rem', outline:'none', cursor:'pointer'}}
+                 className="form-control"
+                 style={{width: 'auto', background: 'var(--color-surface)', border:'1px solid var(--color-border)', color:'var(--color-text)', padding:'0.4rem 0.75rem', borderRadius:'6px', fontSize:'0.85rem', outline:'none', cursor:'pointer'}}
               >
                  <option value="">-- Switch Franchise --</option>
                  {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}

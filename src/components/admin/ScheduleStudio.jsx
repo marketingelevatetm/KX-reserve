@@ -514,8 +514,10 @@ export default function ScheduleStudio({
                   textAlign: 'left',
                   padding: '0.55rem 0.7rem',
                   borderRadius: '10px',
-                  border: isSelected ? '1.5px solid var(--color-primary)' : '1px solid var(--color-border)',
-                  background: rule?.open ? 'var(--color-surface)' : 'rgba(255,255,255,0.02)',
+                  border: isSelected
+                    ? '1.5px solid var(--color-primary)'
+                    : '1px solid var(--color-border)',
+                  background: rule?.open ? 'var(--color-surface)' : 'var(--subtle-card-bg)',
                   cursor: 'pointer',
                   transition: 'all 160ms ease',
                   opacity: rule?.open ? 1 : 0.65
@@ -767,7 +769,7 @@ export default function ScheduleStudio({
                     background: isSelected
                       ? 'rgba(255, 65, 6, 0.1)'
                       : daySlots.length > 0
-                      ? 'rgba(255,255,255,0.03)'
+                      ? 'var(--subtle-card-bg)'
                       : 'transparent',
                     cursor: 'pointer',
                     display: 'flex',
@@ -845,7 +847,7 @@ export default function ScheduleStudio({
           </div>
 
           {/* Add Multiple Time Ranges Builder */}
-          <div style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid var(--color-border)', borderRadius: '12px', padding: '0.9rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          <div style={{ background: 'var(--subtle-card-bg)', border: '1px solid var(--color-border)', borderRadius: '12px', padding: '0.9rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Add Time Ranges & Tables</span>
               <button
@@ -976,7 +978,7 @@ export default function ScheduleStudio({
                       gap: '0.5rem',
                       padding: '0.55rem 0.75rem',
                       borderRadius: '10px',
-                      background: 'rgba(255,255,255,0.03)',
+                      background: 'var(--subtle-card-bg)',
                       border: '1px solid var(--color-border)'
                     }}
                   >

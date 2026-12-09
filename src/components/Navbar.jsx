@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Sun, Moon } from 'lucide-react';
 import { db } from '../firebase';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { collection, onSnapshot } from 'firebase/firestore';
 
 const Navbar = () => {
   const pathname = usePathname();
@@ -27,19 +27,26 @@ const Navbar = () => {
     }
   }, []);
 
-  // Listen to Ramadan Config for date-based visibility
+  // Listen to Ramadan Config (global + per-franchise overrides) for date-based visibility
   useEffect(() => {
-    const unsub = onSnapshot(doc(db, 'ramadanConfig', 'global'), docSnap => {
-      if (docSnap.exists()) {
-        const data = docSnap.data();
-        const today = new Date().toISOString().split('T')[0];
-        const isEnabled = data.enabled !== false;
-        const inDateWindow = data.startDate && data.endDate && today >= data.startDate && today <= data.endDate;
-        setShowRamadanLink(Boolean(isEnabled && inDateWindow));
-      } else {
-        // Fallback: default to true for demonstration
+    const unsub = onSnapshot(collection(db, 'ramadanConfig'), snap => {
+      if (snap.empty) {
         setShowRamadanLink(true);
+        return;
       }
+      const today = new Date().toISOString().split('T')[0];
+      const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const globalDoc = docs.find(d => d.id === 'global');
+
+      const isActiveWindow = (cfg) => {
+        if (!cfg || cfg.enabled === false) return false;
+        if (cfg.startDate && cfg.endDate) return today >= cfg.startDate && today <= cfg.endDate;
+        return true;
+      };
+
+      const anyCustomActive = docs.some(d => d.id !== 'global' && d.useGlobal === false && isActiveWindow(d));
+      const globalActive = isActiveWindow(globalDoc);
+      setShowRamadanLink(Boolean(globalActive || anyCustomActive));
     });
     return () => unsub();
   }, []);

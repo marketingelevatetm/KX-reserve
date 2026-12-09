@@ -528,10 +528,10 @@ export default function FloorPlanBuilder({ branchId, franchiseDoc }) {
                     border: isSelected
                       ? '2px solid var(--color-primary)'
                       : isTable
-                      ? '1.5px solid rgba(255,255,255,0.28)'
+                      ? '1.5px solid var(--subtle-border)'
                       : el.shape === 'zone'
-                      ? '1.5px dashed rgba(150,150,160,0.5)'
-                      : '1.5px solid rgba(150,150,160,0.45)',
+                      ? '1.5px dashed var(--subtle-border)'
+                      : '1.5px solid var(--subtle-border)',
                     boxShadow: isSelected ? '0 0 0 4px rgba(255,65,6,0.18)' : 'var(--shadow-sm)',
                     display: 'flex',
                     flexDirection: 'column',

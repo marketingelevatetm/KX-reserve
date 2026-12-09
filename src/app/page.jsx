@@ -12,7 +12,7 @@ import {
   signOut
 } from 'firebase/auth';
 import Link from 'next/link';
-import { Users, User, CreditCard, Clock, LogOut } from 'lucide-react';
+import { Users, CreditCard, Clock, LogOut, MapPin, Calendar, ShieldCheck, Check, ChevronRight, Sparkles } from 'lucide-react';
 import { loadStripe } from '@stripe/stripe-js';
 
 
@@ -426,51 +426,86 @@ export default function Home() {
 
   if (authLoading) return <div style={{ padding: '4rem', textAlign: 'center' }}>Loading...</div>;
 
+  const formatTime12h = (timeStr) => {
+    if (!timeStr || typeof timeStr !== 'string' || !timeStr.includes(':')) return timeStr;
+    const [hStr, mStr] = timeStr.split(':');
+    const h = parseInt(hStr, 10);
+    if (Number.isNaN(h)) return timeStr;
+    const period = h >= 12 ? 'PM' : 'AM';
+    const hour12 = h % 12 === 0 ? 12 : h % 12;
+    return `${hour12}:${mStr} ${period}`;
+  };
+
+  const selectedBranchObj = franchises.find(f => f.id === formData.franchiseId);
+
   const LeftHero = (
-    <div style={{ flex: '1 1 50%', minWidth: '320px', position: 'relative', display: 'flex', flexDirection: 'column', borderRight: '1px solid var(--color-border)' }}>
-      <div className="hero-section" style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '4rem 3rem', margin: 0, minHeight: 'calc(100vh - 80px)' }}>
-        {user && (
-          <div style={{ position: 'absolute', top: '1.5rem', right: '1.5rem', zIndex: 50 }}>
-            <button onClick={() => signOut(auth)} className="btn btn-outline" style={{ borderColor: 'white', color: 'white', padding: '0.4rem 1rem', background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)' }}>
-              <LogOut size={16} /> Sign Out
+    <div className="reserve-showcase">
+      <div className="reserve-showcase-inner">
+        <div className="reserve-topbar">
+          <div className="reserve-eyebrow-pill">
+            <span className="reserve-eyebrow-dot" />
+            <span>KarachiXpress Hospitality</span>
+          </div>
+          {user && (
+            <button onClick={() => signOut(auth)} className="reserve-signout-btn" type="button">
+              <LogOut size={15} /> Sign Out
             </button>
-          </div>
-        )}
-        <h2 className="hero-title" style={{ textAlign: 'left', fontSize: '4.5rem', lineHeight: 1.1, margin: 0 }}>The Karachi Table</h2>
-        <p className="hero-subtitle" style={{ textAlign: 'left', margin: 0, fontSize: '1.4rem', maxWidth: '400px', marginTop: '1rem' }}>Reserve Your Feast with KarachiXpress</p>
+          )}
+        </div>
 
-        {/* Big Ramadan Buffet Hero CTA */}
-        {showRamadanBanner && (
-          <div style={{ marginTop: '2.5rem', background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(0, 0, 0, 0.75))', padding: '1.75rem', borderRadius: '1.25rem', backdropFilter: 'blur(12px)', border: '1.5px solid rgba(245, 158, 11, 0.4)', maxWidth: '520px', textAlign: 'left' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#f59e0b', fontWeight: 700, fontSize: '0.9rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              <span>🌙</span> Ramadan Special 2026
-            </div>
-            <h3 style={{ fontFamily: 'var(--font-display)', fontSize: '2.2rem', fontWeight: 300, color: '#f59e0b', margin: '0.5rem 0', lineHeight: 1.1, letterSpacing: '1.2px' }}>Ramadan Iftar Buffet</h3>
-            <p style={{ fontSize: '0.95rem', color: '#e0e0e0', lineHeight: 1.5, marginBottom: '1.25rem' }}>
-              Celebrate Ramadan with your family. Daily lavish Iftar buffet at exact sunset. Seats are limited!
+        <div>
+          <div className="reserve-hero-copy">
+            <h2 className="reserve-display-title">The Karachi Table</h2>
+            <p className="reserve-hero-subtitle">
+              Reserve your evening of smoky charcoal grill, hand-ground spices, and warm hospitality at KarachiXpress.
             </p>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-              <Link href="/ramadan" className="btn btn-primary" style={{ background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: 'white', fontWeight: 700, padding: '0.75rem 1.5rem', borderRadius: 'var(--radius-md)', textDecoration: 'none' }}>
-                Reserve For Ramadan Buffet →
-              </Link>
-              <span style={{ fontSize: '0.85rem', color: '#f59e0b', fontWeight: 600 }}>Limited Seats • Iftar Buffet</span>
+            <div className="reserve-pillars">
+              <span className="reserve-pillar-chip"><Clock size={13} /> 90-Min Reserved Table</span>
+              <span className="reserve-pillar-chip"><ShieldCheck size={13} /> Card Hold Security</span>
+              <span className="reserve-pillar-chip"><Sparkles size={13} /> Real-Time Confirmation</span>
             </div>
           </div>
-        )}
 
-        <div style={{ marginTop: '2rem', textAlign: 'left', background: 'rgba(0,0,0,0.6)', padding: '2rem', borderRadius: '1rem', backdropFilter: 'blur(10px)', border: '1px solid rgba(255,255,255,0.1)', maxWidth: '520px' }}>
-          <h3 style={{ fontWeight: 300, fontFamily: 'var(--font-display)', fontSize: '2rem', color: 'var(--color-primary)', marginBottom: '1rem', letterSpacing: '1.2px' }}>Experience Authentic Spice</h3>
-          <p style={{ fontSize: '1.05rem', color: '#e0e0e0', lineHeight: 1.6, marginBottom: '1.5rem' }}>
-            Join us at the table where tradition meets modern culinary excellence. Relish in the fiery hand-ground spices, smoky charcoal BBQ, and rich curries directly imported from the bustling streets of Karachi to your plate.
+          {showRamadanBanner && (
+            <div className="reserve-ramadan-card" style={{ marginTop: '1.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#fbbf24', fontWeight: 700, fontSize: '0.78rem', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                <span>🌙</span> Ramadan Special 2026
+              </div>
+              <h3 className="reserve-ramadan-title">Ramadan Iftar Buffet</h3>
+              <p style={{ fontSize: '0.9rem', color: 'rgba(249,247,242,0.86)', lineHeight: 1.55, margin: '0 0 1rem' }}>
+                Celebrate Ramadan with your family. Daily lavish Iftar buffet served fresh at sunset.
+              </p>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem', flexWrap: 'wrap' }}>
+                <Link
+                  href="/ramadan"
+                  className="btn btn-primary"
+                  style={{ background: 'linear-gradient(135deg, #f59e0b, #d97706)', color: 'white', fontWeight: 700, padding: '0.65rem 1.2rem', borderRadius: '10px', textDecoration: 'none', fontSize: '0.88rem' }}
+                >
+                  Reserve For Ramadan Buffet →
+                </Link>
+                <span style={{ fontSize: '0.8rem', color: '#fbbf24', fontWeight: 600 }}>Limited Seats • Iftar Buffet</span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="reserve-story-card">
+          <h3 className="reserve-story-title">Experience Authentic Spice</h3>
+          <p style={{ fontSize: '0.94rem', color: 'rgba(249, 247, 242, 0.82)', lineHeight: 1.6, margin: 0 }}>
+            Join us at the table where tradition meets culinary craft — sizzling seekh kababs, slow-simmered nihari, and aromatic biryanis prepared fresh to order.
           </p>
-          <div style={{ display: 'flex', gap: '2.5rem' }}>
+          <div className="reserve-metrics">
             <div>
-              <div style={{ fontSize: '2rem', fontWeight: 'bold', color: 'white' }}>100+</div>
-              <div style={{ fontSize: '0.9rem', color: 'var(--color-primary)', textTransform: 'uppercase', fontWeight: 600 }}>Signature Dishes</div>
+              <div className="reserve-metric-value">100+</div>
+              <div className="reserve-metric-label">Signature Dishes</div>
             </div>
             <div>
-              <div style={{ fontSize: '2rem', fontWeight: 'bold', color: 'white' }}>5★</div>
-              <div style={{ fontSize: '0.9rem', color: 'var(--color-primary)', textTransform: 'uppercase', fontWeight: 600 }}>Customer Rating</div>
+              <div className="reserve-metric-value">5★</div>
+              <div className="reserve-metric-label">Guest Rating</div>
+            </div>
+            <div>
+              <div className="reserve-metric-value">{franchises.length || 2}+</div>
+              <div className="reserve-metric-label">Locations</div>
             </div>
           </div>
         </div>
@@ -480,38 +515,82 @@ export default function Home() {
 
   if (!user) {
     return (
-      <div className="home-wrapper" style={{ display: 'flex', flexWrap: 'wrap' }}>
+      <div className="reserve-shell">
         {LeftHero}
-        <div style={{ flex: '1 1 50%', minWidth: '320px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '4rem 1rem', background: 'var(--color-background)' }}>
-          <div className="mobile-container" style={{ margin: 0, width: '100%', maxWidth: '500px' }}>
-            <div className="booking-card animate-fade-in" style={{ margin: 0 }}>
-              <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem', textAlign: 'center' }}>
-                {isLogin ? 'Sign In' : 'Create Account'}
-              </h3>
-              {authError && <div style={{ color: 'var(--color-error)', marginBottom: '1rem', fontSize: '0.85rem', textAlign: 'center' }}>{authError}</div>}
-              <form onSubmit={handleAuth}>
-                {!isLogin && (
-                  <div className="form-group">
-                    <label className="form-label">Full Name</label>
-                    <input type="text" required className="form-control" value={authName} onChange={e => setAuthName(e.target.value)} />
+        <div className="reserve-panel">
+          <div className="concierge-container animate-fade-in">
+            <div className="concierge-bezel">
+              <div className="concierge-card">
+                <div style={{ marginBottom: '1.25rem', textAlign: 'center' }}>
+                  <h3 className="reserve-step-heading">
+                    {isLogin ? 'Welcome Back' : 'Create Guest Account'}
+                  </h3>
+                  <p className="reserve-step-caption" style={{ marginBottom: 0 }}>
+                    Sign in to select your branch, time slot, and secure your table hold.
+                  </p>
+                </div>
+
+                <div className="auth-tabs" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isLogin}
+                    className={`auth-tab ${isLogin ? 'active' : ''}`}
+                    onClick={() => { setIsLogin(true); setAuthError(''); }}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={!isLogin}
+                    className={`auth-tab ${!isLogin ? 'active' : ''}`}
+                    onClick={() => { setIsLogin(false); setAuthError(''); }}
+                  >
+                    Create Account
+                  </button>
+                </div>
+
+                {authError && (
+                  <div style={{
+                    color: 'var(--color-error)',
+                    background: 'rgba(239, 68, 68, 0.1)',
+                    border: '1px solid rgba(239, 68, 68, 0.3)',
+                    borderRadius: '10px',
+                    padding: '0.65rem 0.85rem',
+                    marginBottom: '1rem',
+                    fontSize: '0.84rem',
+                    textAlign: 'center'
+                  }}>
+                    {authError}
                   </div>
                 )}
-                <div className="form-group">
-                  <label className="form-label">Email Address</label>
-                  <input type="email" required className="form-control" value={authEmail} onChange={e => setAuthEmail(e.target.value)} />
+
+                <form onSubmit={handleAuth}>
+                  {!isLogin && (
+                    <div className="form-group">
+                      <label className="form-label">Full Name</label>
+                      <input type="text" required className="form-control" placeholder="e.g. Ayesha Khan" value={authName} onChange={e => setAuthName(e.target.value)} />
+                    </div>
+                  )}
+                  <div className="form-group">
+                    <label className="form-label">Email Address</label>
+                    <input type="email" required className="form-control" placeholder="guest@example.com" value={authEmail} onChange={e => setAuthEmail(e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Password</label>
+                    <input type="password" required className="form-control" placeholder="••••••••" value={authPassword} onChange={e => setAuthPassword(e.target.value)} />
+                  </div>
+                  <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '0.5rem', borderRadius: '12px', padding: '0.9rem 1.25rem' }}>
+                    <span>{isLogin ? 'Sign In & Continue' : 'Create Account & Continue'}</span>
+                    <ChevronRight size={17} />
+                  </button>
+                </form>
+
+                <div className="reserve-security-note">
+                  <ShieldCheck size={14} color="var(--color-primary)" />
+                  <span>Protected hold authorization • Deposit applied to final bill</span>
                 </div>
-                <div className="form-group">
-                  <label className="form-label">Password</label>
-                  <input type="password" required className="form-control" value={authPassword} onChange={e => setAuthPassword(e.target.value)} />
-                </div>
-                <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '0.5rem' }}>
-                  {isLogin ? 'Sign In & Book' : 'Create Account'}
-                </button>
-              </form>
-              <div style={{ textAlign: 'center', marginTop: '1.5rem' }}>
-                <button onClick={() => setIsLogin(!isLogin)} style={{ background: 'none', border: 'none', color: 'var(--color-primary)', cursor: 'pointer', fontSize: '0.9rem', textDecoration: 'underline' }}>
-                  {isLogin ? "Don't have an account? Sign up" : "Already have an account? Sign in"}
-                </button>
               </div>
             </div>
           </div>
@@ -525,16 +604,38 @@ export default function Home() {
       case 0:
         return (
           <div className="animate-fade-in">
-             <h3 className="title-primary" style={{ fontSize: '1.8rem', letterSpacing: '1.2px', marginBottom: '1.5rem' }}>Select Branch</h3>
-             {franchises.length === 0 ? <p style={{color:'var(--color-text-muted)'}}>Loading branches...</p> : (
-               <div style={{display:'grid', gap:'1rem'}}>
-                  {franchises.map(f => (
-                    <button key={f.id} className={`btn ${formData.franchiseId === f.id ? 'btn-primary' : 'btn-outline'}`} style={{textAlign:'left', padding:'1rem', justifyContent: "left"}} onClick={()=>setFormData({...formData, franchiseId: f.id})}>
-                      <strong>{f.name}</strong><br/><small style={{opacity:0.8}}>{f.location}</small>
+            <h3 className="reserve-step-heading">Choose Your Branch</h3>
+            <p className="reserve-step-caption">Select the KarachiXpress dining room you would like to visit.</p>
+            {franchises.length === 0 ? (
+              <p style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem' }}>Loading branches...</p>
+            ) : (
+              <div className="branch-grid">
+                {franchises.map(f => {
+                  const isSelected = formData.franchiseId === f.id;
+                  return (
+                    <button
+                      type="button"
+                      key={f.id}
+                      className={`branch-option ${isSelected ? 'selected' : ''}`}
+                      onClick={() => setFormData({ ...formData, franchiseId: f.id })}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', minWidth: 0 }}>
+                        <div className="branch-icon-badge">
+                          <MapPin size={18} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--color-text)' }}>{f.name}</div>
+                          <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)', marginTop: '0.15rem' }}>{f.location}</div>
+                        </div>
+                      </div>
+                      <div className="branch-check-badge">
+                        {isSelected ? <Check size={14} /> : <ChevronRight size={14} />}
+                      </div>
                     </button>
-                  ))}
-               </div>
-             )}
+                  );
+                })}
+              </div>
+            )}
           </div>
         );
       case 1: {
@@ -547,93 +648,139 @@ export default function Home() {
         const activeBracketObj = activeBrackets.find(b => b.id === formData.bracket) || activeBrackets[0];
         const optionsArray = [];
         if (activeBracketObj) {
-           for (let i = Number(activeBracketObj.minSize); i <= Number(activeBracketObj.maxSize); i++) {
-              optionsArray.push(i);
-           }
+          for (let i = Number(activeBracketObj.minSize); i <= Number(activeBracketObj.maxSize); i++) {
+            optionsArray.push(i);
+          }
         }
 
         return (
           <div className="animate-fade-in">
-            <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Select Party Size</h3>
-            <div className="bracket-selector" style={{display: 'flex', flexWrap: 'wrap', gap: '1rem'}}>
-              {activeBrackets.map(b => (
-                <div
-                  key={b.id}
-                  className={`bracket-card ${formData.bracket === b.id ? 'selected' : ''}`}
-                  onClick={() => setFormData({ ...formData, bracket: b.id, partySize: Number(b.minSize) })}
-                  style={{flex: '1 1 200px'}}
-                >
-                  <Users size={32} color={formData.bracket === b.id ? 'var(--color-primary)' : 'var(--color-text-muted)'} />
-                  <div className="bracket-title">{b.name}</div>
-                  <div className="bracket-desc">{b.minSize} - {b.maxSize} people</div>
-                </div>
-              ))}
+            <h3 className="reserve-step-heading">Party Size</h3>
+            <p className="reserve-step-caption">Select a seating group so we can allocate the right table setup.</p>
+            <div className="bracket-selector" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.85rem' }}>
+              {activeBrackets.map(b => {
+                const isSelected = formData.bracket === b.id;
+                return (
+                  <div
+                    key={b.id}
+                    className={`bracket-card ${isSelected ? 'selected' : ''}`}
+                    onClick={() => setFormData({ ...formData, bracket: b.id, partySize: Number(b.minSize) })}
+                    style={{ margin: 0, padding: '1.2rem 1rem', borderRadius: '14px' }}
+                  >
+                    <Users size={26} color={isSelected ? 'var(--color-primary)' : 'var(--color-text-muted)'} />
+                    <div className="bracket-title" style={{ fontSize: '1.05rem', marginTop: '0.5rem' }}>{b.name}</div>
+                    <div className="bracket-desc">{b.minSize} - {b.maxSize} guests</div>
+                    <div style={{ fontSize: '0.74rem', color: isSelected ? 'var(--color-primary)' : 'var(--color-text-muted)', marginTop: '0.35rem', fontWeight: 600 }}>
+                      {b.advancePrice ? `$${b.advancePrice} CAD hold` : '$10 CAD / guest hold'}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             {formData.bracket && activeBracketObj && (
-              <div className="form-group" style={{marginTop: '2rem'}}>
-                <label className="form-label">Exact Party Size</label>
+              <div className="form-group" style={{ marginTop: '1.35rem', marginBottom: 0 }}>
+                <label className="form-label">Exact Guest Count (Include Children Above 3 Years)</label>
                 <select
                   className="form-control"
                   value={formData.partySize}
-                  onChange={(e) => setFormData({ ...formData, partySize: parseInt(e.target.value) })}
+                  onChange={(e) => setFormData({ ...formData, partySize: parseInt(e.target.value, 10) })}
                 >
                   {optionsArray.map(n => <option key={n} value={n}>{n} Guests</option>)}
                 </select>
+                <p style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginTop: '0.45rem', marginBottom: 0, lineHeight: 1.45 }}>
+                  Please count children above 3 years old as guests so we allocate accurate seating and table space for your entire party.
+                </p>
               </div>
             )}
           </div>
         );
       }
-      case 2:
+      case 2: {
+        const activeDateGroup = availableSlots.find(s => s.date === formData.date) || availableSlots[0];
         return (
           <div className="animate-fade-in">
-            <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Select Date & Time</h3>
-            <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '1.5rem' }}>Note: Your request will be reviewed by our staff. Approvals block table inventory.</p>
-            
-            <div style={{display: 'flex', flexDirection: 'column', gap: '1.5rem', maxHeight: '400px', overflowY: 'auto', paddingRight: '0.5rem'}}>
-              {availableSlots.length > 0 ? availableSlots.map(slotGroup => (
-                <div key={slotGroup.date} style={{background: 'var(--color-surface)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--color-border)'}}>
-                  <div style={{fontWeight: 700, marginBottom: '1rem', fontSize: '1.1rem', color: 'var(--color-primary)'}}>
-                    {new Date(slotGroup.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
-                  </div>
-                  <div className="time-slots">
-                    {slotGroup.times.map(t => {
-                      const isSelected = formData.date === slotGroup.date && formData.time === t;
-                      return (
-                        <button
-                          key={t}
-                          className={`time-slot ${isSelected ? 'selected' : ''}`}
-                          onClick={() => setFormData({ ...formData, date: slotGroup.date, time: t })}
-                        >
-                          {t}
-                        </button>
-                      );
-                    })}
-                  </div>
+            <h3 className="reserve-step-heading">Date & Time</h3>
+            <p className="reserve-step-caption">Requests are reviewed by our host desk. Approvals reserve your table for 90 minutes.</p>
+
+            {availableSlots.length > 0 ? (
+              <>
+                <div className="date-strip">
+                  {availableSlots.map(slotGroup => {
+                    const dObj = new Date(slotGroup.date + 'T12:00:00');
+                    const isDateActive = activeDateGroup?.date === slotGroup.date;
+                    return (
+                      <button
+                        type="button"
+                        key={slotGroup.date}
+                        className={`date-chip ${isDateActive ? 'selected' : ''}`}
+                        onClick={() => setFormData({
+                          ...formData,
+                          date: slotGroup.date,
+                          time: slotGroup.times.includes(formData.time) ? formData.time : ''
+                        })}
+                      >
+                        <span className="date-chip-day">{dObj.toLocaleDateString('en-US', { weekday: 'short' })}</span>
+                        <span className="date-chip-num">{dObj.toLocaleDateString('en-US', { day: 'numeric' })}</span>
+                        <span className="date-chip-month">{dObj.toLocaleDateString('en-US', { month: 'short' })}</span>
+                      </button>
+                    );
+                  })}
                 </div>
-              )) : (
-                <div style={{ color: 'var(--color-text-muted)' }}>No upcoming slots available.</div>
-              )}
-            </div>
+
+                {activeDateGroup && (
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                      <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                        Available Times ({activeDateGroup.times.length})
+                      </span>
+                      <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+                        {new Date(activeDateGroup.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
+                      </span>
+                    </div>
+                    <div className="time-slot-grid">
+                      {activeDateGroup.times.map(t => {
+                        const isSelected = formData.date === activeDateGroup.date && formData.time === t;
+                        return (
+                          <button
+                            type="button"
+                            key={t}
+                            className={`time-slot-pill ${isSelected ? 'selected' : ''}`}
+                            onClick={() => setFormData({ ...formData, date: activeDateGroup.date, time: t })}
+                          >
+                            {formatTime12h(t)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div style={{ color: 'var(--color-text-muted)', padding: '1.25rem', borderRadius: '12px', border: '1px dashed var(--color-border)', textAlign: 'center', fontSize: '0.9rem' }}>
+                No upcoming slots available for this branch right now.
+              </div>
+            )}
           </div>
         );
+      }
       case 3:
         return (
           <div className="animate-fade-in">
-            <h3 className="title-primary" style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Contact Details</h3>
+            <h3 className="reserve-step-heading">Contact Details</h3>
+            <p className="reserve-step-caption">We will send live table approval updates via email and SMS.</p>
             <div className="form-group">
               <label className="form-label">Account Email</label>
-              <input type="email" className="form-control" disabled value={user.email} style={{ opacity: 0.7, background: 'var(--color-surface)' }} />
+              <input type="email" className="form-control" disabled value={user.email} style={{ opacity: 0.72 }} />
             </div>
-            <div className="form-group">
-              <label className="form-label">Phone Number (Required)</label>
-              <input 
-                type="tel" 
-                className="form-control" 
-                placeholder="+1 (416) 123-4567" 
-                value={formData.phone} 
-                onChange={e => setFormData({ ...formData, phone: e.target.value })} 
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Mobile Number (Required for SMS Updates)</label>
+              <input
+                type="tel"
+                className="form-control"
+                placeholder="+1 (416) 123-4567"
+                value={formData.phone}
+                onChange={e => setFormData({ ...formData, phone: e.target.value })}
                 onBlur={e => setFormData({ ...formData, phone: formatPhoneNumber(e.target.value) })}
               />
             </div>
@@ -644,70 +791,60 @@ export default function Home() {
         const activeBrackets = targetFranchise?.partyBrackets || [];
         const activeBracketObj = activeBrackets.find(b => b.id === formData.bracket) || null;
         const showCustomAdvance = activeBracketObj && activeBracketObj.advancePrice;
-        
+
         const hqData = franchises.find(f => f.id === 'hq');
         const globalLinks = hqData?.globalLinks || { terms: '#', policies: '#', cancel: '#' };
 
         return (
           <div className="animate-fade-in">
-            <h3 className="title-primary" style={{ fontSize: '1.5rem', letterSpacing: '1.2px', marginBottom: '1.5rem' }}>Review Request</h3>
+            <h3 className="reserve-step-heading">Review & Authorize</h3>
+            <p className="reserve-step-caption">Verify your booking summary and authorize the refundable deposit hold.</p>
 
-            <div className="payment-box">
-              <h4 style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Clock size={20} /> Reservation Request</h4>
-              <div className="payment-row"><span>Date:</span> <strong>{formData.date} at {formData.time}</strong></div>
-              <div className="payment-row"><span>Party Size:</span> <strong>{formData.partySize} Guests</strong></div>
-              <div className="payment-row"><span>Guest Account:</span> <strong>{user.email}</strong></div>
+            <div className="payment-box" style={{ borderRadius: '14px', padding: '1.15rem 1.25rem', marginBottom: '1rem' }}>
+              <h4 style={{ margin: '0 0 0.85rem', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.95rem', fontWeight: 700 }}>
+                <Clock size={17} color="var(--color-primary)" /> Reservation Summary
+              </h4>
+              {targetFranchise && (
+                <div className="payment-row"><span>Branch</span> <strong>{targetFranchise.name}</strong></div>
+              )}
+              <div className="payment-row">
+                <span>Date & Time</span>
+                <strong>{formData.date} at {formatTime12h(formData.time)}</strong>
+              </div>
+              <div className="payment-row"><span>Party Size</span> <strong>{formData.partySize} Guests</strong></div>
+              <div className="payment-row"><span>Guest Account</span> <strong style={{ wordBreak: 'break-all' }}>{user.email}</strong></div>
 
-              <div className="payment-total">
-                <span>Hold Deposit {showCustomAdvance ? `(${activeBracketObj.name})` : `($10/person)`}:</span>
+              <div className="payment-total" style={{ marginTop: '0.85rem', paddingTop: '0.85rem' }}>
+                <span>Hold Deposit {showCustomAdvance ? `(${activeBracketObj.name})` : '($10/person)'}</span>
                 <span>${showCustomAdvance ? activeBracketObj.advancePrice : formData.partySize * 10} CAD</span>
               </div>
             </div>
 
-            <div className="payment-box" style={{ background: 'rgba(212, 175, 55, 0.1)', borderColor: 'var(--color-secondary)' }}>
-              <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem', color: 'var(--color-text)' }}>
-                <CreditCard size={20} /> Credit Card Authorization
+            <div className="payment-box" style={{ background: 'rgba(212, 175, 55, 0.08)', borderColor: 'rgba(212, 175, 55, 0.45)', borderRadius: '14px', padding: '1.15rem 1.25rem', marginBottom: '0.5rem' }}>
+              <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 0 0.4rem', color: 'var(--color-text)', fontSize: '0.95rem', fontWeight: 700 }}>
+                <CreditCard size={17} color="#d4af37" /> Credit Card Authorization
               </h4>
-              <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginBottom: '1rem' }}>
-                Your card will be authorized now. The final charge confirms ONLY when staff accepts and assigns your table.
+              <p style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)', margin: '0 0 0.9rem', lineHeight: 1.5 }}>
+                Your card is pre-authorized now. The hold only captures once staff confirms and assigns your table.
               </p>
-              
-              <div className="form-group" style={{ marginBottom: '1rem' }}>
-                <div id="stripe-card-element" style={{
-                  padding: '0.75rem', 
-                  border: '1px solid var(--color-border)', 
-                  borderRadius: '6px', 
-                  background: 'var(--color-surface)',
-                  color: 'white'
-                }}></div>
-                {stripeError && <div style={{ color: 'var(--color-error)', fontSize: '0.85rem', marginTop: '0.5rem' }}>{stripeError}</div>}
+
+              <div className="form-group" style={{ marginBottom: '0.5rem' }}>
+                <div id="stripe-card-element" className="stripe-frame"></div>
+                {stripeError && <div style={{ color: 'var(--color-error)', fontSize: '0.84rem', marginTop: '0.5rem' }}>{stripeError}</div>}
               </div>
 
-              <div style={{marginTop: '1.5rem', marginBottom: '1rem', background: 'var(--color-background)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--color-border)', display: 'flex', alignItems: 'flex-start', gap: '0.75rem'}}>
-                <input 
-                  type="checkbox" 
-                  checked={policiesAccepted} 
-                  onChange={e => setPoliciesAccepted(e.target.checked)} 
-                  style={{marginTop: '0.25rem', width: '1.2rem', height: '1.2rem', accentColor: 'var(--color-primary)', cursor: 'pointer'}} 
+              <div className="policy-check-card" style={{ marginBottom: 0 }}>
+                <input
+                  type="checkbox"
+                  checked={policiesAccepted}
+                  onChange={e => setPoliciesAccepted(e.target.checked)}
+                  style={{ marginTop: '0.2rem', width: '1.15rem', height: '1.15rem', accentColor: 'var(--color-primary)', cursor: 'pointer', flexShrink: 0 }}
                   id="policy-checkbox"
                 />
-                <label htmlFor="policy-checkbox" style={{fontSize: '0.85rem', color: 'var(--color-text)', lineHeight: 1.5, cursor: 'pointer'}}>
-                  I understand that my credit card will be charged upon submitting the reservation request and agree to the <a href={globalLinks.terms || '#'} target="_blank" style={{color: 'var(--color-primary)', textDecoration: 'underline'}}>Terms and Conditions</a>, <a href={globalLinks.policies || '#'} target="_blank" style={{color: 'var(--color-primary)', textDecoration: 'underline'}}>Restaurant Policies</a>, and <a href={globalLinks.cancel || '#'} target="_blank" style={{color: 'var(--color-primary)', textDecoration: 'underline'}}>Cancellation Policy</a>.
+                <label htmlFor="policy-checkbox" style={{ fontSize: '0.82rem', color: 'var(--color-text)', lineHeight: 1.5, cursor: 'pointer' }}>
+                  I understand that my credit card will be charged upon submitting the reservation request and agree to the <a href={globalLinks.terms || '#'} target="_blank" rel="noreferrer" style={{ color: 'var(--color-primary)', textDecoration: 'underline' }}>Terms and Conditions</a>, <a href={globalLinks.policies || '#'} target="_blank" rel="noreferrer" style={{ color: 'var(--color-primary)', textDecoration: 'underline' }}>Restaurant Policies</a>, and <a href={globalLinks.cancel || '#'} target="_blank" rel="noreferrer" style={{ color: 'var(--color-primary)', textDecoration: 'underline' }}>Cancellation Policy</a>.
                 </label>
               </div>
-
-              <button 
-                type="button" 
-                className="btn btn-primary" 
-                onClick={() => {
-                  if (loading) return;
-                  setShowNoticeModal(true);
-                }} 
-                disabled={loading || !policiesAccepted || !stripeInstance || !cardElement || !clientSecret} 
-                style={{ width: '100%', marginTop: '1rem' }}
-              >
-                {loading ? 'Processing...' : 'Authorize & Submit Request'}
-              </button>
             </div>
           </div>
         );
@@ -723,44 +860,93 @@ export default function Home() {
     return false;
   };
 
+  const stepLabels = ['Branch', 'Guests', 'Schedule', 'Contact', 'Confirm'];
+
   return (
-    <div className="home-wrapper" style={{ display: 'flex', flexWrap: 'wrap' }}>
+    <div className="reserve-shell">
       {LeftHero}
-      <div style={{ flex: '1 1 50%', minWidth: '320px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start', padding: '4rem 1rem', background: 'var(--color-background)', height: 'calc(100vh - 80px)', overflowY: 'auto' }}>
-        <div className="mobile-container" style={{ margin: 0, width: '100%', maxWidth: '500px' }}>
+      <div className="reserve-panel">
+        <div className="concierge-container animate-fade-in">
+          <div className="concierge-bezel">
+            <div className="concierge-card">
+              <div className="step-rail" role="navigation" aria-label="Reservation steps">
+                {stepLabels.map((label, s) => {
+                  const isActive = s === step;
+                  const isCompleted = s < step;
+                  return (
+                    <button
+                      type="button"
+                      key={label}
+                      disabled={!isCompleted || loading}
+                      onClick={() => { if (isCompleted && !loading) setStep(s); }}
+                      className={`step-pill ${isActive ? 'active' : ''} ${isCompleted ? 'completed clickable' : ''}`}
+                    >
+                      <span className="step-pill-num">
+                        {isCompleted ? <Check size={12} /> : s + 1}
+                      </span>
+                      <span className="step-pill-label">{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
-
-          <div className="booking-card animate-fade-in">
-            <div className="step-indicator">
-              {[0, 1, 2, 3, 4].map(s => (
-                <div key={s} className={`step ${s === step ? 'active' : ''} ${s < step ? 'completed' : ''}`}>
-                  {s < step ? '✓' : (s === 0 ? 'B' : s)}
+              {(step > 0 && (selectedBranchObj || formData.time || step > 1)) && (
+                <div className="summary-pill-bar">
+                  {selectedBranchObj && (
+                    <span className="summary-chip">
+                      <MapPin size={12} color="var(--color-primary)" />
+                      {selectedBranchObj.name}
+                    </span>
+                  )}
+                  {step > 1 && formData.partySize && (
+                    <span className="summary-chip">
+                      <Users size={12} color="var(--color-primary)" />
+                      {formData.partySize} Guests
+                    </span>
+                  )}
+                  {step > 2 && formData.date && formData.time && (
+                    <span className="summary-chip">
+                      <Calendar size={12} color="var(--color-primary)" />
+                      {new Date(formData.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} • {formatTime12h(formData.time)}
+                    </span>
+                  )}
                 </div>
-              ))}
-            </div>
-
-            {renderStep()}
-
-            <div className="nav-buttons">
-              {step > 0 ? (
-                <button className="btn btn-outline" onClick={handleBack} disabled={loading}>Back</button>
-              ) : <div></div>}
-
-              {step < 4 ? (
-                <button className="btn btn-primary" onClick={handleNext} disabled={isNextDisabled()}>Continue</button>
-              ) : (
-                <button 
-                  type="button"
-                  className="btn btn-primary" 
-                  onClick={() => {
-                    if (loading) return;
-                    setShowNoticeModal(true);
-                  }} 
-                  disabled={loading || !policiesAccepted || !stripeInstance || !cardElement || !clientSecret}
-                >
-                  {loading ? 'Processing...' : `Submit Request`}
-                </button>
               )}
+
+              {renderStep()}
+
+              <div className="nav-buttons" style={{ marginTop: '1.5rem', paddingTop: '1.15rem', borderTop: '1px solid var(--color-border)' }}>
+                {step > 0 ? (
+                  <button type="button" className="btn btn-outline" onClick={handleBack} disabled={loading} style={{ borderRadius: '11px' }}>
+                    Back
+                  </button>
+                ) : <div />}
+
+                {step < 4 ? (
+                  <button type="button" className="btn btn-primary" onClick={handleNext} disabled={isNextDisabled()} style={{ borderRadius: '11px' }}>
+                    <span>Continue</span>
+                    <ChevronRight size={17} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      if (loading) return;
+                      setShowNoticeModal(true);
+                    }}
+                    disabled={loading || !policiesAccepted || !stripeInstance || !cardElement || !clientSecret}
+                    style={{ borderRadius: '11px', fontWeight: 700 }}
+                  >
+                    {loading ? 'Processing...' : 'Authorize & Submit Request'}
+                  </button>
+                )}
+              </div>
+
+              <div className="reserve-security-note">
+                <ShieldCheck size={14} color="var(--color-primary)" />
+                <span>Deposit applies toward your final food bill</span>
+              </div>
             </div>
           </div>
         </div>
