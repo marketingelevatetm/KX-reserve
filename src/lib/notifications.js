@@ -2,6 +2,7 @@ import { db } from '../firebase';
 import { collection, addDoc, getDoc, doc, query, where, getDocs } from 'firebase/firestore';
 import { buildCustomerEmail, buildStaffAlertEmail } from './emailTemplates';
 import { formatPhoneNumber } from './phoneUtils';
+import { formatTorontoDate } from './timezone';
 
 export const sendNotification = async ({ type, recipientId, role, subject, message, email, phone, html }) => {
   // type: 'email' | 'sms' | 'fcm'
@@ -118,7 +119,7 @@ export const triggerReservationNotifications = async (reservationData, franchise
     let formattedDate = reservationData.date;
     try {
       if (reservationData.date && reservationData.date.includes('-')) {
-        formattedDate = new Date(reservationData.date + 'T12:00:00').toLocaleDateString('en-US', {
+        formattedDate = formatTorontoDate(reservationData.date, {
           weekday: 'short',
           month: 'short',
           day: 'numeric'

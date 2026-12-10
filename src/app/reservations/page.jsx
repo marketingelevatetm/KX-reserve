@@ -6,6 +6,7 @@ import { db, auth } from '../../firebase';
 import { collection, query, where, onSnapshot, updateDoc, doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { onAuthStateChanged, signOut, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
 import { triggerReservationNotifications } from '../../lib/notifications';
+import { parseTorontoDateTimeMs } from '../../lib/timezone';
 import { Users, LogOut, Clock, CalendarDays, MapPin, ShieldCheck, ChevronRight, Sparkles } from 'lucide-react';
 
 export default function ReservationsPage() {
@@ -82,7 +83,7 @@ export default function ReservationsPage() {
   }, [user]);
 
   const handleCancelReservation = async (id, targetDate, targetTime) => {
-    const targetMs = new Date(`${targetDate}T${targetTime}:00`).getTime();
+    const targetMs = parseTorontoDateTimeMs(targetDate, targetTime);
     const diffHours = (targetMs - Date.now()) / (1000 * 60 * 60);
     
     if (diffHours < 4) {

@@ -6,6 +6,7 @@ import { db, auth } from '../../firebase';
 import { collection, addDoc, serverTimestamp, query, where, getDocs, onSnapshot, getDoc, doc } from 'firebase/firestore';
 import { triggerReservationNotifications } from '../../lib/notifications';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
+import { getTorontoDateStr, addDaysToTorontoDateStr, getTorontoDayOfWeek, formatTorontoDate } from '../../lib/timezone';
 import { onAuthStateChanged } from 'firebase/auth';
 import { Moon, Calendar, Users, CreditCard, Clock, MapPin, AlertCircle, Info, Sparkles, Check, ChevronRight, ShieldCheck } from 'lucide-react';
 import { loadStripe } from '@stripe/stripe-js';
@@ -27,8 +28,8 @@ export default function RamadanBuffetPage() {
   const [branchConfig, setBranchConfig] = useState(null);
   const [ramadanConfig, setRamadanConfig] = useState({
     enabled: true,
-    startDate: new Date().toISOString().split('T')[0],
-    endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    startDate: getTorontoDateStr(),
+    endDate: addDaysToTorontoDateStr(getTorontoDateStr(), 30),
     weekendDays: [0, 5, 6], // Sunday (0), Friday (5), Saturday (6)
     specialWeekendDates: [],
     ageBrackets: DEFAULT_AGE_BRACKETS,
@@ -37,7 +38,7 @@ export default function RamadanBuffetPage() {
 
   // Booking Inputs
   const [franchiseId, setFranchiseId] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(getTorontoDateStr());
   const [bracketCounts, setBracketCounts] = useState({ adults: 2, kids: 0, infants: 0 });
 
   // Contact Info
@@ -99,7 +100,7 @@ export default function RamadanBuffetPage() {
         : DEFAULT_AGE_BRACKETS
     }));
 
-    if (effective.startDate && new Date(effective.startDate) > new Date()) {
+    if (effective.startDate && effective.startDate > getTorontoDateStr()) {
       setDate(effective.startDate);
     }
   }, [globalConfig, branchConfig]);
@@ -220,8 +221,7 @@ export default function RamadanBuffetPage() {
   // Weekend Evaluation Helper
   const checkIsWeekend = (dateStr) => {
     if (!dateStr) return false;
-    const d = new Date(dateStr + 'T12:00:00');
-    const dayOfWeek = d.getDay(); // 0 = Sun, 5 = Fri, 6 = Sat
+    const dayOfWeek = getTorontoDayOfWeek(dateStr); // 0 = Sun, 5 = Fri, 6 = Sat
     const weekendDays = ramadanConfig.weekendDays || [0, 5, 6];
     const specialDates = ramadanConfig.specialWeekendDates || [];
     return weekendDays.includes(dayOfWeek) || specialDates.includes(dateStr);
@@ -464,7 +464,7 @@ export default function RamadanBuffetPage() {
                   {date && (
                     <span className="summary-chip">
                       <Calendar size={12} color="#f59e0b" />
-                      {new Date(date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      {formatTorontoDate(date, { month: 'short', day: 'numeric' })}
                     </span>
                   )}
                   {step > 1 && (

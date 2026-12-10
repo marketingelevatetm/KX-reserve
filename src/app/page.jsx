@@ -5,6 +5,7 @@ import { db, auth } from '../firebase';
 import { collection, addDoc, serverTimestamp, query, where, getDocs, onSnapshot, updateDoc, doc, getDoc, setDoc } from 'firebase/firestore';
 import { triggerReservationNotifications } from '../lib/notifications';
 import { formatPhoneNumber } from '../lib/phoneUtils';
+import { getTorontoDateStr, parseTorontoDateTimeMs, formatTorontoDate } from '../lib/timezone';
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -46,7 +47,7 @@ export default function Home() {
   const [showRamadanBanner, setShowRamadanBanner] = useState(false);
   const [formData, setFormData] = useState({
     franchiseId: '',
-    date: new Date().toISOString().split('T')[0],
+    date: getTorontoDateStr(),
     bracket: '',
     partySize: 2,
     time: '',
@@ -61,7 +62,7 @@ export default function Home() {
     const unsubC = onSnapshot(doc(db, 'ramadanConfig', 'global'), docSnap => {
       if (docSnap.exists()) {
         const data = docSnap.data();
-        const today = new Date().toISOString().split('T')[0];
+        const today = getTorontoDateStr();
         const isEnabled = data.enabled !== false;
         const inDateWindow = data.startDate && data.endDate && today >= data.startDate && today <= data.endDate;
         setShowRamadanBanner(Boolean(isEnabled && inDateWindow));
@@ -99,7 +100,7 @@ export default function Home() {
   useEffect(() => {
     if (!formData.bracket) return;
     const fetchSlots = async () => {
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = getTorontoDateStr();
       const slotSnap = await getDocs(query(collection(db, 'slots'), where('date', '>=', todayStr)));
       const resSnap = await getDocs(query(collection(db, 'reservations'), where('date', '>=', todayStr)));
 
@@ -132,9 +133,8 @@ export default function Home() {
           .filter(r => r.time === s.time && r.date === s.date && r.bracket === formData.bracket)
           .reduce((acc, r) => acc + ((Array.isArray(r.tables) && r.tables.length > 1) ? r.tables.length : 1), 0);
 
-        // Time rule evaluation
-        const targetDateStr = `${s.date}T${s.time}:00`;
-        const targetMs = new Date(targetDateStr).getTime();
+        // Evaluate slot availability strictly in restaurant Toronto timezone (America/Toronto)
+        const targetMs = parseTorontoDateTimeMs(s.date, s.time);
         const diffHours = (targetMs - nowMs) / (1000 * 60 * 60);
 
         if (cap - booked > 0 && diffHours >= 0) {
@@ -158,7 +158,7 @@ export default function Home() {
   }, [formData.date, formData.bracket, formData.franchiseId]);
 
   const handleCancelReservation = async (id, targetDate, targetTime) => {
-    const targetMs = new Date(`${targetDate}T${targetTime}:00`).getTime();
+    const targetMs = parseTorontoDateTimeMs(targetDate, targetTime);
     const diffHours = (targetMs - Date.now()) / (1000 * 60 * 60);
     
     if (diffHours < 4) {
@@ -701,13 +701,12 @@ export default function Home() {
         return (
           <div className="animate-fade-in">
             <h3 className="reserve-step-heading">Date & Time</h3>
-            <p className="reserve-step-caption">Requests are reviewed by our host desk. Approvals reserve your table for 90 minutes.</p>
+            <p className="reserve-step-caption">Requests are reviewed by our host desk. All times are in Toronto time (ET) and reserve your table for 90 minutes.</p>
 
             {availableSlots.length > 0 ? (
               <>
                 <div className="date-strip">
                   {availableSlots.map(slotGroup => {
-                    const dObj = new Date(slotGroup.date + 'T12:00:00');
                     const isDateActive = activeDateGroup?.date === slotGroup.date;
                     return (
                       <button
@@ -720,9 +719,9 @@ export default function Home() {
                           time: slotGroup.times.includes(formData.time) ? formData.time : ''
                         })}
                       >
-                        <span className="date-chip-day">{dObj.toLocaleDateString('en-US', { weekday: 'short' })}</span>
-                        <span className="date-chip-num">{dObj.toLocaleDateString('en-US', { day: 'numeric' })}</span>
-                        <span className="date-chip-month">{dObj.toLocaleDateString('en-US', { month: 'short' })}</span>
+                        <span className="date-chip-day">{formatTorontoDate(slotGroup.date, { weekday: 'short' })}</span>
+                        <span className="date-chip-num">{formatTorontoDate(slotGroup.date, { day: 'numeric' })}</span>
+                        <span className="date-chip-month">{formatTorontoDate(slotGroup.date, { month: 'short' })}</span>
                       </button>
                     );
                   })}
@@ -735,7 +734,7 @@ export default function Home() {
                         Available Times ({activeDateGroup.times.length})
                       </span>
                       <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
-                        {new Date(activeDateGroup.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
+                        {formatTorontoDate(activeDateGroup.date, { weekday: 'long', month: 'short', day: 'numeric' })}
                       </span>
                     </div>
                     <div className="time-slot-grid">
@@ -907,7 +906,7 @@ export default function Home() {
                   {step > 2 && formData.date && formData.time && (
                     <span className="summary-chip">
                       <Calendar size={12} color="var(--color-primary)" />
-                      {new Date(formData.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} • {formatTime12h(formData.time)}
+                      {formatTorontoDate(formData.date, { month: 'short', day: 'numeric' })} • {formatTime12h(formData.time)}
                     </span>
                   )}
                 </div>

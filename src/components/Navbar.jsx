@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Sun, Moon } from 'lucide-react';
 import { db } from '../firebase';
+import { getTorontoDateStr } from '../lib/timezone';
 import { collection, onSnapshot } from 'firebase/firestore';
 
 const Navbar = () => {
@@ -34,7 +35,7 @@ const Navbar = () => {
         setShowRamadanLink(true);
         return;
       }
-      const today = new Date().toISOString().split('T')[0];
+      const today = getTorontoDateStr();
       const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       const globalDoc = docs.find(d => d.id === 'global');
 

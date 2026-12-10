@@ -26,6 +26,7 @@ import {
 import { auth, db, firebaseConfig } from '../../firebase';
 import { triggerReservationNotifications, triggerWaitlistNotifications } from '../../lib/notifications';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
+import { getTorontoDateStr, addDaysToTorontoDateStr, parseTorontoDateTimeMs, formatTorontoDate, getTorontoHour } from '../../lib/timezone';
 import { 
   Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon, Sun, Menu, X, Tv, ExternalLink, Map as MapIcon
 } from 'lucide-react';
@@ -1932,12 +1933,12 @@ function SVGLineChart({ data }) {
 }
 
 const getReservationDateTime = (r) => {
-  if (r.date && r.time) {
+  if (r.date) {
     try {
-      const [hour, min] = r.time.split(':');
-      const [y, m, d] = r.date.split('-');
-      return new Date(parseInt(y), parseInt(m) - 1, parseInt(d), parseInt(hour), parseInt(min));
-    } catch(e) {}
+      const timeVal = r.time && String(r.time).includes(':') ? r.time : '12:00';
+      const ms = parseTorontoDateTimeMs(r.date, timeVal);
+      if (Number.isFinite(ms)) return new Date(ms);
+    } catch (e) {}
   }
   if (r.createdAt) return r.createdAt.toDate ? r.createdAt.toDate() : new Date(r.createdAt);
   if (r.timestamp) return r.timestamp.toDate ? r.timestamp.toDate() : new Date(r.timestamp);
@@ -2003,23 +2004,16 @@ function ReportingTab({ userFranchiseId }) {
   }, [userFranchiseId, selectedBranchId]);
 
   const filteredReservations = React.useMemo(() => {
+    const todayTor = getTorontoDateStr();
+    const todayStartMs = parseTorontoDateTimeMs(todayTor, '00:00');
     return reservationsData.filter(item => {
       const diningDate = getReservationDateTime(item);
-      const now = new Date();
-      
-      const startOfToday = new Date();
-      startOfToday.setHours(0, 0, 0, 0);
-      
-      const startOfDining = new Date(diningDate);
-      startOfDining.setHours(0, 0, 0, 0);
-      
-      const diffMs = startOfToday - startOfDining;
-      const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
-      
+      const itemTorDate = item.date && item.date.includes('-') ? item.date : getTorontoDateStr(diningDate);
+      const itemStartMs = parseTorontoDateTimeMs(itemTorDate, '00:00');
+      const diffDays = Math.round((todayStartMs - itemStartMs) / 86400000);
+
       if (timeRange === 'today') {
-        const todayStr = now.toLocaleDateString([], { month: 'short', day: 'numeric' });
-        const itemDateStr = diningDate.toLocaleDateString([], { month: 'short', day: 'numeric' });
-        return todayStr === itemDateStr;
+        return itemTorDate === todayTor;
       }
       if (timeRange === '7d') {
         return Math.abs(diffDays) <= 7;
@@ -2029,32 +2023,23 @@ function ReportingTab({ userFranchiseId }) {
       }
       if (timeRange === 'custom') {
         if (!startDate || !endDate) return true;
-        const start = new Date(startDate + 'T00:00:00');
-        const end = new Date(endDate + 'T23:59:59');
-        return diningDate >= start && diningDate <= end;
+        return itemTorDate >= startDate && itemTorDate <= endDate;
       }
       return true;
     });
   }, [reservationsData, timeRange, startDate, endDate]);
 
   const filteredWaitlist = React.useMemo(() => {
+    const todayTor = getTorontoDateStr();
+    const todayStartMs = parseTorontoDateTimeMs(todayTor, '00:00');
     return waitlistData.filter(item => {
       const waitDate = getWaitlistDateTime(item);
-      const now = new Date();
-      
-      const startOfToday = new Date();
-      startOfToday.setHours(0, 0, 0, 0);
-      
-      const startOfWait = new Date(waitDate);
-      startOfWait.setHours(0, 0, 0, 0);
-      
-      const diffMs = startOfToday - startOfWait;
-      const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
-      
+      const itemTorDate = getTorontoDateStr(waitDate);
+      const itemStartMs = parseTorontoDateTimeMs(itemTorDate, '00:00');
+      const diffDays = Math.round((todayStartMs - itemStartMs) / 86400000);
+
       if (timeRange === 'today') {
-        const todayStr = now.toLocaleDateString([], { month: 'short', day: 'numeric' });
-        const itemDateStr = waitDate.toLocaleDateString([], { month: 'short', day: 'numeric' });
-        return todayStr === itemDateStr;
+        return itemTorDate === todayTor;
       }
       if (timeRange === '7d') {
         return Math.abs(diffDays) <= 7;
@@ -2064,9 +2049,7 @@ function ReportingTab({ userFranchiseId }) {
       }
       if (timeRange === 'custom') {
         if (!startDate || !endDate) return true;
-        const start = new Date(startDate + 'T00:00:00');
-        const end = new Date(endDate + 'T23:59:59');
-        return waitDate >= start && waitDate <= end;
+        return itemTorDate >= startDate && itemTorDate <= endDate;
       }
       return true;
     });
@@ -2157,6 +2140,13 @@ function ReportingTab({ userFranchiseId }) {
     let limit = 7;
     let isDaily = true;
 
+    const todayTor = getTorontoDateStr();
+    const formatTwoHourBucket = (h24) => {
+      const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+      const ampm = h24 >= 12 ? 'PM' : 'AM';
+      return `${String(h12).padStart(2, '0')}:00 ${ampm}`;
+    };
+
     if (timeRange === 'today') {
       limit = 12;
       isDaily = false;
@@ -2168,8 +2158,8 @@ function ReportingTab({ userFranchiseId }) {
       isDaily = true;
     } else if (timeRange === 'custom') {
       if (startDate && endDate) {
-        const start = new Date(startDate + 'T00:00:00');
-        const end = new Date(endDate + 'T23:59:59');
+        const start = parseTorontoDateTimeMs(startDate, '00:00');
+        const end = parseTorontoDateTimeMs(endDate, '23:59') + 59999;
         const diffMs = end - start;
         limit = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
         if (limit <= 0) limit = 1;
@@ -2177,9 +2167,8 @@ function ReportingTab({ userFranchiseId }) {
         isDaily = true;
         
         for (let i = 0; i < limit; i++) {
-          const temp = new Date(start);
-          temp.setDate(start.getDate() + i);
-          const dateStr = temp.toLocaleDateString([], { month: 'short', day: 'numeric' });
+          const dStr = addDaysToTorontoDateStr(startDate, i);
+          const dateStr = formatTorontoDate(dStr, { month: 'short', day: 'numeric' });
           dates.push(dateStr);
           counts[dateStr] = 0;
           revenue[dateStr] = 0;
@@ -2192,19 +2181,20 @@ function ReportingTab({ userFranchiseId }) {
 
     if (timeRange !== 'custom' || (!startDate || !endDate)) {
       if (!isDaily) {
+        const curHour = getTorontoHour();
         for (let i = limit - 1; i >= 0; i--) {
-          const d = new Date();
-          d.setHours(d.getHours() - (i * 2));
-          const hourStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-          dates.push(hourStr);
-          counts[hourStr] = 0;
-          revenue[hourStr] = 0;
+          const targetHour = (Math.floor((curHour - (i * 2)) / 2) * 2 + 24) % 24;
+          const hourStr = formatTwoHourBucket(targetHour);
+          if (!dates.includes(hourStr)) {
+            dates.push(hourStr);
+            counts[hourStr] = 0;
+            revenue[hourStr] = 0;
+          }
         }
       } else {
         for (let i = limit - 1; i >= 0; i--) {
-          const d = new Date();
-          d.setDate(d.getDate() - i);
-          const dateStr = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+          const dStr = addDaysToTorontoDateStr(todayTor, -i);
+          const dateStr = formatTorontoDate(dStr, { month: 'short', day: 'numeric' });
           dates.push(dateStr);
           counts[dateStr] = 0;
           revenue[dateStr] = 0;
@@ -2217,13 +2207,12 @@ function ReportingTab({ userFranchiseId }) {
         const diningDate = getReservationDateTime(r);
         let key = '';
         if (!isDaily) {
-          const hour = diningDate.getHours();
+          const hour = getTorontoHour(diningDate);
           const targetHour = Math.floor(hour / 2) * 2;
-          const tempDate = new Date();
-          tempDate.setHours(targetHour, 0, 0, 0);
-          key = tempDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          key = formatTwoHourBucket(targetHour);
         } else {
-          key = diningDate.toLocaleDateString([], { month: 'short', day: 'numeric' });
+          const dStr = r.date && r.date.includes('-') ? r.date : getTorontoDateStr(diningDate);
+          key = formatTorontoDate(dStr, { month: 'short', day: 'numeric' });
         }
         if (counts[key] !== undefined) {
           counts[key] += (r.partySize || 0);
@@ -2237,13 +2226,11 @@ function ReportingTab({ userFranchiseId }) {
         const waitDate = getWaitlistDateTime(w);
         let key = '';
         if (!isDaily) {
-          const hour = waitDate.getHours();
+          const hour = getTorontoHour(waitDate);
           const targetHour = Math.floor(hour / 2) * 2;
-          const tempDate = new Date();
-          tempDate.setHours(targetHour, 0, 0, 0);
-          key = tempDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          key = formatTwoHourBucket(targetHour);
         } else {
-          key = waitDate.toLocaleDateString([], { month: 'short', day: 'numeric' });
+          key = formatTorontoDate(getTorontoDateStr(waitDate), { month: 'short', day: 'numeric' });
         }
         if (counts[key] !== undefined) {
           counts[key] += (w.partySize || 0);
@@ -3119,8 +3106,8 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
   const DEFAULT_RAMADAN = {
     enabled: true,
     useGlobal: false,
-    startDate: new Date().toISOString().split('T')[0],
-    endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    startDate: getTorontoDateStr(),
+    endDate: addDaysToTorontoDateStr(getTorontoDateStr(), 30),
     dailyCapacity: 60,
     weekendDays: [0, 5, 6], // Sun, Fri, Sat
     specialWeekendDates: [],

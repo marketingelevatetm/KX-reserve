@@ -6,6 +6,7 @@ import { auth, db } from '../../firebase';
 import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import { LogOut, ExternalLink } from 'lucide-react';
+import { getTorontoDateStr, formatTorontoClock } from '../../lib/timezone';
 
 function KioskContent() {
   const searchParams = useSearchParams();
@@ -90,10 +91,10 @@ function KioskContent() {
       setFranchises(list);
     });
 
-    setCurrentTime(new Date().toLocaleTimeString());
+    setCurrentTime(formatTorontoClock());
     setNow(Date.now());
     const timer = setInterval(() => {
-      setCurrentTime(new Date().toLocaleTimeString());
+      setCurrentTime(formatTorontoClock());
       setNow(Date.now());
     }, 1000);
 
@@ -536,8 +537,8 @@ function CustomerQueuePass({ partyId }) {
       ? party.timestamp.toMillis() 
       : (typeof party.timestamp?.toDate === 'function' ? party.timestamp.toDate().getTime() : (party.createdMs || now));
 
-    // 1. Session date check: Walkin queues are valid only for today's session
-    const isToday = new Date(createdMs).toDateString() === new Date(now).toDateString();
+    // 1. Session date check: Walkin queues are valid only for today's Toronto session
+    const isToday = getTorontoDateStr(createdMs) === getTorontoDateStr(now);
     if (!isToday) {
       return { expired: true, message: 'This queue pass has expired because the dining session has ended.' };
     }

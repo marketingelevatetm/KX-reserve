@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { triggerReservationNotifications } from '../../lib/notifications';
+import { getTorontoDateStr, addDaysToTorontoDateStr, getTorontoYearMonth, formatTorontoDate } from '../../lib/timezone';
 import {
   getAllTablesFromFloorPlan,
   getReservationTableLabels,
@@ -42,8 +43,8 @@ import {
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export default function ReservationWorkspace({ userFranchiseId }) {
-  const todayStr = new Date().toISOString().split('T')[0];
-  const tomorrowStr = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+  const todayStr = getTorontoDateStr();
+  const tomorrowStr = addDaysToTorontoDateStr(todayStr, 1);
 
   const [reservations, setReservations] = useState([]);
   const [returningIds, setReturningIds] = useState(new Set());
@@ -62,8 +63,8 @@ export default function ReservationWorkspace({ userFranchiseId }) {
   // Rich Calendar Modal state
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [calMonth, setCalMonth] = useState(() => {
-    const d = new Date();
-    return new Date(d.getFullYear(), d.getMonth(), 1);
+    const { year, month } = getTorontoYearMonth();
+    return new Date(year, month, 1);
   });
 
   // Drag / Ticket selection & 2-table Combine state
@@ -563,7 +564,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
   const formattedDateChip =
     dateFilter === 'all'
       ? 'All Dates'
-      : new Date(dateFilter + 'T12:00:00').toLocaleDateString('en-US', {
+      : formatTorontoDate(dateFilter, {
           weekday: 'short',
           month: 'short',
           day: 'numeric',
@@ -1344,8 +1345,8 @@ export default function ReservationWorkspace({ userFranchiseId }) {
               className="btn btn-outline"
               style={{ padding: '0.32rem 0.65rem', fontSize: '0.78rem' }}
               onClick={() => {
-                const now = new Date();
-                setCalMonth(new Date(now.getFullYear(), now.getMonth(), 1));
+                const { year, month } = getTorontoYearMonth();
+                setCalMonth(new Date(year, month, 1));
                 setDateFilter(todayStr);
                 setTimeFilter('all');
                 setCalendarOpen(false);

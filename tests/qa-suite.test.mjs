@@ -11,6 +11,15 @@ import {
   timeToMinutes
 } from '../src/lib/floorPlanPresets.js';
 import { formatPhoneNumber } from '../src/lib/phoneUtils.js';
+import {
+  STORE_TIMEZONE,
+  getTorontoDateStr,
+  addDaysToTorontoDateStr,
+  parseTorontoDateTimeMs,
+  getTorontoDayOfWeek,
+  formatTorontoDate,
+  getTorontoHour
+} from '../src/lib/timezone.js';
 
 // =========================================================================
 // Helper: Extracted exact checkExpiration logic from src/app/kiosk/page.jsx
@@ -319,4 +328,48 @@ test('Standard Reservation & Cohesive Concierge Layout: kids-over-3 count note &
   assert.ok(homeSrc.includes('className="reserve-shell"'), 'Home page uses concierge reserve-shell');
   assert.ok(ramadanSrc.includes('className="reserve-shell"'), 'Ramadan page uses concierge reserve-shell');
   assert.ok(reservationsSrc.includes('className="reserve-shell"'), 'Reservations page uses concierge reserve-shell');
+});
+
+test('Timezone America/Toronto: 6:00 PM Toronto slot stays available when viewer is at 7:20 PM PKT (+05:00)', () => {
+  assert.equal(STORE_TIMEZONE, 'America/Toronto');
+
+  // 7:20 PM PKT (UTC+5) on Dec 10, 2026 = 14:20 UTC = 9:20 AM EST in Toronto
+  const nowPktEveningMs = Date.parse('2026-12-10T14:20:00Z');
+  const slotToronto6pmMs = parseTorontoDateTimeMs('2026-12-10', '18:00');
+  const diffHours = (slotToronto6pmMs - nowPktEveningMs) / (1000 * 60 * 60);
+
+  assert.equal(slotToronto6pmMs, Date.parse('2026-12-10T23:00:00Z'), '6:00 PM EST resolves strictly to 23:00Z');
+  assert.ok(diffHours > 8, `Expected > 8 hours remaining until 6pm Toronto, got ${diffHours.toFixed(2)}h`);
+
+  // Once it becomes 6:01 PM Toronto (23:01Z), slot expires regardless of browser timezone
+  const afterToronto6pmMs = Date.parse('2026-12-10T23:01:00Z');
+  assert.ok(slotToronto6pmMs - afterToronto6pmMs < 0);
+
+  // EST vs EDT check: July 15, 2026 is EDT (UTC-4), so 18:00 Toronto = 22:00Z
+  assert.equal(parseTorontoDateTimeMs('2026-07-15', '18:00'), Date.parse('2026-07-15T22:00:00Z'));
+
+  // Evening Toronto rollover check: 8:30 PM EST Dec 10 is 01:30Z Dec 11 UTC, but MUST remain 2026-12-10 in Toronto
+  const lateEveningTorontoMs = Date.parse('2026-12-11T01:30:00Z');
+  assert.equal(getTorontoDateStr(lateEveningTorontoMs), '2026-12-10');
+  assert.equal(getTorontoHour(lateEveningTorontoMs), 20);
+  assert.equal(addDaysToTorontoDateStr('2026-12-10', 1), '2026-12-11');
+  assert.equal(getTorontoDayOfWeek('2026-12-11'), 5); // Friday
+  assert.match(formatTorontoDate('2026-12-10', { month: 'short', day: 'numeric' }), /Dec 10/);
+});
+
+test('Timezone Wiring: all booking, admin, navbar, notification & kiosk checks use timezone helper', () => {
+  const files = [
+    '../src/app/page.jsx',
+    '../src/app/ramadan/page.jsx',
+    '../src/app/reservations/page.jsx',
+    '../src/components/Navbar.jsx',
+    '../src/lib/notifications.js',
+    '../src/components/admin/ScheduleStudio.jsx',
+    '../src/components/admin/ReservationWorkspace.jsx',
+    '../src/app/kiosk/page.jsx'
+  ];
+  for (const rel of files) {
+    const src = fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.ok(src.includes('timezone'), `${rel} must import Toronto timezone helpers`);
+  }
 });

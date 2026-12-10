@@ -9,6 +9,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { getAllTablesFromFloorPlan } from '../../lib/floorPlanPresets';
+import { getTorontoDateStr, getTorontoYearMonth, getTorontoDayOfWeek, formatTorontoDate } from '../../lib/timezone';
 import {
   Calendar as CalendarIcon,
   ChevronLeft,
@@ -66,10 +67,10 @@ export default function ScheduleStudio({
   slots = [],
   reservations = []
 }) {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getTorontoDateStr();
   const [viewDate, setViewDate] = useState(() => {
-    const d = new Date();
-    return new Date(d.getFullYear(), d.getMonth(), 1);
+    const { year, month } = getTorontoYearMonth();
+    return new Date(year, month, 1);
   });
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [showWeeklyDrawer, setShowWeeklyDrawer] = useState(false);
@@ -273,12 +274,12 @@ export default function ScheduleStudio({
     const month = viewDate.getMonth();
     const totalDays = new Date(year, month + 1, 0).getDate();
     const targetDates = [];
-    const selectedDow = new Date(selectedDate + 'T12:00:00').getDay();
+    const selectedDow = getTorontoDayOfWeek(selectedDate);
 
     for (let day = 1; day <= totalDays; day++) {
       const dStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
       if (dStr < todayStr || dStr === selectedDate) continue;
-      const dow = new Date(dStr + 'T12:00:00').getDay();
+      const dow = getTorontoDayOfWeek(dStr);
       if (mode === 'weekends' && (dow === 0 || dow === 6)) targetDates.push(dStr);
       else if (mode === 'same_dow' && dow === selectedDow) targetDates.push(dStr);
       else if (mode === 'month') targetDates.push(dStr);
@@ -348,7 +349,7 @@ export default function ScheduleStudio({
       for (let day = 1; day <= totalDays; day++) {
         const dStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
         if (dStr < todayStr) continue;
-        const dow = new Date(dStr + 'T12:00:00').getDay();
+        const dow = getTorontoDayOfWeek(dStr);
         const rule = weeklyRules[dow];
         const existing = slotsByDate[dStr] || [];
 
@@ -714,8 +715,8 @@ export default function ScheduleStudio({
                 className="btn btn-outline"
                 style={{ padding: '0.35rem 0.7rem', fontSize: '0.78rem' }}
                 onClick={() => {
-                  const now = new Date();
-                  setViewDate(new Date(now.getFullYear(), now.getMonth(), 1));
+                  const { year, month } = getTorontoYearMonth();
+                  setViewDate(new Date(year, month, 1));
                   setSelectedDate(todayStr);
                 }}
               >
@@ -825,7 +826,7 @@ export default function ScheduleStudio({
                 Day Schedule Inspector
               </div>
               <h3 style={{ fontSize: '1.2rem', fontWeight: 700, margin: '0.15rem 0 0', color: 'var(--color-text)' }}>
-                {new Date(selectedDate + 'T12:00:00').toLocaleDateString('en-US', {
+                {formatTorontoDate(selectedDate, {
                   weekday: 'long',
                   month: 'short',
                   day: 'numeric',
@@ -947,7 +948,7 @@ export default function ScheduleStudio({
                     onClick={() => handleCopyDay('same_dow')}
                     title="Copy this day's slots to the same weekday across this month"
                   >
-                    <Copy size={12} /> Copy to All {WEEKDAYS[new Date(selectedDate + 'T12:00:00').getDay()]}s
+                    <Copy size={12} /> Copy to All {WEEKDAYS[getTorontoDayOfWeek(selectedDate)]}s
                   </button>
                   <button
                     type="button"
