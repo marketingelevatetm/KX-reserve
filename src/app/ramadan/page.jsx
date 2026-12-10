@@ -167,9 +167,12 @@ export default function RamadanBuffetPage() {
     }
     if (franchiseId && !stripeInstance) {
       const selectedFranchise = franchises.find(f => f.id === franchiseId);
-      const pubKey = selectedFranchise?.stripePublishableKey || process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
-      if (pubKey) {
-        loadStripe(pubKey).then(stripe => {
+      const pubKey = selectedFranchise?.stripePublishableKey;
+      if (!pubKey) {
+        setStripeError('Online payment is not configured for this branch.');
+        return;
+      }
+      loadStripe(pubKey).then(stripe => {
           setStripeInstance(stripe);
           if (stripe && typeof window !== 'undefined' && window.Stripe) {
             const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
@@ -195,7 +198,6 @@ export default function RamadanBuffetPage() {
             }
           }
         }).catch(err => console.error("Failed to load Stripe:", err));
-      }
     }
   }, [step, franchiseId, franchises]);
 

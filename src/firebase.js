@@ -19,5 +19,4 @@ export const db = getFirestore(app);
 export const auth = getAuth(app);
 export const functions = getFunctions(app);
 
-export const STRIPE_PUBLIC_KEY = process.env.NEXT_PUBLIC_STRIPE_PUBLIC_KEY; 
 export const TWILIO_SENDER_NUMBER = process.env.NEXT_PUBLIC_TWILIO_SENDER_NUMBER; 
