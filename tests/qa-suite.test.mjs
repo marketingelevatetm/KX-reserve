@@ -374,11 +374,21 @@ test('Timezone Wiring: all booking, admin, navbar, notification & kiosk checks u
   }
 });
 
-test('Admin Clock & Bracket-Constrained Waitlist: real-time clock + no hardcoded 2..20 override', () => {
+test('Admin Clock & Walk-in Adults/Kids/Infants Auto-Calc: total excludes babies + real-time clock', () => {
   const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
   assert.ok(adminSrc.includes('function TorontoDigitalClock()'), 'AdminDashboard must define TorontoDigitalClock');
   assert.ok(adminSrc.includes('<TorontoDigitalClock />'), 'Admin topbar must render live Toronto clock');
-  assert.ok(adminSrc.includes('const allowedSizes = React.useMemo'), 'WaitlistTab must derive allowedSizes from activeBrackets');
-  assert.ok(!adminSrc.includes('Array.from({length: 19}'), 'WaitlistTab must not hardcode 2..20 party size dropdown');
+  assert.ok(adminSrc.includes('const totalSeatedCount = adultsNum + kidsNum;'), 'WaitlistTab must auto-calculate total from Adults + Kids only (excluding babies/infants)');
+  assert.ok(adminSrc.includes('infantsCount: infantsNum'), 'WaitlistTab must store infantsCount separately');
+  assert.ok(!adminSrc.includes('Array.from({length: 19}'), 'WaitlistTab must not use hardcoded 2..20 dropdown');
   assert.ok(adminSrc.includes('if (!matchingBracket)'), 'WaitlistTab must reject out-of-bracket sizes cleanly');
+});
+
+test('Reservation & Walk-in Slot Sorting: Settings bracket move/sort + Waitlist queue move', () => {
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+  assert.ok(adminSrc.includes('setBrackets(moveArrayItem(brackets'), 'Reservation brackets support drag/button move reordering');
+  assert.ok(adminSrc.includes('setBrackets(sortByMinMaxSize(brackets))'), 'Reservation brackets support sorting by size');
+  assert.ok(adminSrc.includes('setKioskBrackets(moveArrayItem(kioskBrackets'), 'Walk-in brackets support drag/button move reordering');
+  assert.ok(adminSrc.includes('setKioskBrackets(sortByMinMaxSize(kioskBrackets))'), 'Walk-in brackets support sorting by size');
+  assert.ok(adminSrc.includes('moveQueuePosition'), 'Waitlist queue supports moving parties up/down within same branch & bracket');
 });
