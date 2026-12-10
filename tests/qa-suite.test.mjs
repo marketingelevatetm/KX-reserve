@@ -373,3 +373,12 @@ test('Timezone Wiring: all booking, admin, navbar, notification & kiosk checks u
     assert.ok(src.includes('timezone'), `${rel} must import Toronto timezone helpers`);
   }
 });
+
+test('Admin Clock & Bracket-Constrained Waitlist: real-time clock + no hardcoded 2..20 override', () => {
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+  assert.ok(adminSrc.includes('function TorontoDigitalClock()'), 'AdminDashboard must define TorontoDigitalClock');
+  assert.ok(adminSrc.includes('<TorontoDigitalClock />'), 'Admin topbar must render live Toronto clock');
+  assert.ok(adminSrc.includes('const allowedSizes = React.useMemo'), 'WaitlistTab must derive allowedSizes from activeBrackets');
+  assert.ok(!adminSrc.includes('Array.from({length: 19}'), 'WaitlistTab must not hardcode 2..20 party size dropdown');
+  assert.ok(adminSrc.includes('if (!matchingBracket)'), 'WaitlistTab must reject out-of-bracket sizes cleanly');
+});

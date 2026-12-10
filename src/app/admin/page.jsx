@@ -26,7 +26,7 @@ import {
 import { auth, db, firebaseConfig } from '../../firebase';
 import { triggerReservationNotifications, triggerWaitlistNotifications } from '../../lib/notifications';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
-import { getTorontoDateStr, addDaysToTorontoDateStr, parseTorontoDateTimeMs, formatTorontoDate, getTorontoHour } from '../../lib/timezone';
+import { getTorontoDateStr, addDaysToTorontoDateStr, parseTorontoDateTimeMs, formatTorontoDate, getTorontoHour, formatTorontoClock } from '../../lib/timezone';
 import { 
   Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon, Sun, Menu, X, Tv, ExternalLink, Map as MapIcon
 } from 'lucide-react';
@@ -34,6 +34,38 @@ import ScheduleStudio from '../../components/admin/ScheduleStudio';
 import FloorPlanBuilder from '../../components/admin/FloorPlanBuilder';
 import ReservationWorkspace from '../../components/admin/ReservationWorkspace';
 import AdminModal from '../../components/admin/AdminModal';
+
+function TorontoDigitalClock() {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const clockStr = formatTorontoClock(nowMs, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true
+  });
+  const dateStr = formatTorontoDate(getTorontoDateStr(nowMs), {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric'
+  });
+
+  return (
+    <div className="admin-clock-widget" aria-label="Toronto Restaurant Time">
+      <span className="admin-clock-live-dot" />
+      <Clock size={16} color="var(--color-primary)" />
+      <span className="admin-clock-time">{clockStr}</span>
+      <span className="admin-clock-date">{dateStr}</span>
+      <span className="admin-clock-tz-badge">Toronto ET</span>
+    </div>
+  );
+}
 
 export default function AdminDashboard() {
   const [user, setUser] = useState(null);
@@ -286,8 +318,22 @@ export default function AdminDashboard() {
           </button>
         </div>
       </aside>
-      <main className="admin-content animate-fade-in" key={activeTab}>
-        {renderContent()}
+      <main className="admin-content">
+        <div className="admin-topbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.07em', color: 'var(--color-text-muted)' }}>
+              Operations Desk
+            </span>
+            <span style={{ color: 'var(--color-border)' }}>•</span>
+            <span style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--color-text)' }}>
+              {user.email}
+            </span>
+          </div>
+          <TorontoDigitalClock />
+        </div>
+        <div className="animate-fade-in" key={activeTab}>
+          {renderContent()}
+        </div>
       </main>
     </div>
   );
@@ -298,13 +344,23 @@ function WaitlistTab({ userFranchiseId }) {
   const [historyList, setHistoryList] = useState([]);
   const [franchises, setFranchises] = useState([]);
   const [viewHistory, setViewHistory] = useState(false);
+  const [branchFilter, setBranchFilter] = useState(userFranchiseId === 'all' ? 'all' : userFranchiseId);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [newParty, setNewParty] = useState({ name: '', phone: '', email: '', bracket: 'small', partySize: 2, estWaitTimeMins: 15, franchiseId: '' });
   const [activeBrackets, setActiveBrackets] = useState([]);
 
   useEffect(() => {
+    const tick = setInterval(() => setNowMs(Date.now()), 15000);
+    return () => clearInterval(tick);
+  }, []);
+
+  useEffect(() => {
+    let unsubF = null;
     if (userFranchiseId === 'all') {
-      const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
-        setFranchises(snap.docs.map(d => ({id: d.id, name: d.data().name})));
+      unsubF = onSnapshot(collection(db, 'franchises'), snap => {
+        const list = snap.docs.map(d => ({ id: d.id, name: d.data().name })).filter(f => f.id !== 'hq');
+        setFranchises(list);
       });
     }
 
@@ -315,7 +371,7 @@ function WaitlistTab({ userFranchiseId }) {
       snap.forEach(doc => {
         const d = { id: doc.id, ...doc.data() };
         if (userFranchiseId !== 'all' && d.franchiseId !== userFranchiseId) return;
-        
+
         if (['waiting', 'ready'].includes(d.status)) {
           const bId = d.bracket || 'small';
           if (!grouped[bId]) grouped[bId] = [];
@@ -324,59 +380,132 @@ function WaitlistTab({ userFranchiseId }) {
           historyArr.push(d);
         }
       });
-      
-      for(let key in grouped) {
-         grouped[key].sort((a,b) => a.position - b.position);
+
+      for (let key in grouped) {
+        grouped[key].sort((a, b) => a.position - b.position);
       }
-      historyArr.sort((a,b) => b.timestamp - a.timestamp);
+      historyArr.sort((a, b) => (b.timestamp?.toMillis ? b.timestamp.toMillis() : 0) - (a.timestamp?.toMillis ? a.timestamp.toMillis() : 0));
       setWaitlist(grouped);
       setHistoryList(historyArr);
     });
-    return () => unsub();
-  }, []);
+    return () => {
+      unsub();
+      if (unsubF) unsubF();
+    };
+  }, [userFranchiseId]);
 
   useEffect(() => {
     const targetFid = userFranchiseId === 'all' ? newParty.franchiseId : userFranchiseId;
     if (!targetFid) {
-       setActiveBrackets([
-         { id: 'small', name: 'Small Groups', minSize: 2, maxSize: 5 },
-         { id: 'large', name: 'Large Groups', minSize: 5, maxSize: 10 }
-       ]);
-       return;
+      setActiveBrackets([
+        { id: 'small', name: 'Small Groups', minSize: 2, maxSize: 5 },
+        { id: 'large', name: 'Large Groups', minSize: 5, maxSize: 10 }
+      ]);
+      return;
     }
     const unsub = onSnapshot(doc(db, 'franchises', targetFid), docSnap => {
-       if (docSnap.exists()) {
-          const d = docSnap.data();
-          const brackets = (d.kioskBrackets && d.kioskBrackets.length > 0)
-            ? d.kioskBrackets
-            : (d.partyBrackets && d.partyBrackets.length > 0
-              ? d.partyBrackets
-              : [
-                  { id: 'small', name: 'Small Groups', minSize: 2, maxSize: 5 },
-                  { id: 'large', name: 'Large Groups', minSize: 5, maxSize: 10 }
-                ]);
-          setActiveBrackets(brackets);
-       }
+      if (docSnap.exists()) {
+        const d = docSnap.data();
+        const brackets = (d.kioskBrackets && d.kioskBrackets.length > 0)
+          ? d.kioskBrackets
+          : (d.partyBrackets && d.partyBrackets.length > 0
+            ? d.partyBrackets
+            : [
+                { id: 'small', name: 'Small Groups', minSize: 2, maxSize: 5 },
+                { id: 'large', name: 'Large Groups', minSize: 5, maxSize: 10 }
+              ]);
+        setActiveBrackets(brackets);
+      }
     });
     return () => unsub();
   }, [newParty.franchiseId, userFranchiseId]);
+
+  // Compute exact allowed guest counts from active waitlist brackets
+  const allowedSizes = React.useMemo(() => {
+    const set = new Set();
+    activeBrackets.forEach(b => {
+      const min = Math.max(1, Number(b.minSize) || 1);
+      const max = Math.max(min, Number(b.maxSize) || min);
+      for (let i = min; i <= max; i++) {
+        set.add(i);
+      }
+    });
+    return Array.from(set).sort((a, b) => a - b);
+  }, [activeBrackets]);
+
+  // Keep selected partySize and bracket synced cleanly whenever brackets change (e.g. branch switch)
+  useEffect(() => {
+    if (allowedSizes.length === 0 || activeBrackets.length === 0) return;
+    setNewParty(prev => {
+      const curSize = Number(prev.partySize);
+      const safeSize = allowedSizes.includes(curSize) ? curSize : allowedSizes[0];
+      const existingBracketValid = activeBrackets.find(
+        b => b.id === prev.bracket && safeSize >= Number(b.minSize) && safeSize <= Number(b.maxSize)
+      );
+      const matchedBracket = existingBracketValid || activeBrackets.find(
+        b => safeSize >= Number(b.minSize) && safeSize <= Number(b.maxSize)
+      ) || activeBrackets[0];
+      if (safeSize === prev.partySize && prev.bracket === matchedBracket?.id) return prev;
+      return {
+        ...prev,
+        partySize: safeSize,
+        bracket: matchedBracket ? matchedBracket.id : prev.bracket
+      };
+    });
+  }, [allowedSizes, activeBrackets]);
+
+  const handleSelectPartySize = (nextSize) => {
+    const s = parseInt(nextSize, 10);
+    if (Number.isNaN(s)) return;
+    const curBracket = activeBrackets.find(b => b.id === newParty.bracket);
+    const staysInCurrent = curBracket && s >= Number(curBracket.minSize) && s <= Number(curBracket.maxSize);
+    const matchingBracket = staysInCurrent
+      ? curBracket
+      : activeBrackets.find(b => s >= Number(b.minSize) && s <= Number(b.maxSize));
+
+    setNewParty(prev => ({
+      ...prev,
+      partySize: s,
+      bracket: matchingBracket ? matchingBracket.id : prev.bracket
+    }));
+  };
+
+  const handleSelectBracket = (b) => {
+    const curSize = Number(newParty.partySize);
+    const min = Number(b.minSize) || 1;
+    const max = Number(b.maxSize) || min;
+    const nextSize = (curSize >= min && curSize <= max) ? curSize : min;
+    setNewParty(prev => ({
+      ...prev,
+      bracket: b.id,
+      partySize: nextSize
+    }));
+  };
 
   const handleAdd = async (e) => {
     e.preventDefault();
     if (userFranchiseId === 'all' && !newParty.franchiseId) return alert('Select target branch');
 
-    // Ensure accurate bracket binding
-    const s = parseInt(newParty.partySize);
-    const matchingBracket = activeBrackets.find(b => s >= Number(b.minSize) && s <= Number(b.maxSize)) || activeBrackets[0];
-    const targetBracketId = matchingBracket ? matchingBracket.id : 'small';
+    const s = parseInt(newParty.partySize, 10);
+    const curBracket = activeBrackets.find(b => b.id === newParty.bracket);
+    const matchingBracket = (curBracket && s >= Number(curBracket.minSize) && s <= Number(curBracket.maxSize))
+      ? curBracket
+      : activeBrackets.find(b => s >= Number(b.minSize) && s <= Number(b.maxSize));
 
-    const position = (waitlist[targetBracketId] || []).length + 1;
+    if (!matchingBracket) {
+      return alert(`Party size of ${s} is not covered by this branch's configured waitlist brackets.`);
+    }
+
+    const targetBracketId = matchingBracket.id;
     const targetFid = userFranchiseId === 'all' ? newParty.franchiseId : userFranchiseId;
+    const branchQueueCount = (waitlist[targetBracketId] || []).filter(p => p.franchiseId === targetFid).length;
+    const position = branchQueueCount + 1;
     const formattedPhone = formatPhoneNumber(newParty.phone);
 
     try {
       const partyPayload = {
         ...newParty,
+        partySize: s,
         phone: formattedPhone,
         bracket: targetBracketId,
         position,
@@ -394,8 +523,18 @@ function WaitlistTab({ userFranchiseId }) {
         ...partyPayload
       }, fDoc);
 
-      setNewParty({ name: '', phone: '', email: '', bracket: targetBracketId, partySize: 2, estWaitTimeMins: 15, franchiseId: newParty.franchiseId });
-    } catch(err) {
+      const defaultSize = allowedSizes[0] || Number(matchingBracket.minSize) || 2;
+      const defaultBracket = activeBrackets.find(b => defaultSize >= Number(b.minSize) && defaultSize <= Number(b.maxSize)) || activeBrackets[0];
+      setNewParty({
+        name: '',
+        phone: '',
+        email: '',
+        bracket: defaultBracket ? defaultBracket.id : targetBracketId,
+        partySize: defaultSize,
+        estWaitTimeMins: 15,
+        franchiseId: newParty.franchiseId
+      });
+    } catch (err) {
       console.error(err);
       alert('Error adding to waitlist. Setup Firebase correctly.');
     }
@@ -432,146 +571,298 @@ function WaitlistTab({ userFranchiseId }) {
         ...party,
         status: newStatus
       }, fDoc);
-    } catch(err) {
+    } catch (err) {
       console.error(err);
     }
   };
 
-  const renderTable = (items) => (
-    <div className="data-table-container">
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th>Pos</th>
-            <th>Name</th>
-            <th>Party</th>
-            <th>Phone</th>
-            <th>Status</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map(p => (
-            <tr key={p.id}>
-              <td><strong style={{fontSize: '1.2rem'}}>#{p.position}</strong></td>
-              <td style={{fontWeight: 600}}>
-                {p.name}
-                {userFranchiseId === 'all' && <div style={{fontSize:'0.75rem', color:'var(--color-primary)', marginTop: '0.2rem'}}>📍 {franchises.find(f => f.id === p.franchiseId)?.name || (p.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>}
-              </td>
-              <td>{p.partySize} Guests</td>
-              <td>{p.phone}</td>
-              <td>
-                <span className={`badge ${p.status === 'ready' ? 'badge-success' : 'badge-warning'}`}>
-                  {p.status}
-                </span>
-              </td>
-              <td style={{display: 'flex', gap: '0.5rem'}}>
-                {p.status === 'waiting' && <button className="action-btn action-seat" style={{background: 'var(--color-primary)'}} onClick={()=>updateStatus(p, 'ready')}>Ready</button>}
-                {p.status === 'ready' && <button className="action-btn action-seat" onClick={()=>updateStatus(p, 'seated')}>Seat</button>}
-                <button className="action-btn action-cancel" onClick={()=>updateStatus(p, 'no-show')}>No Show</button>
-              </td>
+  const filterQueueItem = (p) => {
+    if (userFranchiseId === 'all' && branchFilter !== 'all' && p.franchiseId !== branchFilter) return false;
+    if (!searchTerm.trim()) return true;
+    const q = searchTerm.trim().toLowerCase();
+    return (p.name || '').toLowerCase().includes(q) || (p.phone || '').toLowerCase().includes(q);
+  };
+
+  const allActiveFlat = Object.values(waitlist).flat().filter(filterQueueItem);
+  const waitingPartiesCount = allActiveFlat.filter(p => p.status === 'waiting').length;
+  const readyPartiesCount = allActiveFlat.filter(p => p.status === 'ready').length;
+  const totalQueuedGuests = allActiveFlat.reduce((sum, p) => sum + (Number(p.partySize) || 0), 0);
+  const overdueCount = allActiveFlat.filter(p => {
+    if (p.status !== 'waiting' || !p.timestamp?.toMillis) return false;
+    const elapsed = Math.floor((nowMs - p.timestamp.toMillis()) / 60000);
+    return elapsed > (Number(p.estWaitTimeMins) || 15);
+  }).length;
+
+  const renderTable = (items) => {
+    const filteredItems = items.filter(filterQueueItem);
+    return (
+      <div className="data-table-container">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Pos</th>
+              <th>Guest</th>
+              <th>Party</th>
+              <th>Wait Timer</th>
+              <th>Status</th>
+              <th>Actions</th>
             </tr>
-          ))}
-          {items.length === 0 && <tr><td colSpan="6" style={{textAlign: 'center', color: 'var(--color-text-muted)'}}>No parties in queue.</td></tr>}
-        </tbody>
-      </table>
-    </div>
-  );
+          </thead>
+          <tbody>
+            {filteredItems.map(p => {
+              const createdMs = p.timestamp?.toMillis ? p.timestamp.toMillis() : null;
+              const elapsedMins = createdMs ? Math.max(0, Math.floor((nowMs - createdMs) / 60000)) : null;
+              const quotedMins = Number(p.estWaitTimeMins) || 15;
+              const isOverdue = p.status === 'waiting' && elapsedMins !== null && elapsedMins > quotedMins;
+
+              return (
+                <tr key={p.id}>
+                  <td><strong style={{ fontSize: '1.15rem', color: 'var(--color-primary)' }}>#{p.position}</strong></td>
+                  <td style={{ fontWeight: 600 }}>
+                    <div>{p.name}</div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', fontWeight: 400 }}>{p.phone}</div>
+                    {userFranchiseId === 'all' && (
+                      <div style={{ fontSize: '0.74rem', color: 'var(--color-primary)', marginTop: '0.15rem' }}>
+                        📍 {franchises.find(f => f.id === p.franchiseId)?.name || (p.franchiseId === 'hq' ? 'All Branches' : 'HQ')}
+                      </div>
+                    )}
+                  </td>
+                  <td style={{ fontWeight: 600 }}>{p.partySize} Guests</td>
+                  <td>
+                    <div style={{ fontSize: '0.84rem', fontWeight: 600, color: isOverdue ? 'var(--color-error)' : 'var(--color-text)' }}>
+                      {elapsedMins !== null ? `${elapsedMins}m waiting` : 'Just added'}
+                    </div>
+                    <div style={{ fontSize: '0.74rem', color: isOverdue ? 'var(--color-error)' : 'var(--color-text-muted)' }}>
+                      {quotedMins}m quoted{isOverdue ? ` (+${elapsedMins - quotedMins}m overdue)` : ''}
+                    </div>
+                  </td>
+                  <td>
+                    <span className={`badge ${p.status === 'ready' ? 'badge-success' : 'badge-warning'}`}>
+                      {p.status}
+                    </span>
+                  </td>
+                  <td style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                    {p.status === 'waiting' && (
+                      <button className="action-btn action-seat" style={{ background: 'var(--color-primary)' }} onClick={() => updateStatus(p, 'ready')}>
+                        Ready
+                      </button>
+                    )}
+                    {p.status === 'ready' && (
+                      <>
+                        <button className="action-btn action-seat" onClick={() => updateStatus(p, 'seated')}>Seat</button>
+                        <button className="btn btn-outline" style={{ padding: '0.28rem 0.55rem', fontSize: '0.74rem' }} onClick={() => updateStatus(p, 'waiting')}>
+                          Wait
+                        </button>
+                      </>
+                    )}
+                    <button className="action-btn action-cancel" onClick={() => updateStatus(p, 'no-show')}>No Show</button>
+                  </td>
+                </tr>
+              );
+            })}
+            {filteredItems.length === 0 && (
+              <tr>
+                <td colSpan="6" style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>
+                  No parties matching filter.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
+  const sizeIdx = allowedSizes.indexOf(Number(newParty.partySize));
 
   return (
     <div className="animate-fade-in">
       <div className="dashboard-header">
-        <div style={{display:'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap'}}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
           <h1 className="dashboard-title">Waitlist Management</h1>
           <a
             href={userFranchiseId !== 'all' ? `/kiosk?branch=${userFranchiseId}` : (newParty.franchiseId ? `/kiosk?branch=${newParty.franchiseId}` : '/kiosk')}
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-outline"
-            style={{display: 'inline-flex', alignItems: 'center', gap: '0.4rem', textDecoration: 'none', padding: '0.45rem 0.85rem', fontSize: '0.85rem'}}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', textDecoration: 'none', padding: '0.45rem 0.85rem', fontSize: '0.85rem' }}
           >
             <Tv size={16} /> Open Kiosk Display ↗
           </a>
         </div>
-        <div style={{display:'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap'}}>
-          <button className={`btn ${!viewHistory ? 'btn-primary' : 'btn-outline'}`} onClick={()=>setViewHistory(false)}>Active Queue</button>
-          <button className={`btn ${viewHistory ? 'btn-primary' : 'btn-outline'}`} onClick={()=>setViewHistory(true)}>Backend History</button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+          <input
+            type="search"
+            className="form-control"
+            style={{ width: '190px', padding: '0.42rem 0.7rem', fontSize: '0.85rem' }}
+            placeholder="Search guest or phone..."
+            value={searchTerm}
+            onChange={e => setSearchTerm(e.target.value)}
+          />
+          {userFranchiseId === 'all' && (
+            <select
+              className="form-control"
+              style={{ width: 'auto', padding: '0.42rem 0.7rem', fontSize: '0.85rem' }}
+              value={branchFilter}
+              onChange={e => {
+                const val = e.target.value;
+                setBranchFilter(val);
+                if (val !== 'all') setNewParty(prev => ({ ...prev, franchiseId: val }));
+              }}
+            >
+              <option value="all">All Branches</option>
+              {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+            </select>
+          )}
+          <button className={`btn ${!viewHistory ? 'btn-primary' : 'btn-outline'}`} onClick={() => setViewHistory(false)}>Active Queue</button>
+          <button className={`btn ${viewHistory ? 'btn-primary' : 'btn-outline'}`} onClick={() => setViewHistory(true)}>Backend History</button>
         </div>
       </div>
-      
+
+      {/* Waitlist Live KPI Strip */}
+      <div className="waitlist-kpi-grid">
+        <div className="waitlist-kpi-card">
+          <span className="waitlist-kpi-label">Waiting Parties</span>
+          <span className="waitlist-kpi-value">{waitingPartiesCount}</span>
+        </div>
+        <div className="waitlist-kpi-card">
+          <span className="waitlist-kpi-label">Queued Guests</span>
+          <span className="waitlist-kpi-value">{totalQueuedGuests}</span>
+        </div>
+        <div className="waitlist-kpi-card">
+          <span className="waitlist-kpi-label">Ready to Seat</span>
+          <span className="waitlist-kpi-value" style={{ color: 'var(--color-success)' }}>{readyPartiesCount}</span>
+        </div>
+        <div className="waitlist-kpi-card">
+          <span className="waitlist-kpi-label">Overdue Parties</span>
+          <span className="waitlist-kpi-value" style={{ color: overdueCount > 0 ? 'var(--color-error)' : 'var(--color-text)' }}>{overdueCount}</span>
+        </div>
+      </div>
+
       {!viewHistory ? (
-      <>
-      <form className="add-panel" onSubmit={handleAdd} style={{display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'end'}}>
-        <div className="form-group" style={{margin: 0, flex: '1 1 200px'}}>
-          <label className="form-label">Customer Name</label>
-          <input type="text" required className="form-control" value={newParty.name} onChange={e=>setNewParty({...newParty, name:e.target.value})} placeholder="Walk-in Name" />
-        </div>
-        <div className="form-group" style={{margin: 0, flex: '1 1 200px'}}>
-          <label className="form-label">Phone Num</label>
-          <input 
-            type="tel" 
-            required 
-            className="form-control" 
-            value={newParty.phone} 
-            onChange={e=>setNewParty({...newParty, phone:e.target.value})} 
-            onBlur={e=>setNewParty({...newParty, phone:formatPhoneNumber(e.target.value)})}
-            placeholder="+1 (416) 123-4567" 
-          />
-        </div>
-        <div className="form-group" style={{margin: 0, flex: '1 1 200px'}}>
-          <label className="form-label">Email (Optional)</label>
-          <input 
-            type="email" 
-            className="form-control" 
-            value={newParty.email || ''} 
-            onChange={e=>setNewParty({...newParty, email:e.target.value})} 
-            placeholder="customer@email.com" 
-          />
-        </div>
-        
-        {userFranchiseId === 'all' && (
-        <div className="form-group" style={{margin: 0, flex: '1 1 200px'}}>
-          <label className="form-label">Branch Assign</label>
-          <select className="form-control" value={newParty.franchiseId} onChange={e=>setNewParty({...newParty, franchiseId: e.target.value})}>
-            <option value="">Select Branch...</option>
-            {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-          </select>
-        </div>
-        )}
+        <>
+          <form className="add-panel" onSubmit={handleAdd} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            <div>
+              <div style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--color-text-muted)', marginBottom: '0.45rem' }}>
+                Target Queue Bracket (Configured Walk-in Sizes)
+              </div>
+              <div className="waitlist-bracket-chips">
+                {activeBrackets.map(b => {
+                  const isActive = newParty.bracket === b.id;
+                  const countInBracket = (waitlist[b.id] || []).filter(filterQueueItem).length;
+                  return (
+                    <button
+                      type="button"
+                      key={b.id}
+                      className={`waitlist-bracket-chip ${isActive ? 'active' : ''}`}
+                      onClick={() => handleSelectBracket(b)}
+                    >
+                      <span>{b.name} ({b.minSize}-{b.maxSize} guests)</span>
+                      <span className="badge badge-primary" style={{ fontSize: '0.7rem', padding: '0.12rem 0.45rem' }}>{countInBracket}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-        <div className="form-group" style={{margin: 0, flex: '1 1 200px'}}>
-          <label className="form-label">Wait Time</label>
-          <select className="form-control" value={newParty.estWaitTimeMins} onChange={e=>setNewParty({...newParty, estWaitTimeMins: parseInt(e.target.value)})}>
-            <option value={15}>15 mins</option>
-            <option value={30}>30 mins</option>
-            <option value={45}>45 mins</option>
-            <option value={60}>60 mins</option>
-            <option value={90}>1 hr 30m</option>
-            <option value={120}>2 hours</option>
-          </select>
-        </div>
-        <div className="form-group" style={{margin: 0, flex: '1 1 200px'}}>
-          <label className="form-label">Group Size</label>
-          <select className="form-control" value={newParty.partySize} onChange={e=>{
-            const s = parseInt(e.target.value);
-            const matchingBracket = activeBrackets.find(b => s >= b.minSize && s <= b.maxSize) || activeBrackets[0];
-            setNewParty({...newParty, partySize: s, bracket: matchingBracket ? matchingBracket.id : 'small'});
-          }}>
-            {Array.from({length: 19}, (_, i) => i + 2).map(s=><option key={s} value={s}>{s} People</option>)}
-          </select>
-        </div>
-        <button type="submit" className="btn btn-primary" style={{height: 'fit-content'}}>Add Walk-in</button>
-      </form>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.9rem', alignItems: 'end', width: '100%' }}>
+              <div className="form-group" style={{ margin: 0, flex: '1 1 175px' }}>
+                <label className="form-label">Customer Name</label>
+                <input type="text" required className="form-control" value={newParty.name} onChange={e => setNewParty({ ...newParty, name: e.target.value })} placeholder="Walk-in Name" />
+              </div>
+              <div className="form-group" style={{ margin: 0, flex: '1 1 175px' }}>
+                <label className="form-label">Phone Num</label>
+                <input
+                  type="tel"
+                  required
+                  className="form-control"
+                  value={newParty.phone}
+                  onChange={e => setNewParty({ ...newParty, phone: e.target.value })}
+                  onBlur={e => setNewParty({ ...newParty, phone: formatPhoneNumber(e.target.value) })}
+                  placeholder="+1 (416) 123-4567"
+                />
+              </div>
+              <div className="form-group" style={{ margin: 0, flex: '1 1 175px' }}>
+                <label className="form-label">Email (Optional)</label>
+                <input
+                  type="email"
+                  className="form-control"
+                  value={newParty.email || ''}
+                  onChange={e => setNewParty({ ...newParty, email: e.target.value })}
+                  placeholder="customer@email.com"
+                />
+              </div>
 
-      <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 400px), 1fr))', gap: '1rem'}}>
-        {activeBrackets.map(b => (
-          <div key={b.id}>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1rem' }}>{b.name} ({b.minSize}-{b.maxSize})</h3>
-            {renderTable(waitlist[b.id] || [])}
+              {userFranchiseId === 'all' && (
+                <div className="form-group" style={{ margin: 0, flex: '1 1 165px' }}>
+                  <label className="form-label">Branch Assign</label>
+                  <select className="form-control" value={newParty.franchiseId} onChange={e => setNewParty({ ...newParty, franchiseId: e.target.value })}>
+                    <option value="">Select Branch...</option>
+                    {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+                  </select>
+                </div>
+              )}
+
+              <div className="form-group" style={{ margin: 0, flex: '1 1 140px' }}>
+                <label className="form-label">Wait Time</label>
+                <select className="form-control" value={newParty.estWaitTimeMins} onChange={e => setNewParty({ ...newParty, estWaitTimeMins: parseInt(e.target.value, 10) })}>
+                  <option value={10}>10 mins</option>
+                  <option value={15}>15 mins</option>
+                  <option value={30}>30 mins</option>
+                  <option value={45}>45 mins</option>
+                  <option value={60}>60 mins</option>
+                  <option value={90}>1 hr 30m</option>
+                  <option value={120}>2 hours</option>
+                </select>
+              </div>
+
+              <div className="form-group" style={{ margin: 0, flex: '1 1 180px' }}>
+                <label className="form-label">Group Size (Branch Limits)</label>
+                <div className="waitlist-stepper">
+                  <button
+                    type="button"
+                    className="waitlist-stepper-btn"
+                    disabled={sizeIdx <= 0}
+                    onClick={() => sizeIdx > 0 && handleSelectPartySize(allowedSizes[sizeIdx - 1])}
+                    aria-label="Decrease group size"
+                  >
+                    -
+                  </button>
+                  <select
+                    className="form-control"
+                    value={newParty.partySize}
+                    onChange={e => handleSelectPartySize(e.target.value)}
+                  >
+                    {allowedSizes.map(s => <option key={s} value={s}>{s} {s === 1 ? 'Person' : 'People'}</option>)}
+                  </select>
+                  <button
+                    type="button"
+                    className="waitlist-stepper-btn"
+                    disabled={sizeIdx < 0 || sizeIdx >= allowedSizes.length - 1}
+                    onClick={() => sizeIdx >= 0 && sizeIdx < allowedSizes.length - 1 && handleSelectPartySize(allowedSizes[sizeIdx + 1])}
+                    aria-label="Increase group size"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <button type="submit" className="btn btn-primary" style={{ height: 'fit-content' }}>Add Walk-in</button>
+            </div>
+          </form>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 400px), 1fr))', gap: '1rem' }}>
+            {activeBrackets.map(b => (
+              <div key={b.id}>
+                <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span>{b.name} ({b.minSize}-{b.maxSize} Guests)</span>
+                  <span className="badge badge-warning">{(waitlist[b.id] || []).filter(filterQueueItem).length} in queue</span>
+                </h3>
+                {renderTable(waitlist[b.id] || [])}
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      </>
+        </>
       ) : (
         <div>
           <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1rem' }}>Historical Metrics</h3>
@@ -579,22 +870,22 @@ function WaitlistTab({ userFranchiseId }) {
             <table className="data-table">
               <thead><tr><th>Name</th><th>Party</th><th>Committed Wait</th><th>Actual Duration</th><th>Final Status</th></tr></thead>
               <tbody>
-                {historyList.map(h => {
+                {historyList.filter(filterQueueItem).map(h => {
                   let start = h.timestamp?.toMillis ? h.timestamp.toMillis() : Date.now();
                   let end = h.statusUpdatedAt?.toMillis ? h.statusUpdatedAt.toMillis() : Date.now();
-                  let diffMins = Math.floor((end - start) / 60000);
+                  let diffMins = Math.max(0, Math.floor((end - start) / 60000));
                   return (
                     <tr key={h.id}>
-                      <td style={{fontWeight: 600}}>
+                      <td style={{ fontWeight: 600 }}>
                         {h.name}
-                        {userFranchiseId === 'all' && <div style={{fontSize:'0.75rem', color:'var(--color-primary)'}}>{franchises.find(f => f.id === h.franchiseId)?.name || (h.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>}
+                        {userFranchiseId === 'all' && <div style={{ fontSize: '0.75rem', color: 'var(--color-primary)' }}>{franchises.find(f => f.id === h.franchiseId)?.name || (h.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>}
                       </td>
                       <td>{h.partySize}</td>
                       <td>{h.estWaitTimeMins || 15} mins</td>
                       <td><strong>{diffMins} mins</strong></td>
                       <td><span className={`badge ${h.status === 'seated' ? 'badge-success' : 'badge-error'}`}>{h.status}</span></td>
                     </tr>
-                  )
+                  );
                 })}
               </tbody>
             </table>
