@@ -31,7 +31,7 @@ import { auth, db, firebaseConfig } from '../../firebase';
 import { triggerReservationNotifications, triggerWaitlistNotifications } from '../../lib/notifications';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { getTorontoDateStr, addDaysToTorontoDateStr, parseTorontoDateTimeMs, formatTorontoDate, getTorontoHour, formatTorontoClock } from '../../lib/timezone';
-import { getAllTablesFromFloorPlan } from '../../lib/floorPlanPresets';
+import { getAllTablesFromFloorPlan, evaluateTableCapacity } from '../../lib/floorPlanPresets';
 import { resolveAdminBranchAccess } from '../../lib/adminAccess';
 import { 
   Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon, Sun, Menu, X, Tv, ExternalLink, Map as MapIcon, ArrowUp, ArrowDown, GripVertical, ArrowUpDown, KeyRound, Mail
@@ -5272,6 +5272,21 @@ function RamadanTab({ userFranchiseId, userFranchiseIds, userRole, isSuperAdmin 
                 />
               </div>
 
+              {(() => {
+                const chosenLabels = tableAssigned.split(/\+|,/).map(s => s.trim()).filter(Boolean);
+                const capCheck = evaluateTableCapacity({
+                  selectedLabels: chosenLabels,
+                  branchTables,
+                  partySize: acceptTarget.partySize,
+                });
+                if (!capCheck.isUnderCapacity) return null;
+                return (
+                  <div role="alert" style={{ background: 'rgba(245, 158, 11, 0.14)', border: '1px solid rgba(245, 158, 11, 0.45)', color: '#f59e0b', borderRadius: '10px', padding: '0.68rem 0.85rem', fontSize: '0.82rem', fontWeight: 600, marginBottom: '1rem', lineHeight: 1.45 }}>
+                    ⚠️ {capCheck.warningText}
+                  </div>
+                );
+              })()}
+
               <div className="payment-box" style={{ padding: '1rem', marginBottom: '1.5rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
                   <span>Stripe Charge Amount:</span>
@@ -5330,6 +5345,21 @@ function RamadanTab({ userFranchiseId, userFranchiseIds, userRole, isSuperAdmin 
                   autoFocus
                 />
               </div>
+
+              {(() => {
+                const chosenLabels = tableAssigned.split(/\+|,/).map(s => s.trim()).filter(Boolean);
+                const capCheck = evaluateTableCapacity({
+                  selectedLabels: chosenLabels,
+                  branchTables,
+                  partySize: assignTableTarget.partySize,
+                });
+                if (!capCheck.isUnderCapacity) return null;
+                return (
+                  <div role="alert" style={{ background: 'rgba(245, 158, 11, 0.14)', border: '1px solid rgba(245, 158, 11, 0.45)', color: '#f59e0b', borderRadius: '10px', padding: '0.68rem 0.85rem', fontSize: '0.82rem', fontWeight: 600, marginBottom: '1rem', lineHeight: 1.45 }}>
+                    ⚠️ {capCheck.warningText}
+                  </div>
+                );
+              })()}
 
               <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                 <button className="btn btn-outline" onClick={() => setAssignTableTarget(null)}>Cancel</button>

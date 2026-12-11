@@ -23,6 +23,7 @@ import {
   formatAssignedTables,
   findTableConflict,
   getTableBookingsForDate,
+  evaluateTableCapacity,
   formatTime12h,
   formatTimeRange90m,
   formatBookingTimeRange,
@@ -1845,11 +1846,41 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   </div>
                 )}
 
-                {assignModal.table1 && (
-                  <div style={{ fontSize: '0.84rem', color: 'var(--color-success)', marginBottom: '1rem', fontWeight: 700 }}>
-                    ✓ Assigning: {assignModal.combine && assignModal.table2 ? `T-${assignModal.table1} + T-${assignModal.table2} (Combined)` : `T-${assignModal.table1}`}
-                  </div>
-                )}
+                {assignModal.table1 && (() => {
+                  const chosenLabels = assignModal.combine && assignModal.table2
+                    ? [assignModal.table1, assignModal.table2]
+                    : [assignModal.table1];
+                  const capCheck = evaluateTableCapacity({
+                    selectedLabels: chosenLabels,
+                    branchTables: allBranchTables,
+                    partySize: assignModal.res.partySize,
+                  });
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginBottom: '1rem' }}>
+                      <div style={{ fontSize: '0.84rem', color: 'var(--color-success)', fontWeight: 700 }}>
+                        ✓ Assigning: {assignModal.combine && assignModal.table2 ? `T-${assignModal.table1} + T-${assignModal.table2} (Combined)` : `T-${assignModal.table1}`}
+                        {capCheck.hasMatchedTables ? ` • ${capCheck.totalSeats} seats total (Party of ${assignModal.res.partySize})` : ''}
+                      </div>
+                      {capCheck.isUnderCapacity && (
+                        <div
+                          role="alert"
+                          style={{
+                            background: 'rgba(245, 158, 11, 0.14)',
+                            border: '1px solid rgba(245, 158, 11, 0.45)',
+                            color: '#f59e0b',
+                            borderRadius: '10px',
+                            padding: '0.7rem 0.85rem',
+                            fontSize: '0.83rem',
+                            fontWeight: 600,
+                            lineHeight: 1.45
+                          }}
+                        >
+                          ⚠️ {capCheck.warningText}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </>
             ) : (
               <div className="form-group">
@@ -2185,6 +2216,35 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   )}
                 </div>
               )}
+
+              {(() => {
+                const manualLabels = manualBookModal.combine && manualBookModal.table2
+                  ? [manualBookModal.table.label, manualBookModal.table2]
+                  : [manualBookModal.table.label];
+                const manualCap = evaluateTableCapacity({
+                  selectedLabels: manualLabels,
+                  branchTables: allBranchTables,
+                  partySize: manualBookModal.partySize,
+                });
+                if (!manualCap.isUnderCapacity) return null;
+                return (
+                  <div
+                    role="alert"
+                    style={{
+                      background: 'rgba(245, 158, 11, 0.14)',
+                      border: '1px solid rgba(245, 158, 11, 0.45)',
+                      color: '#f59e0b',
+                      borderRadius: '10px',
+                      padding: '0.68rem 0.85rem',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      lineHeight: 1.45
+                    }}
+                  >
+                    ⚠️ {manualCap.warningText}
+                  </div>
+                );
+              })()}
 
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label">Customer Name</label>

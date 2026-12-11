@@ -10,6 +10,7 @@ import {
   formatTimeRange90m,
   formatBookingTimeRange,
   slotsOverlapBooking,
+  evaluateTableCapacity,
   timeToMinutes
 } from '../src/lib/floorPlanPresets.js';
 import { formatPhoneNumber } from '../src/lib/phoneUtils.js';
@@ -543,4 +544,46 @@ test('Customer Queue Pass All Brackets Lineup & Admin/Franchise Demo Link', () =
   assert.ok(kioskSrc.includes('isDemo') && kioskSrc.includes('DEMO PREVIEW MODE'), 'Customer pass must support interactive demo mode without SMS');
   assert.ok(adminSrc.includes('/queue?demo=1'), 'Admin and Franchise dashboard must link directly to Customer Pass Demo');
   assert.ok(adminSrc.includes('href={`/queue?party=${p.id}`}'), 'Waitlist table rows must link directly to individual guest queue pass');
+});
+
+test('Table Capacity Warning: Single & Combined Table Seat Math Without Blocking', () => {
+  const branchTables = [
+    { label: '5', seats: 4 },
+    { label: '6', seats: 4 },
+    { label: '13-6', seats: 6 },
+    { label: '8-8', seats: 8 }
+  ];
+
+  // 10 members assigned to a 4-seat table -> warns cleanly
+  const singleUnder = evaluateTableCapacity({ selectedLabels: ['5'], branchTables, partySize: 10 });
+  assert.equal(singleUnder.totalSeats, 4);
+  assert.equal(singleUnder.shortage, 6);
+  assert.equal(singleUnder.isUnderCapacity, true);
+  assert.ok(singleUnder.warningText.includes('T-5') && singleUnder.warningText.includes('4') && singleUnder.warningText.includes('10'));
+
+  // Combining two 4-seat tables (8 seats total for 10 members) -> warning remains updated
+  const combinedStillShort = evaluateTableCapacity({ selectedLabels: ['5', '6'], branchTables, partySize: 10 });
+  assert.equal(combinedStillShort.totalSeats, 8);
+  assert.equal(combinedStillShort.shortage, 2);
+  assert.equal(combinedStillShort.isUnderCapacity, true);
+  assert.ok(combinedStillShort.warningText.includes('T-5 + T-6') && combinedStillShort.warningText.includes('8'));
+
+  // Combining 4-seat + 6-seat (10 seats total) -> warning disappears
+  const combinedExact = evaluateTableCapacity({ selectedLabels: ['5', '13-6'], branchTables, partySize: 10 });
+  assert.equal(combinedExact.totalSeats, 10);
+  assert.equal(combinedExact.shortage, 0);
+  assert.equal(combinedExact.isUnderCapacity, false);
+  assert.equal(combinedExact.warningText, '');
+
+  // Combining 4-seat + 8-seat (12 seats total) -> warning disappears
+  const combinedSpacious = evaluateTableCapacity({ selectedLabels: ['5', '8-8'], branchTables, partySize: 10 });
+  assert.equal(combinedSpacious.totalSeats, 12);
+  assert.equal(combinedSpacious.isUnderCapacity, false);
+
+  // Source wiring check across ReservationWorkspace & Ramadan modals
+  const rwSrc = fs.readFileSync(new URL('../src/components/admin/ReservationWorkspace.jsx', import.meta.url), 'utf8');
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+  assert.ok(rwSrc.includes('evaluateTableCapacity'), 'ReservationWorkspace must evaluate single/combined capacity warning');
+  assert.ok(rwSrc.includes('disabled={processingId === assignModal.res.id}'), 'Capacity warning must NOT disable the assign button');
+  assert.ok(adminSrc.includes('evaluateTableCapacity'), 'Ramadan table assignment modals must also evaluate table seat capacity');
 });

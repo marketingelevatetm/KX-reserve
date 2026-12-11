@@ -401,3 +401,62 @@ export function findTableConflict({
   }
   return null;
 }
+
+/**
+ * Evaluates total seat capacity of selected/combined table label(s) vs reservation party size.
+ * Returns a non-blocking warning when combined seat capacity is below the guest count.
+ */
+export function evaluateTableCapacity({ selectedLabels = [], branchTables = [], partySize = 0 }) {
+  const labels = (selectedLabels || [])
+    .map((l) => String(l || '').trim().replace(/^T-/i, ''))
+    .filter(Boolean);
+  const guests = Number(partySize) || 0;
+
+  if (labels.length === 0 || !Array.isArray(branchTables) || branchTables.length === 0 || guests <= 0) {
+    return {
+      totalSeats: 0,
+      partySize: guests,
+      shortage: 0,
+      hasMatchedTables: false,
+      isUnderCapacity: false,
+      warningText: ''
+    };
+  }
+
+  let matchedCount = 0;
+  let totalSeats = 0;
+  labels.forEach((lbl) => {
+    const found = branchTables.find((t) => String(t.label).trim().toLowerCase() === lbl.toLowerCase());
+    if (found) {
+      matchedCount += 1;
+      totalSeats += Number(found.seats) || 0;
+    }
+  });
+
+  if (matchedCount === 0) {
+    return {
+      totalSeats: 0,
+      partySize: guests,
+      shortage: 0,
+      hasMatchedTables: false,
+      isUnderCapacity: false,
+      warningText: ''
+    };
+  }
+
+  const shortage = Math.max(0, guests - totalSeats);
+  const isUnderCapacity = shortage > 0;
+  const tableDesc = labels.map((l) => `T-${l}`).join(' + ');
+  const warningText = isUnderCapacity
+    ? `Capacity Warning: ${tableDesc} seats ${totalSeats}, which is ${shortage} seat${shortage === 1 ? '' : 's'} short for a party of ${guests}. You can still proceed or combine tables.`
+    : '';
+
+  return {
+    totalSeats,
+    partySize: guests,
+    shortage,
+    hasMatchedTables: true,
+    isUnderCapacity,
+    warningText
+  };
+}
