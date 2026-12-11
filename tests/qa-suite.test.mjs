@@ -24,6 +24,7 @@ import {
   getTorontoHour
 } from '../src/lib/timezone.js';
 import { resolveAdminBranchAccess } from '../src/lib/adminAccess.js';
+import { computeWalkinReportingMetrics } from '../src/lib/reportingMetrics.js';
 
 // =========================================================================
 // Helper: Extracted exact checkExpiration logic from src/app/kiosk/page.jsx
@@ -378,12 +379,13 @@ test('Timezone Wiring: all booking, admin, navbar, notification & kiosk checks u
   }
 });
 
-test('Admin Clock & Walk-in Adults/Kids/Infants Auto-Calc: total excludes babies + real-time clock', () => {
+test('Admin Clock & Walk-in Adults/Kids/Infants Auto-Calc: total includes all guests + real-time clock', () => {
   const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
   assert.ok(adminSrc.includes('function TorontoDigitalClock()'), 'AdminDashboard must define TorontoDigitalClock');
   assert.ok(adminSrc.includes('<TorontoDigitalClock />'), 'Admin topbar must render live Toronto clock');
-  assert.ok(adminSrc.includes('const totalSeatedCount = adultsNum + kidsNum;'), 'WaitlistTab must auto-calculate total from Adults + Kids only (excluding babies/infants)');
-  assert.ok(adminSrc.includes('infantsCount: infantsNum'), 'WaitlistTab must store infantsCount separately');
+  assert.ok(adminSrc.includes('const totalSeatedCount = adultsNum + kidsNum + infantsNum;'), 'WaitlistTab must auto-calculate total from Adults + Kids + Infants');
+  assert.ok(adminSrc.includes('const nextTotal = nextAdults + nextKids + nextInfants;'), 'handleCountChange must recalculate bracket matching including infants');
+  assert.ok(adminSrc.includes('infantsCount: infantsNum'), 'WaitlistTab must store infantsCount alongside adultsCount and kidsCount');
   assert.ok(!adminSrc.includes('Array.from({length: 19}'), 'WaitlistTab must not use hardcoded 2..20 dropdown');
   assert.ok(adminSrc.includes('if (!matchingBracket)'), 'WaitlistTab must reject out-of-bracket sizes cleanly');
 });
@@ -448,6 +450,8 @@ test('Walk-in Ready-to-be-Seated Notice (5m Hold) & Branch-Only Order Placed Tog
   assert.match(notifSrc, /ready to be seated/i);
   assert.match(notifSrc, /5 min|5 minutes/i);
   assert.match(notifSrc, /next guest in line/i);
+  assert.ok(notifSrc.includes('Position ${position}') && !notifSrc.includes('Pos: #${position}'), 'Waitlist notifications must spell out Position without Pos: #');
+  assert.ok(notifSrc.includes('KarachiXpress (${branchName})'), 'All waitlist SMS templates must mention the branch name');
   assert.ok(kioskSrc.includes('READY TO BE SEATED'));
   assert.match(kioskSrc, /held for 5 minutes/i);
   assert.ok(adminSrc.includes('toggleOrderPlaced'), 'WaitlistTab must support internal Order Placed button');
@@ -598,4 +602,44 @@ test('Ramadan Age Brackets & Pricing: Inline Edit & Reorder Support', () => {
   assert.ok(adminSrc.includes("handleUpdateAgeBracket(idx, 'weekdayPrice'"), 'Weekday rate must be inline editable on existing Ramadan brackets');
   assert.ok(adminSrc.includes("handleUpdateAgeBracket(idx, 'weekendPrice'"), 'Weekend rate must be inline editable on existing Ramadan brackets');
   assert.ok(adminSrc.includes('setDragRamadanIdx'), 'Ramadan brackets must support drag-and-drop reordering in addition to arrow buttons');
+});
+
+test('Reporting Walk-in Wait SLA, Per-Franchise Avg Wait & Over-Committed List', () => {
+  const nowMs = Date.UTC(2026, 11, 11, 20, 0, 0);
+  const minsAgo = (m) => nowMs - m * 60000;
+  const franchises = [
+    { id: 'mississauga', name: 'KarachiXpress Mississauga' },
+    { id: 'ajax', name: 'KarachiXpress Ajax' }
+  ];
+
+  const waitlist = [
+    // Mississauga: quoted 15m, waited 10m -> on-time
+    { id: 'w1', name: 'Ali', partySize: 4, franchiseId: 'mississauga', estWaitTimeMins: 15, status: 'seated', timestamp: minsAgo(25), statusUpdatedAt: minsAgo(15) },
+    // Mississauga: quoted 15m, waited 28m -> exceeded by +13m
+    { id: 'w2', name: 'Zara', partySize: 6, franchiseId: 'mississauga', estWaitTimeMins: 15, status: 'seated', timestamp: minsAgo(40), seatedAt: minsAgo(12) },
+    // Ajax: quoted 20m, waiting live for 32m -> exceeded by +12m
+    { id: 'w3', name: 'Hamza', partySize: 2, franchiseId: 'ajax', estWaitTimeMins: 20, status: 'waiting', timestamp: minsAgo(32) }
+  ];
+
+  const metrics = computeWalkinReportingMetrics({ waitlist, franchises, nowMs });
+
+  assert.equal(metrics.measuredCount, 3);
+  assert.equal(metrics.averageActualWaitMins, 23); // (10+28+32)/3 = 23.33 -> 23
+  assert.equal(metrics.exceededCount, 2);
+  assert.equal(metrics.exceededRate, 67);
+  assert.equal(metrics.onTimeRate, 33);
+  assert.equal(metrics.byFranchise.mississauga.avgActualWaitMins, 19); // (10+28)/2
+  assert.equal(metrics.byFranchise.mississauga.exceededCount, 1);
+  assert.equal(metrics.byFranchise.ajax.avgActualWaitMins, 32);
+  assert.equal(metrics.byFranchise.ajax.exceededCount, 1);
+  assert.equal(metrics.exceededParties[0].id, 'w2');
+  assert.equal(metrics.exceededParties[0].overByMins, 13);
+  assert.equal(metrics.exceededParties[1].id, 'w3');
+  assert.equal(metrics.exceededParties[1].overByMins, 12);
+
+  // Source wiring check for ReportingTab & Compact Bracket styling
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+  assert.ok(adminSrc.includes('computeWalkinReportingMetrics'), 'ReportingTab must compute walk-in wait and over-committed metrics');
+  assert.ok(adminSrc.includes('Walk-in Guests Who Waited Longer Than Committed Time'), 'ReportingTab must display guests who waited longer than committed');
+  assert.ok(adminSrc.includes('bracket-compact-row'), 'Settings and Ramadan brackets must use compact single-row layout');
 });

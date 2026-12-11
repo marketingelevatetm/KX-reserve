@@ -486,3 +486,132 @@
   opacity: 0.38;
   cursor: not-allowed;
 }
+
+/* Compact Bracket Editor Tables (Settings & Ramadan) */
+.bracket-compact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.bracket-compact-header,
+.bracket-compact-row {
+  display: grid;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.bracket-compact-header {
+  padding: 0 0.65rem 0.25rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-muted);
+}
+
+.bracket-compact-row {
+  background: var(--color-surface);
+  padding: 0.42rem 0.65rem;
+  border-radius: 9px;
+  border: 1px solid var(--color-border);
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+
+.bracket-compact-row.is-dragging {
+  border: 1.5px dashed var(--color-primary);
+  opacity: 0.65;
+}
+
+.bracket-compact-row.is-add-row {
+  background: var(--color-surface-hover);
+  border-style: dashed;
+  margin-top: 0.25rem;
+}
+
+.bracket-cols-res {
+  grid-template-columns: 98px minmax(140px, 1.5fr) 76px 76px 96px 36px;
+}
+
+.bracket-cols-kiosk {
+  grid-template-columns: 98px minmax(150px, 1.6fr) 82px 82px 36px;
+}
+
+.bracket-cols-ramadan {
+  grid-template-columns: 98px minmax(130px, 1.4fr) 76px 76px 94px 94px 36px;
+}
+
+.bracket-cols-ramadan-add {
+  grid-template-columns: minmax(130px, 1.4fr) 76px 76px 94px 94px auto;
+}
+
+.bracket-compact-input {
+  width: 100%;
+  height: 34px;
+  padding: 0.3rem 0.5rem !important;
+  font-size: 0.84rem !important;
+  border-radius: 7px !important;
+}
+
+.bracket-order-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+}
+
+.bracket-order-btn {
+  padding: 0.22rem 0.32rem !important;
+  min-width: 24px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bracket-remove-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px !important;
+  border-color: rgba(239, 68, 68, 0.45) !important;
+  color: var(--color-error) !important;
+}
+
+.bracket-mobile-label {
+  display: none;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  margin-bottom: 0.15rem;
+}
+
+@media (max-width: 768px) {
+  .bracket-compact-header {
+    display: none;
+  }
+
+  .bracket-cols-res,
+  .bracket-cols-kiosk,
+  .bracket-cols-ramadan,
+  .bracket-cols-ramadan-add {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    padding: 0.65rem;
+  }
+
+  .bracket-order-cell {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+
+  .bracket-mobile-label {
+    display: block;
+  }
+
+  .bracket-remove-btn {
+    width: 100%;
+  }
+}

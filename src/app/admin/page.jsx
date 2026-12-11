@@ -33,8 +33,9 @@ import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { getTorontoDateStr, addDaysToTorontoDateStr, parseTorontoDateTimeMs, formatTorontoDate, getTorontoHour, formatTorontoClock } from '../../lib/timezone';
 import { getAllTablesFromFloorPlan, evaluateTableCapacity } from '../../lib/floorPlanPresets';
 import { resolveAdminBranchAccess } from '../../lib/adminAccess';
+import { computeWalkinReportingMetrics } from '../../lib/reportingMetrics';
 import { 
-  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon, Sun, Menu, X, Tv, ExternalLink, Map as MapIcon, ArrowUp, ArrowDown, GripVertical, ArrowUpDown, KeyRound, Mail
+  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon, Sun, Menu, X, Tv, ExternalLink, Map as MapIcon, ArrowUp, ArrowDown, GripVertical, ArrowUpDown, KeyRound, Mail, Trash2
 } from 'lucide-react';
 import ScheduleStudio from '../../components/admin/ScheduleStudio';
 import FloorPlanBuilder from '../../components/admin/FloorPlanBuilder';
@@ -632,8 +633,8 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
   const adultsNum = Math.max(0, parseInt(newParty.adultsCount, 10) || 0);
   const kidsNum = Math.max(0, parseInt(newParty.kidsCount, 10) || 0);
   const infantsNum = Math.max(0, parseInt(newParty.infantsCount, 10) || 0);
-  // Total party size includes Adults + Kids only; Babies/Infants are tracked separately without adding to total
-  const totalSeatedCount = adultsNum + kidsNum;
+  // Total party size includes all guests: Adults + Kids + Infants
+  const totalSeatedCount = adultsNum + kidsNum + infantsNum;
 
   const autoMatchedBracket = React.useMemo(() => {
     if (activeBrackets.length === 0 || totalSeatedCount <= 0) return null;
@@ -663,7 +664,8 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
       const next = { ...prev, [field]: cleanVal };
       const nextAdults = Math.max(0, parseInt(next.adultsCount, 10) || 0);
       const nextKids = Math.max(0, parseInt(next.kidsCount, 10) || 0);
-      const nextTotal = nextAdults + nextKids;
+      const nextInfants = Math.max(0, parseInt(next.infantsCount, 10) || 0);
+      const nextTotal = nextAdults + nextKids + nextInfants;
       const autoB = activeBrackets.find(b => nextTotal >= Number(b.minSize) && nextTotal <= Number(b.maxSize));
       return {
         ...next,
@@ -680,7 +682,8 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
       ...prev,
       bracket: b.id,
       adultsCount: inRange ? prev.adultsCount : min,
-      kidsCount: inRange ? prev.kidsCount : 0
+      kidsCount: inRange ? prev.kidsCount : 0,
+      infantsCount: inRange ? prev.infantsCount : 0
     }));
   };
 
@@ -693,12 +696,12 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
       return alert('At least 1 adult is required for a walk-in party.');
     }
     if (totalSeatedCount < 1) {
-      return alert('Total walk-in people (Adults + Kids) must be at least 1.');
+      return alert('Total walk-in people (Adults + Kids + Infants) must be at least 1.');
     }
 
     const matchingBracket = effectiveBracket;
     if (!matchingBracket) {
-      return alert(`Total walk-in count of ${totalSeatedCount} (Adults + Kids) does not match any configured waitlist bracket for this branch.`);
+      return alert(`Total walk-in count of ${totalSeatedCount} (Adults + Kids + Infants) does not match any configured waitlist bracket for this branch.`);
     }
 
     const targetBracketId = matchingBracket.id;
@@ -755,7 +758,10 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
     try {
       const batch = writeBatch(db);
       const partyRef = doc(db, 'waitlist', party.id);
-      batch.update(partyRef, { status: newStatus, statusUpdatedAt: serverTimestamp() });
+      const statusUpdate = { status: newStatus, statusUpdatedAt: serverTimestamp() };
+      if (newStatus === 'seated') statusUpdate.seatedAt = serverTimestamp();
+      if (newStatus === 'ready') statusUpdate.readyAt = serverTimestamp();
+      batch.update(partyRef, statusUpdate);
 
       // Auto-bump logic: Only decrement positions within the SAME franchise & bracket.
       if (['seated', 'no-show', 'cancelled'].includes(newStatus) && ['waiting', 'ready'].includes(party.status)) {
@@ -1318,10 +1324,10 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
               fontSize: '0.84rem'
             }}>
               <div>
-                <strong style={{ color: 'var(--color-text)' }}>Auto Total (Adults + Kids): {totalSeatedCount} {totalSeatedCount === 1 ? 'Person' : 'People'}</strong>
+                <strong style={{ color: 'var(--color-text)' }}>Auto Total (Adults + Kids + Infants): {totalSeatedCount} {totalSeatedCount === 1 ? 'Person' : 'People'}</strong>
                 {infantsNum > 0 && (
                   <span style={{ color: 'var(--color-text-muted)', marginLeft: '0.5rem' }}>
-                    (+ {infantsNum} {infantsNum === 1 ? 'Baby' : 'Babies'} not counted in total)
+                    (Includes {infantsNum} {infantsNum === 1 ? 'Infant' : 'Infants'})
                   </span>
                 )}
               </div>
@@ -2669,22 +2675,32 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
         {(selectedBranchId || !access.isMultiBranch) ? (
           <div>
             {/* Section 1: Reservation Party Size Brackets */}
-            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem'}}>
+            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem', flexWrap: 'wrap', gap: '0.5rem'}}>
               <div>
-                <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>Reservation Party Size Brackets</h3>
-                <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>Drag or use arrows to reorder display sequence on booking cards &amp; schedule columns.</p>
+                <h3 style={{ fontSize: '1.05rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>Reservation Party Size Brackets</h3>
+                <p style={{ margin: '0.1rem 0 0', fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>Drag or use arrows to set display order.</p>
               </div>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
                 {brackets.length > 1 && (
-                  <button type="button" className="btn btn-outline" style={{ fontSize: '0.82rem' }} onClick={() => setBrackets(sortByMinMaxSize(brackets))}>
-                    <ArrowUpDown size={14} /> Sort by Size
+                  <button type="button" className="btn btn-outline" style={{ fontSize: '0.78rem', padding: '0.35rem 0.65rem' }} onClick={() => setBrackets(sortByMinMaxSize(brackets))}>
+                    <ArrowUpDown size={13} /> Sort by Size
                   </button>
                 )}
-                <button type="button" className="btn btn-outline" onClick={addBracket}>+ Add Reservation Bracket</button>
+                <button type="button" className="btn btn-outline" style={{ fontSize: '0.78rem', padding: '0.35rem 0.7rem' }} onClick={addBracket}>+ Add Bracket</button>
               </div>
             </div>
-            
-            <div style={{display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '2.25rem'}}>
+
+            {brackets.length > 0 && (
+              <div className="bracket-compact-header bracket-cols-res">
+                <span>Order</span>
+                <span>Bracket Name</span>
+                <span>Min</span>
+                <span>Max</span>
+                <span>Advance ($)</span>
+                <span></span>
+              </div>
+            )}
+            <div className="bracket-compact-list" style={{ marginBottom: '1.5rem' }}>
               {brackets.map((b, i) => (
                 <div
                   key={b.id}
@@ -2698,91 +2714,92 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
                     setDragResIdx(null);
                   }}
                   onDragEnd={() => setDragResIdx(null)}
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'auto repeat(auto-fit, minmax(110px, 1fr))',
-                    gap: '0.85rem',
-                    alignItems: 'end',
-                    background: 'var(--color-surface)',
-                    padding: '1rem',
-                    borderRadius: '10px',
-                    border: dragResIdx === i ? '1.5px dashed var(--color-primary)' : '1px solid var(--color-border)',
-                    opacity: dragResIdx === i ? 0.65 : 1
-                  }}
+                  className={`bracket-compact-row bracket-cols-res ${dragResIdx === i ? 'is-dragging' : ''}`}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', alignSelf: 'center', paddingTop: '0.4rem' }}>
+                  <div className="bracket-order-cell">
                     <span title="Drag to reorder" style={{ cursor: 'grab', color: 'var(--color-text-muted)', display: 'inline-flex', alignItems: 'center' }}>
-                      <GripVertical size={16} />
+                      <GripVertical size={14} />
                     </span>
-                    <span className="badge badge-warning" style={{ fontSize: '0.72rem' }}>#{i + 1}</span>
+                    <span className="badge badge-warning" style={{ fontSize: '0.68rem', padding: '0.12rem 0.35rem' }}>#{i + 1}</span>
                     <button
                       type="button"
-                      className="btn btn-outline"
+                      className="btn btn-outline bracket-order-btn"
                       disabled={i === 0}
                       onClick={() => setBrackets(moveArrayItem(brackets, i, i - 1))}
                       title="Move up"
                       aria-label={`Move ${b.name} up`}
-                      style={{ padding: '0.28rem 0.4rem', opacity: i === 0 ? 0.35 : 1 }}
+                      style={{ opacity: i === 0 ? 0.35 : 1 }}
                     >
-                      <ArrowUp size={13} />
+                      <ArrowUp size={12} />
                     </button>
                     <button
                       type="button"
-                      className="btn btn-outline"
+                      className="btn btn-outline bracket-order-btn"
                       disabled={i === brackets.length - 1}
                       onClick={() => setBrackets(moveArrayItem(brackets, i, i + 1))}
                       title="Move down"
                       aria-label={`Move ${b.name} down`}
-                      style={{ padding: '0.28rem 0.4rem', opacity: i === brackets.length - 1 ? 0.35 : 1 }}
+                      style={{ opacity: i === brackets.length - 1 ? 0.35 : 1 }}
                     >
-                      <ArrowDown size={13} />
+                      <ArrowDown size={12} />
                     </button>
                   </div>
                   <div>
-                    <label className="form-label" style={{fontSize: '0.8rem'}}>Bracket Name</label>
-                    <input type="text" className="form-control" value={b.name} onChange={e => updateBracket(b.id, 'name', e.target.value)} />
+                    <span className="bracket-mobile-label">Bracket Name</span>
+                    <input type="text" className="form-control bracket-compact-input" value={b.name} onChange={e => updateBracket(b.id, 'name', e.target.value)} />
                   </div>
                   <div>
-                    <label className="form-label" style={{fontSize: '0.8rem'}}>Min Size</label>
-                    <input type="number" className="form-control" value={b.minSize} onChange={e => updateBracket(b.id, 'minSize', e.target.value)} />
+                    <span className="bracket-mobile-label">Min</span>
+                    <input type="number" className="form-control bracket-compact-input" value={b.minSize} onChange={e => updateBracket(b.id, 'minSize', e.target.value)} />
                   </div>
                   <div>
-                    <label className="form-label" style={{fontSize: '0.8rem'}}>Max Size</label>
-                    <input type="number" className="form-control" value={b.maxSize} onChange={e => updateBracket(b.id, 'maxSize', e.target.value)} />
+                    <span className="bracket-mobile-label">Max</span>
+                    <input type="number" className="form-control bracket-compact-input" value={b.maxSize} onChange={e => updateBracket(b.id, 'maxSize', e.target.value)} />
                   </div>
                   <div>
-                    <label className="form-label" style={{fontSize: '0.8rem'}}>Advance ($)</label>
-                    <input type="number" className="form-control" value={b.advancePrice} onChange={e => updateBracket(b.id, 'advancePrice', e.target.value)} />
+                    <span className="bracket-mobile-label">Advance ($)</span>
+                    <input type="number" className="form-control bracket-compact-input" value={b.advancePrice} onChange={e => updateBracket(b.id, 'advancePrice', e.target.value)} />
                   </div>
-                  <button type="button" className="btn btn-outline" style={{borderColor: 'var(--color-error)', color: 'var(--color-error)'}} onClick={() => removeBracket(b.id)}>Remove</button>
+                  <button type="button" className="btn btn-outline bracket-remove-btn" title="Remove bracket" aria-label={`Remove ${b.name}`} onClick={() => removeBracket(b.id)}>
+                    <Trash2 size={14} />
+                  </button>
                 </div>
               ))}
-              {brackets.length === 0 && <p style={{color: 'var(--color-text-muted)'}}>No reservation brackets defined. Please add one.</p>}
+              {brackets.length === 0 && <p style={{color: 'var(--color-text-muted)', fontSize: '0.85rem'}}>No reservation brackets defined. Click + Add Bracket.</p>}
             </div>
 
             {/* Section 2: Kiosk & Walk-in Party Size Brackets (Separated per Franchise) */}
-            <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '2rem', marginBottom: '2rem' }}>
-              <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem'}}>
+            <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '1.25rem', marginBottom: '1.5rem' }}>
+              <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem', flexWrap: 'wrap', gap: '0.5rem'}}>
                 <div>
-                  <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>Kiosk &amp; Walk-in Waitlist Brackets</h3>
-                  <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>Drag or use arrows to reorder columns in Waitlist Console &amp; Live Kiosk Display.</p>
+                  <h3 style={{ fontSize: '1.05rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>Kiosk &amp; Walk-in Waitlist Brackets</h3>
+                  <p style={{ margin: '0.1rem 0 0', fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>Column order shown on Waitlist Console &amp; Live Kiosk.</p>
                 </div>
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
                   {kioskBrackets.length > 1 && (
-                    <button type="button" className="btn btn-outline" style={{ fontSize: '0.82rem' }} onClick={() => setKioskBrackets(sortByMinMaxSize(kioskBrackets))}>
-                      <ArrowUpDown size={14} /> Sort by Size
+                    <button type="button" className="btn btn-outline" style={{ fontSize: '0.78rem', padding: '0.35rem 0.65rem' }} onClick={() => setKioskBrackets(sortByMinMaxSize(kioskBrackets))}>
+                      <ArrowUpDown size={13} /> Sort by Size
                     </button>
                   )}
                   {brackets.length > 0 && (
-                    <button type="button" className="btn btn-outline" style={{ fontSize: '0.82rem' }} onClick={copyFromReservationBrackets}>
-                      Copy Reservation Brackets
+                    <button type="button" className="btn btn-outline" style={{ fontSize: '0.78rem', padding: '0.35rem 0.65rem' }} onClick={copyFromReservationBrackets}>
+                      Copy Reservation
                     </button>
                   )}
-                  <button type="button" className="btn btn-outline" onClick={addKioskBracket}>+ Add Kiosk Bracket</button>
+                  <button type="button" className="btn btn-outline" style={{ fontSize: '0.78rem', padding: '0.35rem 0.7rem' }} onClick={addKioskBracket}>+ Add Kiosk Bracket</button>
                 </div>
               </div>
 
-              <div style={{display: 'flex', flexDirection: 'column', gap: '1rem'}}>
+              {kioskBrackets.length > 0 && (
+                <div className="bracket-compact-header bracket-cols-kiosk">
+                  <span>Order</span>
+                  <span>Walk-in Bracket Name</span>
+                  <span>Min</span>
+                  <span>Max</span>
+                  <span></span>
+                </div>
+              )}
+              <div className="bracket-compact-list">
                 {kioskBrackets.map((b, i) => (
                   <div
                     key={b.id}
@@ -2796,62 +2813,54 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
                       setDragWalkIdx(null);
                     }}
                     onDragEnd={() => setDragWalkIdx(null)}
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'auto repeat(auto-fit, minmax(120px, 1fr))',
-                      gap: '0.85rem',
-                      alignItems: 'end',
-                      background: 'var(--color-surface)',
-                      padding: '1rem',
-                      borderRadius: '10px',
-                      border: dragWalkIdx === i ? '1.5px dashed var(--color-primary)' : '1px solid var(--color-border)',
-                      opacity: dragWalkIdx === i ? 0.65 : 1
-                    }}
+                    className={`bracket-compact-row bracket-cols-kiosk ${dragWalkIdx === i ? 'is-dragging' : ''}`}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', alignSelf: 'center', paddingTop: '0.4rem' }}>
+                    <div className="bracket-order-cell">
                       <span title="Drag to reorder" style={{ cursor: 'grab', color: 'var(--color-text-muted)', display: 'inline-flex', alignItems: 'center' }}>
-                        <GripVertical size={16} />
+                        <GripVertical size={14} />
                       </span>
-                      <span className="badge badge-warning" style={{ fontSize: '0.72rem' }}>#{i + 1}</span>
+                      <span className="badge badge-warning" style={{ fontSize: '0.68rem', padding: '0.12rem 0.35rem' }}>#{i + 1}</span>
                       <button
                         type="button"
-                        className="btn btn-outline"
+                        className="btn btn-outline bracket-order-btn"
                         disabled={i === 0}
                         onClick={() => setKioskBrackets(moveArrayItem(kioskBrackets, i, i - 1))}
                         title="Move up"
                         aria-label={`Move ${b.name} up`}
-                        style={{ padding: '0.28rem 0.4rem', opacity: i === 0 ? 0.35 : 1 }}
+                        style={{ opacity: i === 0 ? 0.35 : 1 }}
                       >
-                        <ArrowUp size={13} />
+                        <ArrowUp size={12} />
                       </button>
                       <button
                         type="button"
-                        className="btn btn-outline"
+                        className="btn btn-outline bracket-order-btn"
                         disabled={i === kioskBrackets.length - 1}
                         onClick={() => setKioskBrackets(moveArrayItem(kioskBrackets, i, i + 1))}
                         title="Move down"
                         aria-label={`Move ${b.name} down`}
-                        style={{ padding: '0.28rem 0.4rem', opacity: i === kioskBrackets.length - 1 ? 0.35 : 1 }}
+                        style={{ opacity: i === kioskBrackets.length - 1 ? 0.35 : 1 }}
                       >
-                        <ArrowDown size={13} />
+                        <ArrowDown size={12} />
                       </button>
                     </div>
                     <div>
-                      <label className="form-label" style={{fontSize: '0.8rem'}}>Walk-in Bracket Name</label>
-                      <input type="text" className="form-control" value={b.name} onChange={e => updateKioskBracket(b.id, 'name', e.target.value)} />
+                      <span className="bracket-mobile-label">Walk-in Bracket Name</span>
+                      <input type="text" className="form-control bracket-compact-input" value={b.name} onChange={e => updateKioskBracket(b.id, 'name', e.target.value)} />
                     </div>
                     <div>
-                      <label className="form-label" style={{fontSize: '0.8rem'}}>Min Size</label>
-                      <input type="number" className="form-control" value={b.minSize} onChange={e => updateKioskBracket(b.id, 'minSize', e.target.value)} />
+                      <span className="bracket-mobile-label">Min</span>
+                      <input type="number" className="form-control bracket-compact-input" value={b.minSize} onChange={e => updateKioskBracket(b.id, 'minSize', e.target.value)} />
                     </div>
                     <div>
-                      <label className="form-label" style={{fontSize: '0.8rem'}}>Max Size</label>
-                      <input type="number" className="form-control" value={b.maxSize} onChange={e => updateKioskBracket(b.id, 'maxSize', e.target.value)} />
+                      <span className="bracket-mobile-label">Max</span>
+                      <input type="number" className="form-control bracket-compact-input" value={b.maxSize} onChange={e => updateKioskBracket(b.id, 'maxSize', e.target.value)} />
                     </div>
-                    <button type="button" className="btn btn-outline" style={{borderColor: 'var(--color-error)', color: 'var(--color-error)'}} onClick={() => removeKioskBracket(b.id)}>Remove</button>
+                    <button type="button" className="btn btn-outline bracket-remove-btn" title="Remove bracket" aria-label={`Remove ${b.name}`} onClick={() => removeKioskBracket(b.id)}>
+                      <Trash2 size={14} />
+                    </button>
                   </div>
                 ))}
-                {kioskBrackets.length === 0 && <p style={{color: 'var(--color-text-muted)'}}>No kiosk brackets defined. Please add one.</p>}
+                {kioskBrackets.length === 0 && <p style={{color: 'var(--color-text-muted)', fontSize: '0.85rem'}}>No kiosk brackets defined. Click + Add Kiosk Bracket.</p>}
               </div>
             </div>
             <div style={{marginTop: '3rem'}}>
@@ -3402,6 +3411,11 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
     });
   }, [waitlistData, timeRange, startDate, endDate]);
 
+  const walkinMetrics = React.useMemo(
+    () => computeWalkinReportingMetrics({ waitlist: filteredWaitlist, franchises }),
+    [filteredWaitlist, franchises]
+  );
+
   const stats = React.useMemo(() => {
     let totalCovers = 0;
     let totalReservationsCount = filteredReservations.length;
@@ -3432,30 +3446,18 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
     let totalWaitlistCount = filteredWaitlist.length;
     let seatedWaitlistCount = 0;
     let cancelledWaitlistCount = 0;
-    let totalWaitMs = 0;
-    let waitCount = 0;
 
     filteredWaitlist.forEach(w => {
       if (w.status === 'seated') {
         seatedWaitlistCount++;
         totalCovers += (w.partySize || 0);
-        
-        if (w.createdAt && w.seatedAt) {
-          const created = w.createdAt.toDate ? w.createdAt.toDate() : new Date(w.createdAt);
-          const seated = w.seatedAt.toDate ? w.seatedAt.toDate() : new Date(w.seatedAt);
-          const diff = seated - created;
-          if (diff > 0) {
-            totalWaitMs += diff;
-            waitCount++;
-          }
-        }
       }
       if (w.status === 'cancelled' || w.status === 'no-show') {
         cancelledWaitlistCount++;
       }
     });
 
-    const averageWaitMins = waitCount > 0 ? Math.round((totalWaitMs / waitCount) / (1000 * 60)) : 0;
+    const averageWaitMins = walkinMetrics.averageActualWaitMins;
     const resSeatedRate = totalReservationsCount > pendingReservationsCount 
       ? Math.round((seatedReservationsCount / (totalReservationsCount - pendingReservationsCount)) * 100) 
       : 0;
@@ -3474,10 +3476,14 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
       totalWaitlistCount,
       seatedWaitlistCount,
       averageWaitMins,
+      avgCommittedWaitMins: walkinMetrics.averageCommittedMins,
+      exceededWaitCount: walkinMetrics.exceededCount,
+      exceededWaitRate: walkinMetrics.exceededRate,
+      onTimeWaitRate: walkinMetrics.onTimeRate,
       resSeatedRate,
       waitSeatedRate
     };
-  }, [filteredReservations, filteredWaitlist]);
+  }, [filteredReservations, filteredWaitlist, walkinMetrics]);
 
   const trendData = React.useMemo(() => {
     const dates = [];
@@ -3676,29 +3682,56 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
 
     const data = {};
     accessibleFranchises.forEach(f => {
+      const waitStats = walkinMetrics.byFranchise[f.id] || {};
       data[f.id] = {
         name: f.name,
         reservations: 0,
         walkins: 0,
         covers: 0,
-        revenue: 0
+        revenue: 0,
+        avgWaitMins: waitStats.avgActualWaitMins || 0,
+        avgCommittedMins: waitStats.avgCommittedMins || 0,
+        exceededCount: waitStats.exceededCount || 0,
+        exceededRate: waitStats.exceededRate || 0,
+        measuredWalkins: waitStats.measuredCount || 0,
+        longestOverByMins: waitStats.longestOverByMins || 0
       };
     });
 
     if (access.isGlobalAll) {
+      const waitStats = walkinMetrics.byFranchise['hq'] || {};
       data['hq'] = {
         name: 'HQ Default',
         reservations: 0,
         walkins: 0,
         covers: 0,
-        revenue: 0
+        revenue: 0,
+        avgWaitMins: waitStats.avgActualWaitMins || 0,
+        avgCommittedMins: waitStats.avgCommittedMins || 0,
+        exceededCount: waitStats.exceededCount || 0,
+        exceededRate: waitStats.exceededRate || 0,
+        measuredWalkins: waitStats.measuredCount || 0,
+        longestOverByMins: waitStats.longestOverByMins || 0
       };
     }
 
     filteredReservations.forEach(r => {
       const fId = r.franchiseId || 'hq';
       if (!data[fId]) {
-        data[fId] = { name: `Branch (${fId})`, reservations: 0, walkins: 0, covers: 0, revenue: 0 };
+        const waitStats = walkinMetrics.byFranchise[fId] || {};
+        data[fId] = {
+          name: `Branch (${fId})`,
+          reservations: 0,
+          walkins: 0,
+          covers: 0,
+          revenue: 0,
+          avgWaitMins: waitStats.avgActualWaitMins || 0,
+          avgCommittedMins: waitStats.avgCommittedMins || 0,
+          exceededCount: waitStats.exceededCount || 0,
+          exceededRate: waitStats.exceededRate || 0,
+          measuredWalkins: waitStats.measuredCount || 0,
+          longestOverByMins: waitStats.longestOverByMins || 0
+        };
       }
       if (r.status === 'seated' || r.status === 'accepted') {
         data[fId].reservations++;
@@ -3710,7 +3743,20 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
     filteredWaitlist.forEach(w => {
       const fId = w.franchiseId || 'hq';
       if (!data[fId]) {
-        data[fId] = { name: `Branch (${fId})`, reservations: 0, walkins: 0, covers: 0, revenue: 0 };
+        const waitStats = walkinMetrics.byFranchise[fId] || {};
+        data[fId] = {
+          name: `Branch (${fId})`,
+          reservations: 0,
+          walkins: 0,
+          covers: 0,
+          revenue: 0,
+          avgWaitMins: waitStats.avgActualWaitMins || 0,
+          avgCommittedMins: waitStats.avgCommittedMins || 0,
+          exceededCount: waitStats.exceededCount || 0,
+          exceededRate: waitStats.exceededRate || 0,
+          measuredWalkins: waitStats.measuredCount || 0,
+          longestOverByMins: waitStats.longestOverByMins || 0
+        };
       }
       if (w.status === 'seated') {
         data[fId].walkins++;
@@ -3718,8 +3764,8 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
       }
     });
 
-    return Object.values(data).filter(item => item.covers > 0 || item.revenue > 0 || franchises.some(f => f.name === item.name));
-  }, [filteredReservations, filteredWaitlist, franchises, selectedBranchId]);
+    return Object.values(data).filter(item => item.covers > 0 || item.revenue > 0 || item.measuredWalkins > 0 || franchises.some(f => f.name === item.name));
+  }, [filteredReservations, filteredWaitlist, walkinMetrics, franchises, selectedBranchId]);
 
   // Cancellation and No-show loss computation
   const cancellationStats = React.useMemo(() => {
@@ -3993,15 +4039,39 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
 
           </div>
 
+            <div style={{marginTop: '12px'}}>
+              <div class="section-title">Walk-in Wait &amp; Committed Time Adherence</div>
+              <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; text-align: center; margin-top: 8px;">
+                <div style="border: 1px solid #e0e0e0; border-radius: 6px; padding: 10px; background: #fafafa;">
+                  <span style="font-size: 10px; color: #666; display: block; margin-bottom: 4px;">AVG ACTUAL WAIT</span>
+                  <strong style="font-size: 16px;">${stats.averageWaitMins} mins</strong>
+                </div>
+                <div style="border: 1px solid #e0e0e0; border-radius: 6px; padding: 10px; background: #fafafa;">
+                  <span style="font-size: 10px; color: #666; display: block; margin-bottom: 4px;">AVG COMMITTED</span>
+                  <strong style="font-size: 16px;">${stats.avgCommittedWaitMins} mins</strong>
+                </div>
+                <div style="border: 1px solid #e0e0e0; border-radius: 6px; padding: 10px; background: #fafafa;">
+                  <span style="font-size: 10px; color: #666; display: block; margin-bottom: 4px;">WAITED &gt; COMMITTED</span>
+                  <strong style="font-size: 16px; color: #D32F2F;">${stats.exceededWaitCount} (${stats.exceededWaitRate}%)</strong>
+                </div>
+                <div style="border: 1px solid #e0e0e0; border-radius: 6px; padding: 10px; background: #fafafa;">
+                  <span style="font-size: 10px; color: #666; display: block; margin-bottom: 4px;">WITHIN COMMITTED SLA</span>
+                  <strong style="font-size: 16px; color: #2b8a3e;">${stats.onTimeWaitRate}%</strong>
+                </div>
+              </div>
+            </div>
+
           ${selectedBranchId === 'all' ? `
-            <div class="section-title">Franchise Performance Breakdown</div>
+            <div class="section-title">Franchise Performance &amp; Walk-in Wait Breakdown</div>
             <table style="width: 100%; border-collapse: collapse; margin-bottom: 30px; font-size: 12px; border: 1px solid #e0e0e0; border-radius: 8px;">
               <thead>
                 <tr style="background: #fafafa; border-bottom: 2px solid #D32F2F; text-align: left;">
                   <th style="padding: 10px; border: 1px solid #e0e0e0;">Branch Name</th>
                   <th style="padding: 10px; border: 1px solid #e0e0e0; text-align: center;">Reservations</th>
                   <th style="padding: 10px; border: 1px solid #e0e0e0; text-align: center;">Walk-ins</th>
-                  <th style="padding: 10px; border: 1px solid #e0e0e0; text-align: center; color: #D32F2F; font-weight: bold;">Total Seated Covers</th>
+                  <th style="padding: 10px; border: 1px solid #e0e0e0; text-align: center; color: #D32F2F; font-weight: bold;">Seated Covers</th>
+                  <th style="padding: 10px; border: 1px solid #e0e0e0; text-align: center;">Avg Walk-in Wait</th>
+                  <th style="padding: 10px; border: 1px solid #e0e0e0; text-align: center;">Waited &gt; Committed</th>
                   <th style="padding: 10px; border: 1px solid #e0e0e0; text-align: right;">Captured Revenue</th>
                 </tr>
               </thead>
@@ -4012,7 +4082,39 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
                     <td style="padding: 10px; border: 1px solid #e0e0e0; text-align: center;">${item.reservations}</td>
                     <td style="padding: 10px; border: 1px solid #e0e0e0; text-align: center;">${item.walkins}</td>
                     <td style="padding: 10px; border: 1px solid #e0e0e0; text-align: center; color: #D32F2F; font-weight: bold;">${item.covers}</td>
+                    <td style="padding: 10px; border: 1px solid #e0e0e0; text-align: center;">${item.avgWaitMins}m (quote ${item.avgCommittedMins}m)</td>
+                    <td style="padding: 10px; border: 1px solid #e0e0e0; text-align: center; color: ${item.exceededCount > 0 ? '#D32F2F' : '#2b8a3e'}; font-weight: bold;">${item.exceededCount} (${item.exceededRate}%)</td>
                     <td style="padding: 10px; border: 1px solid #e0e0e0; text-align: right; font-weight: bold;">$${item.revenue.toFixed(2)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          ` : ''}
+
+          ${walkinMetrics.exceededParties.length > 0 ? `
+            <div class="section-title">Walk-in Guests Who Waited Longer Than Committed (${walkinMetrics.exceededParties.length})</div>
+            <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 12px; border: 1px solid #e0e0e0;">
+              <thead>
+                <tr style="background: #fafafa; border-bottom: 1px solid #e0e0e0; text-align: left;">
+                  <th style="padding: 8px;">Guest</th>
+                  <th style="padding: 8px;">Branch</th>
+                  <th style="padding: 8px; text-align: center;">Party</th>
+                  <th style="padding: 8px; text-align: center;">Committed</th>
+                  <th style="padding: 8px; text-align: center;">Actual Wait</th>
+                  <th style="padding: 8px; text-align: center;">Over By</th>
+                  <th style="padding: 8px; text-align: right;">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${walkinMetrics.exceededParties.slice(0, 25).map(p => `
+                  <tr style="border-bottom: 1px solid #e0e0e0;">
+                    <td style="padding: 8px; font-weight: bold;">${p.name}</td>
+                    <td style="padding: 8px;">${p.branchName}</td>
+                    <td style="padding: 8px; text-align: center;">${p.partySize}p</td>
+                    <td style="padding: 8px; text-align: center;">${p.committedMins}m</td>
+                    <td style="padding: 8px; text-align: center; font-weight: bold;">${p.actualWaitMins}m</td>
+                    <td style="padding: 8px; text-align: center; color: #D32F2F; font-weight: bold;">+${p.overByMins}m</td>
+                    <td style="padding: 8px; text-align: right; text-transform: uppercase;">${p.status}</td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -4220,7 +4322,27 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
           </div>
           <div>
             <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', display: 'block' }}>Avg Walk-in Wait</span>
-            <strong style={{ fontSize: '1.5rem', color: 'var(--color-text)' }}>{stats.averageWaitMins} <span style={{fontSize: '0.85rem', fontWeight: 'normal', color: 'var(--color-text-muted)'}}>mins</span></strong>
+            <strong style={{ fontSize: '1.5rem', color: 'var(--color-text)' }}>
+              {stats.averageWaitMins} <span style={{fontSize: '0.85rem', fontWeight: 'normal', color: 'var(--color-text-muted)'}}>mins</span>
+            </strong>
+            <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: '0.15rem' }}>
+              Quoted avg: {stats.avgCommittedWaitMins} mins
+            </div>
+          </div>
+        </div>
+
+        <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+          <div style={{ padding: '0.75rem', background: stats.exceededWaitCount > 0 ? 'rgba(239, 68, 68, 0.12)' : 'rgba(43, 138, 62, 0.1)', color: stats.exceededWaitCount > 0 ? 'var(--color-error)' : 'var(--color-success)', borderRadius: '10px' }}>
+            <Hourglass size={24} />
+          </div>
+          <div>
+            <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', display: 'block' }}>Waited &gt; Committed</span>
+            <strong style={{ fontSize: '1.5rem', color: stats.exceededWaitCount > 0 ? 'var(--color-error)' : 'var(--color-success)' }}>
+              {stats.exceededWaitCount} <span style={{fontSize: '0.85rem', fontWeight: 'normal', color: 'var(--color-text-muted)'}}>({stats.exceededWaitRate}%)</span>
+            </strong>
+            <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: '0.15rem' }}>
+              {stats.onTimeWaitRate}% within quoted wait
+            </div>
           </div>
         </div>
 
@@ -4326,7 +4448,7 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
       {/* HQ Franchise Breakdown Section */}
       {selectedBranchId === 'all' && (
         <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', marginBottom: '1.5rem', marginTop: '1.5rem' }}>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1.25rem' }}>Franchise Contribution & Performance</h3>
+          <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1.25rem' }}>Franchise Contribution &amp; Walk-in Wait SLA</h3>
           <div className="data-table-container" style={{ overflowX: 'auto' }}>
             <table className="data-table">
               <thead>
@@ -4335,6 +4457,9 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
                   <th style={{ textAlign: 'center' }}>Seated Reservations</th>
                   <th style={{ textAlign: 'center' }}>Seated Walk-ins</th>
                   <th style={{ textAlign: 'center' }}>Total Seated Covers</th>
+                  <th style={{ textAlign: 'center' }}>Avg Walk-in Wait</th>
+                  <th style={{ textAlign: 'center' }}>Avg Committed</th>
+                  <th style={{ textAlign: 'center' }}>Waited &gt; Committed</th>
                   <th style={{ textAlign: 'right' }}>Deposit Revenues</th>
                 </tr>
               </thead>
@@ -4345,12 +4470,27 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
                     <td style={{ textAlign: 'center', color: 'var(--color-text)' }}>{item.reservations}</td>
                     <td style={{ textAlign: 'center', color: 'var(--color-text)' }}>{item.walkins}</td>
                     <td style={{ textAlign: 'center', color: 'var(--color-primary)', fontWeight: 'bold' }}>{item.covers}</td>
+                    <td style={{ textAlign: 'center', fontWeight: 600, color: item.avgWaitMins > item.avgCommittedMins ? 'var(--color-error)' : 'var(--color-text)' }}>
+                      {item.measuredWalkins > 0 ? `${item.avgWaitMins} mins` : '-'}
+                    </td>
+                    <td style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>
+                      {item.measuredWalkins > 0 ? `${item.avgCommittedMins} mins` : '-'}
+                    </td>
+                    <td style={{ textAlign: 'center' }}>
+                      {item.measuredWalkins > 0 ? (
+                        <span className={`badge ${item.exceededCount > 0 ? 'badge-error' : 'badge-success'}`} style={{ fontSize: '0.75rem' }}>
+                          {item.exceededCount} ({item.exceededRate}%)
+                        </span>
+                      ) : (
+                        <span style={{ color: 'var(--color-text-muted)' }}>-</span>
+                      )}
+                    </td>
                     <td style={{ textAlign: 'right', color: 'var(--color-success)', fontWeight: 'bold' }}>${item.revenue.toFixed(2)}</td>
                   </tr>
                 ))}
                 {franchiseContribution.length === 0 && (
                   <tr>
-                    <td colSpan="5" style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>No franchise activity recorded for this period.</td>
+                    <td colSpan="8" style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>No franchise activity recorded for this period.</td>
                   </tr>
                 )}
               </tbody>
@@ -4358,6 +4498,69 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
           </div>
         </div>
       )}
+
+      {/* Walk-in Wait Performance & Over-Committed Audit */}
+      <div style={{ background: 'var(--color-surface)', padding: '1.5rem', borderRadius: '12px', border: '1px solid var(--color-border)', marginBottom: '1.5rem', marginTop: '1.5rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
+          <div>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>
+              Walk-in Guests Who Waited Longer Than Committed Time
+            </h3>
+            <p style={{ margin: '0.2rem 0 0', fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
+              Compares actual wait time against quoted wait time across {walkinMetrics.measuredCount} walk-in visits (On-Time SLA: <strong>{stats.onTimeWaitRate}%</strong> • Longest Wait: <strong>{walkinMetrics.maxActualWaitMins}m</strong>).
+            </p>
+          </div>
+          <span className={`badge ${walkinMetrics.exceededParties.length > 0 ? 'badge-error' : 'badge-success'}`} style={{ fontSize: '0.78rem' }}>
+            {walkinMetrics.exceededParties.length} Exceeded Committed Wait
+          </span>
+        </div>
+
+        {walkinMetrics.exceededParties.length === 0 ? (
+          <div style={{ padding: '1.25rem', borderRadius: '10px', background: 'var(--subtle-bg)', border: '1px dashed var(--color-border)', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '0.88rem' }}>
+            All measured walk-in guests in this period were served within their committed wait times.
+          </div>
+        ) : (
+          <div className="data-table-container" style={{ overflowX: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Guest</th>
+                  <th>Branch</th>
+                  <th style={{ textAlign: 'center' }}>Party Size</th>
+                  <th style={{ textAlign: 'center' }}>Committed Time</th>
+                  <th style={{ textAlign: 'center' }}>Actual Wait</th>
+                  <th style={{ textAlign: 'center' }}>Exceeded By</th>
+                  <th style={{ textAlign: 'right' }}>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {walkinMetrics.exceededParties.map(item => (
+                  <tr key={item.id}>
+                    <td>
+                      <div style={{ fontWeight: 600, color: 'var(--color-text)' }}>{item.name}</div>
+                      {item.phone && <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>{item.phone}</div>}
+                    </td>
+                    <td style={{ color: 'var(--color-primary)', fontWeight: 600 }}>{item.branchName}</td>
+                    <td style={{ textAlign: 'center' }}>{item.partySize} guests</td>
+                    <td style={{ textAlign: 'center', color: 'var(--color-text-muted)' }}>{item.committedMins} mins</td>
+                    <td style={{ textAlign: 'center', fontWeight: 700, color: 'var(--color-text)' }}>{item.actualWaitMins} mins</td>
+                    <td style={{ textAlign: 'center' }}>
+                      <span className="badge badge-error" style={{ fontSize: '0.75rem', fontWeight: 700 }}>
+                        +{item.overByMins} mins over
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <span className={`badge ${item.status === 'seated' ? 'badge-success' : item.status === 'waiting' ? 'badge-warning' : 'badge-error'}`} style={{ textTransform: 'uppercase', fontSize: '0.72rem' }}>
+                        {item.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
       {/* Group Sizes & Timing Distribution Row */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.5rem', marginBottom: '2rem', marginTop: '1.5rem' }}>
@@ -5115,17 +5318,22 @@ function RamadanTab({ userFranchiseId, userFranchiseIds, userRole, isSuperAdmin 
             </div>
           </div>
 
-          {/* DYNAMIC AGE BRACKETS MANAGER (USER REQUESTED FEATURE) */}
-          <div style={{ background: 'var(--glass-bg)', padding: '1.75rem', borderRadius: 'var(--radius-xl)', border: '1px solid var(--glass-border)', boxShadow: 'var(--shadow-md)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.5rem' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--color-primary)', margin: 0 }}>
-                👶 Dynamic Age Brackets & Pricing
-              </h3>
+          {/* DYNAMIC AGE BRACKETS MANAGER (COMPACT) */}
+          <div style={{ background: 'var(--glass-bg)', padding: '1.25rem', borderRadius: 'var(--radius-xl)', border: '1px solid var(--glass-border)', boxShadow: 'var(--shadow-md)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.65rem' }}>
+              <div>
+                <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--color-primary)', margin: 0 }}>
+                  👶 Dynamic Age Brackets &amp; Pricing
+                </h3>
+                <p style={{ color: 'var(--color-text-muted)', fontSize: '0.78rem', margin: '0.15rem 0 0' }}>
+                  Edit age ranges &amp; rates or reorder display sequence (click Save below to apply).
+                </p>
+              </div>
               {(ramadanConfig.ageBrackets || []).length > 1 && (
                 <button
                   type="button"
                   className="btn btn-outline"
-                  style={{ fontSize: '0.82rem' }}
+                  style={{ fontSize: '0.78rem', padding: '0.35rem 0.65rem' }}
                   onClick={() =>
                     setRamadanConfig(prev => ({
                       ...prev,
@@ -5133,16 +5341,25 @@ function RamadanTab({ userFranchiseId, userFranchiseIds, userRole, isSuperAdmin 
                     }))
                   }
                 >
-                  <ArrowUpDown size={14} /> Sort Older → Younger
+                  <ArrowUpDown size={13} /> Sort Older → Younger
                 </button>
               )}
             </div>
-            <p style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
-              Edit bracket names, age ranges, weekday/weekend rates, and drag or use arrows to change the order shown on the Ramadan booking page (displayed as <strong>NAME: Age X to Y</strong>). Click <strong>Save</strong> below when finished.
-            </p>
+
+            {(ramadanConfig.ageBrackets || []).length > 0 && (
+              <div className="bracket-compact-header bracket-cols-ramadan">
+                <span>Order</span>
+                <span>Bracket Name</span>
+                <span>From Age</span>
+                <span>To Age</span>
+                <span>Weekday ($)</span>
+                <span>Weekend ($)</span>
+                <span></span>
+              </div>
+            )}
 
             {/* Editable & Reorderable List of existing Age Brackets */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.5rem' }}>
+            <div className="bracket-compact-list">
               {(ramadanConfig.ageBrackets || []).map((b, idx) => (
                 <div
                   key={b.id || idx}
@@ -5156,139 +5373,128 @@ function RamadanTab({ userFranchiseId, userFranchiseIds, userRole, isSuperAdmin 
                     setDragRamadanIdx(null);
                   }}
                   onDragEnd={() => setDragRamadanIdx(null)}
-                  style={{
-                    background: 'var(--color-surface)',
-                    padding: '1.15rem',
-                    borderRadius: 'var(--radius-lg)',
-                    border: dragRamadanIdx === idx ? '1.5px dashed #f59e0b' : '1px solid var(--color-border)',
-                    opacity: dragRamadanIdx === idx ? 0.65 : 1,
-                    display: 'grid',
-                    gridTemplateColumns: 'auto repeat(auto-fit, minmax(115px, 1fr))',
-                    gap: '0.85rem',
-                    alignItems: 'end'
-                  }}
+                  className={`bracket-compact-row bracket-cols-ramadan ${dragRamadanIdx === idx ? 'is-dragging' : ''}`}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', alignSelf: 'center', paddingTop: '0.35rem' }}>
+                  <div className="bracket-order-cell">
                     <span title="Drag to reorder" style={{ cursor: 'grab', color: 'var(--color-text-muted)', display: 'inline-flex', alignItems: 'center' }}>
-                      <GripVertical size={16} />
+                      <GripVertical size={14} />
                     </span>
-                    <span className="badge badge-warning" style={{ fontSize: '0.72rem' }}>#{idx + 1}</span>
+                    <span className="badge badge-warning" style={{ fontSize: '0.68rem', padding: '0.12rem 0.35rem' }}>#{idx + 1}</span>
                     <button
                       type="button"
-                      className="btn btn-outline"
+                      className="btn btn-outline bracket-order-btn"
                       disabled={idx === 0}
                       onClick={() => moveRamadanBracket(idx, idx - 1)}
                       title="Move up"
                       aria-label={`Move ${b.name} up`}
-                      style={{ padding: '0.28rem 0.4rem', opacity: idx === 0 ? 0.35 : 1 }}
+                      style={{ opacity: idx === 0 ? 0.35 : 1 }}
                     >
-                      <ArrowUp size={13} />
+                      <ArrowUp size={12} />
                     </button>
                     <button
                       type="button"
-                      className="btn btn-outline"
+                      className="btn btn-outline bracket-order-btn"
                       disabled={idx === (ramadanConfig.ageBrackets || []).length - 1}
                       onClick={() => moveRamadanBracket(idx, idx + 1)}
                       title="Move down"
                       aria-label={`Move ${b.name} down`}
-                      style={{ padding: '0.28rem 0.4rem', opacity: idx === (ramadanConfig.ageBrackets || []).length - 1 ? 0.35 : 1 }}
+                      style={{ opacity: idx === (ramadanConfig.ageBrackets || []).length - 1 ? 0.35 : 1 }}
                     >
-                      <ArrowDown size={13} />
+                      <ArrowDown size={12} />
                     </button>
                   </div>
 
                   <div>
-                    <label className="form-label" style={{ fontSize: '0.78rem' }}>Bracket Name</label>
+                    <span className="bracket-mobile-label">Bracket Name</span>
                     <input
                       type="text"
-                      className="form-control"
+                      className="form-control bracket-compact-input"
                       value={b.name}
                       onChange={e => handleUpdateAgeBracket(idx, 'name', e.target.value)}
                     />
                   </div>
                   <div>
-                    <label className="form-label" style={{ fontSize: '0.78rem' }}>From Age</label>
+                    <span className="bracket-mobile-label">From Age</span>
                     <input
                       type="number"
                       min="0"
-                      className="form-control"
+                      className="form-control bracket-compact-input"
                       value={b.minAge}
                       onChange={e => handleUpdateAgeBracket(idx, 'minAge', e.target.value)}
                     />
                   </div>
                   <div>
-                    <label className="form-label" style={{ fontSize: '0.78rem' }}>To Age</label>
+                    <span className="bracket-mobile-label">To Age</span>
                     <input
                       type="number"
                       min="0"
-                      className="form-control"
+                      className="form-control bracket-compact-input"
                       value={b.maxAge}
                       onChange={e => handleUpdateAgeBracket(idx, 'maxAge', e.target.value)}
                     />
                   </div>
                   <div>
-                    <label className="form-label" style={{ fontSize: '0.78rem' }}>Weekday Rate ($)</label>
+                    <span className="bracket-mobile-label">Weekday ($)</span>
                     <input
                       type="number"
                       min="0"
                       step="0.01"
-                      className="form-control"
+                      className="form-control bracket-compact-input"
                       value={b.weekdayPrice}
                       onChange={e => handleUpdateAgeBracket(idx, 'weekdayPrice', e.target.value)}
                     />
                   </div>
                   <div>
-                    <label className="form-label" style={{ fontSize: '0.78rem' }}>Weekend Rate ($)</label>
+                    <span className="bracket-mobile-label">Weekend ($)</span>
                     <input
                       type="number"
                       min="0"
                       step="0.01"
-                      className="form-control"
+                      className="form-control bracket-compact-input"
                       value={b.weekendPrice ?? b.weekdayPrice ?? 0}
                       onChange={e => handleUpdateAgeBracket(idx, 'weekendPrice', e.target.value)}
                     />
                   </div>
-                  <div>
-                    <button type="button" className="btn btn-outline" style={{ width: '100%', borderColor: 'var(--color-error)', color: 'var(--color-error)' }} onClick={() => handleRemoveAgeBracket(b.id)}>
-                      Remove
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-outline bracket-remove-btn"
+                    title="Remove bracket"
+                    aria-label={`Remove ${b.name}`}
+                    onClick={() => handleRemoveAgeBracket(b.id)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
                 </div>
               ))}
               {(ramadanConfig.ageBrackets || []).length === 0 && (
-                <p style={{ color: 'var(--color-text-muted)' }}>No Ramadan age brackets configured yet. Add one below.</p>
+                <p style={{ color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>No Ramadan age brackets configured yet. Add one below.</p>
               )}
-            </div>
 
-            {/* Add New Age Bracket Form */}
-            <div style={{ background: 'var(--color-surface-hover)', padding: '1.25rem', borderRadius: 'var(--radius-lg)', border: '1px dashed var(--color-border)' }}>
-              <h4 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '1rem', color: 'var(--color-text)' }}>Add New Age Bracket</h4>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.85rem', alignItems: 'flex-end' }}>
+              {/* Compact Inline Add New Bracket Row */}
+              <div className="bracket-compact-row is-add-row bracket-cols-ramadan-add">
                 <div>
-                  <label className="form-label" style={{ fontSize: '0.8rem' }}>Bracket Name</label>
-                  <input type="text" className="form-control" placeholder="e.g. Seniors / Teens" value={newBracket.name} onChange={e => setNewBracket({ ...newBracket, name: e.target.value })} />
+                  <span className="bracket-mobile-label">New Bracket Name</span>
+                  <input type="text" className="form-control bracket-compact-input" placeholder="+ Add Bracket (e.g. Seniors)" value={newBracket.name} onChange={e => setNewBracket({ ...newBracket, name: e.target.value })} />
                 </div>
                 <div>
-                  <label className="form-label" style={{ fontSize: '0.8rem' }}>From Age</label>
-                  <input type="number" min="0" className="form-control" value={newBracket.minAge} onChange={e => setNewBracket({ ...newBracket, minAge: e.target.value })} />
+                  <span className="bracket-mobile-label">From Age</span>
+                  <input type="number" min="0" className="form-control bracket-compact-input" value={newBracket.minAge} onChange={e => setNewBracket({ ...newBracket, minAge: e.target.value })} />
                 </div>
                 <div>
-                  <label className="form-label" style={{ fontSize: '0.8rem' }}>To Age</label>
-                  <input type="number" min="0" className="form-control" value={newBracket.maxAge} onChange={e => setNewBracket({ ...newBracket, maxAge: e.target.value })} />
+                  <span className="bracket-mobile-label">To Age</span>
+                  <input type="number" min="0" className="form-control bracket-compact-input" value={newBracket.maxAge} onChange={e => setNewBracket({ ...newBracket, maxAge: e.target.value })} />
                 </div>
                 <div>
-                  <label className="form-label" style={{ fontSize: '0.8rem' }}>Weekday ($)</label>
-                  <input type="number" min="0" step="0.01" className="form-control" value={newBracket.weekdayPrice} onChange={e => setNewBracket({ ...newBracket, weekdayPrice: e.target.value })} />
+                  <span className="bracket-mobile-label">Weekday ($)</span>
+                  <input type="number" min="0" step="0.01" className="form-control bracket-compact-input" value={newBracket.weekdayPrice} onChange={e => setNewBracket({ ...newBracket, weekdayPrice: e.target.value })} />
                 </div>
                 <div>
-                  <label className="form-label" style={{ fontSize: '0.8rem' }}>Weekend ($)</label>
-                  <input type="number" min="0" step="0.01" className="form-control" value={newBracket.weekendPrice} onChange={e => setNewBracket({ ...newBracket, weekendPrice: e.target.value })} />
+                  <span className="bracket-mobile-label">Weekend ($)</span>
+                  <input type="number" min="0" step="0.01" className="form-control bracket-compact-input" value={newBracket.weekendPrice} onChange={e => setNewBracket({ ...newBracket, weekendPrice: e.target.value })} />
                 </div>
-                <div>
-                  <button type="button" className="btn btn-outline" style={{ width: '100%', borderColor: 'var(--color-primary)', color: 'var(--color-primary)' }} onClick={handleAddAgeBracket}>
-                    + Add
-                  </button>
-                </div>
+                <button type="button" className="btn btn-outline" style={{ height: '34px', padding: '0 0.85rem', fontSize: '0.8rem', borderColor: 'var(--color-primary)', color: 'var(--color-primary)', whiteSpace: 'nowrap' }} onClick={handleAddAgeBracket}>
+                  + Add
+                </button>
               </div>
             </div>
           </div>
