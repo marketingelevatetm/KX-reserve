@@ -823,6 +823,104 @@ function CustomerQueuePass({ partyId, isDemo = false, demoBranchId = '' }) {
   return (
     <div className="customer-pass-wrapper">
       {DemoControlBar}
+
+      {/* 1. Live Lineup Across ALL Brackets (First) */}
+      <div className="customer-pass-board animate-fade-in">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700, color: 'var(--color-text)' }}>
+              Live Branch Lineup — All Party Brackets
+            </h3>
+            <p style={{ margin: '0.15rem 0 0', fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
+              {branchName} • {effectiveWaitlist.length} {effectiveWaitlist.length === 1 ? 'party' : 'parties'} currently in line
+            </p>
+          </div>
+          <span className="badge badge-success" style={{ fontSize: '0.74rem' }}>Live Sync</span>
+        </div>
+
+        <div className="customer-pass-brackets-grid">
+          {branchBrackets.map((b) => {
+            const bracketItems = effectiveWaitlist
+              .filter(item => (item.bracket || 'small') === b.id)
+              .sort((a, c) => (Number(a.position) || 0) - (Number(c.position) || 0));
+
+            return (
+              <div className="customer-pass-bracket-col" key={b.id}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.6rem', marginBottom: '0.2rem' }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.96rem', color: 'var(--color-text)' }}>{b.name}</div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>{b.minSize}-{b.maxSize} Guests</div>
+                  </div>
+                  <span className="badge badge-warning" style={{ fontSize: '0.74rem' }}>
+                    {bracketItems.length} waiting
+                  </span>
+                </div>
+
+                {bracketItems.length === 0 ? (
+                  <div style={{ padding: '1.25rem 0.5rem', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '0.84rem', fontStyle: 'italic' }}>
+                    No parties currently waiting
+                  </div>
+                ) : (
+                  bracketItems.map((item) => {
+                    const isMe = item.id === activePass.id;
+                    const isReady = item.status === 'ready';
+                    return (
+                      <div
+                        key={item.id}
+                        className={`customer-pass-queue-row ${isMe ? 'is-me' : ''} ${isReady ? 'is-ready' : ''}`}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0, flex: 1 }}>
+                          <span style={{ fontWeight: 800, fontSize: '1.08rem', color: isReady ? 'var(--color-success)' : 'var(--color-primary)', minWidth: '30px' }}>
+                            #{item.position}
+                          </span>
+                          {isMe ? (
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--color-text)', display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
+                                <span className="badge badge-primary" style={{ fontSize: '0.65rem', padding: '0.1rem 0.4rem' }}>YOU</span>
+                              </div>
+                              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
+                                {item.partySize} Guests
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="customer-pass-blurred" aria-hidden="true" style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--color-text)' }}>
+                                Guest Party
+                              </div>
+                              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
+                                Private Member
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                        {isMe ? (
+                          <span
+                            className={`badge ${isReady ? 'badge-success' : 'badge-warning'}`}
+                            style={{ fontSize: '0.68rem', whiteSpace: 'nowrap' }}
+                          >
+                            {isReady ? 'READY' : `~${item.estWaitTimeMins || 15}m`}
+                          </span>
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className={`badge customer-pass-blurred ${isReady ? 'badge-success' : 'badge-warning'}`}
+                            style={{ fontSize: '0.68rem', whiteSpace: 'nowrap' }}
+                          >
+                            {isReady ? 'READY' : '~15m'}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 2. Customer Personal Dining Pass Card (Second) */}
       <div className="customer-pass-card animate-fade-in">
         {/* Pass Top Branding */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--color-border)', paddingBottom: '1rem', marginBottom: '1.5rem' }}>
@@ -925,83 +1023,6 @@ function CustomerQueuePass({ partyId, isDemo = false, demoBranchId = '' }) {
         {/* Footer Notice */}
         <div style={{ textAlign: 'center', borderTop: '1px solid var(--color-border)', paddingTop: '1rem', fontSize: '0.78rem', color: 'var(--color-text-muted)', lineHeight: 1.5 }}>
           🔒 This live pass is private, dynamic, and automatically expires after your dining session concludes.
-        </div>
-      </div>
-
-      {/* Live Lineup Across ALL Brackets */}
-      <div className="customer-pass-board animate-fade-in">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
-          <div>
-            <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700, color: 'var(--color-text)' }}>
-              Live Branch Lineup — All Party Brackets
-            </h3>
-            <p style={{ margin: '0.15rem 0 0', fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
-              {branchName} • {effectiveWaitlist.length} {effectiveWaitlist.length === 1 ? 'party' : 'parties'} currently in line
-            </p>
-          </div>
-          <span className="badge badge-success" style={{ fontSize: '0.74rem' }}>Live Sync</span>
-        </div>
-
-        <div className="customer-pass-brackets-grid">
-          {branchBrackets.map((b) => {
-            const bracketItems = effectiveWaitlist
-              .filter(item => (item.bracket || 'small') === b.id)
-              .sort((a, c) => (Number(a.position) || 0) - (Number(c.position) || 0));
-
-            return (
-              <div className="customer-pass-bracket-col" key={b.id}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.6rem', marginBottom: '0.2rem' }}>
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: '0.96rem', color: 'var(--color-text)' }}>{b.name}</div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>{b.minSize}-{b.maxSize} Guests</div>
-                  </div>
-                  <span className="badge badge-warning" style={{ fontSize: '0.74rem' }}>
-                    {bracketItems.length} waiting
-                  </span>
-                </div>
-
-                {bracketItems.length === 0 ? (
-                  <div style={{ padding: '1.25rem 0.5rem', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '0.84rem', fontStyle: 'italic' }}>
-                    No parties currently waiting
-                  </div>
-                ) : (
-                  bracketItems.map((item) => {
-                    const isMe = item.id === activePass.id;
-                    const isReady = item.status === 'ready';
-                    return (
-                      <div
-                        key={item.id}
-                        className={`customer-pass-queue-row ${isMe ? 'is-me' : ''} ${isReady ? 'is-ready' : ''}`}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
-                          <span style={{ fontWeight: 800, fontSize: '1.05rem', color: isReady ? 'var(--color-success)' : 'var(--color-primary)', minWidth: '28px' }}>
-                            #{item.position}
-                          </span>
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--color-text)', display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
-                              {isMe && (
-                                <span className="badge badge-primary" style={{ fontSize: '0.65rem', padding: '0.1rem 0.4rem' }}>YOU</span>
-                              )}
-                            </div>
-                            <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
-                              {item.partySize} Guests
-                            </div>
-                          </div>
-                        </div>
-                        <span
-                          className={`badge ${isReady ? 'badge-success' : 'badge-warning'}`}
-                          style={{ fontSize: '0.68rem', whiteSpace: 'nowrap' }}
-                        >
-                          {isReady ? 'READY' : `~${item.estWaitTimeMins || 15}m`}
-                        </span>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            );
-          })}
         </div>
       </div>
     </div>

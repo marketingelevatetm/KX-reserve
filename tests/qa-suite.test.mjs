@@ -544,6 +544,8 @@ test('Customer Queue Pass All Brackets Lineup & Admin/Franchise Demo Link', () =
   assert.ok(kioskSrc.includes('isDemo') && kioskSrc.includes('DEMO PREVIEW MODE'), 'Customer pass must support interactive demo mode without SMS');
   assert.ok(adminSrc.includes('/queue?demo=1'), 'Admin and Franchise dashboard must link directly to Customer Pass Demo');
   assert.ok(adminSrc.includes('href={`/queue?party=${p.id}`}'), 'Waitlist table rows must link directly to individual guest queue pass');
+  assert.ok(kioskSrc.indexOf('Live Branch Lineup — All Party Brackets') < kioskSrc.indexOf('Live Dining Pass'), 'All brackets lineup must appear first before personal dining pass card');
+  assert.ok(kioskSrc.includes('customer-pass-blurred') && kioskSrc.includes('Guest Party'), 'Other guests in queue must have blurred/masked identity with only position number visible');
 });
 
 test('Table Capacity Warning: Single & Combined Table Seat Math Without Blocking', () => {
