@@ -27,6 +27,8 @@ import { auth, db, firebaseConfig } from '../../firebase';
 import { triggerReservationNotifications, triggerWaitlistNotifications } from '../../lib/notifications';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { getTorontoDateStr, addDaysToTorontoDateStr, parseTorontoDateTimeMs, formatTorontoDate, getTorontoHour, formatTorontoClock } from '../../lib/timezone';
+import { getAllTablesFromFloorPlan } from '../../lib/floorPlanPresets';
+import { resolveAdminBranchAccess } from '../../lib/adminAccess';
 import { 
   Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon, Sun, Menu, X, Tv, ExternalLink, Map as MapIcon, ArrowUp, ArrowDown, GripVertical, ArrowUpDown
 } from 'lucide-react';
@@ -144,7 +146,13 @@ export default function AdminDashboard() {
           const adminSnap = await getDoc(doc(db, 'admins', u.uid));
           if (adminSnap.exists()) {
             const data = adminSnap.data();
-            setUser(Object.assign(u, { role: data.role || 'staff', franchiseId: data.franchiseId }));
+            setUser(Object.assign(u, {
+              role: data.role || 'staff',
+              franchiseId: data.franchiseId || '',
+              franchiseIds: Array.isArray(data.franchiseIds)
+                ? data.franchiseIds
+                : (data.franchiseId && data.franchiseId !== 'all' ? [data.franchiseId] : [])
+            }));
           } else {
             // No admin document found, deny access
             await signOut(auth);
@@ -221,16 +229,20 @@ export default function AdminDashboard() {
     );
   }
 
+  const userAccess = resolveAdminBranchAccess(user || {});
+
   const renderContent = () => {
-    const fId = user?.franchiseId || 'all';
+    const fId = userAccess.primaryBranchId || user?.franchiseId || 'all';
+    const fIds = userAccess.allowedBranchIds;
+    const uRole = user?.role || 'staff';
     switch (activeTab) {
       case 'franchises': return <FranchisesTab currentUser={user} />;
-      case 'ramadan': return <RamadanTab userFranchiseId={fId} isSuperAdmin={user?.role === 'super_admin'} />;
-      case 'waitlist': return <WaitlistTab userFranchiseId={fId} />;
-      case 'reservations': return <ReservationsTab userFranchiseId={fId} />;
-      case 'slots': return <SlotsTab userFranchiseId={fId} />;
-      case 'reporting': return <ReportingTab userFranchiseId={fId} />;
-      case 'settings': return <SettingsTab userFranchiseId={fId} callbackBranchId={callbackBranchId} />;
+      case 'ramadan': return <RamadanTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} isSuperAdmin={user?.role === 'super_admin'} />;
+      case 'waitlist': return <WaitlistTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} />;
+      case 'reservations': return <ReservationsTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} />;
+      case 'slots': return <SlotsTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} />;
+      case 'reporting': return <ReportingTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} />;
+      case 'settings': return <SettingsTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} callbackBranchId={callbackBranchId} />;
       default: return null;
     }
   };
@@ -299,7 +311,7 @@ export default function AdminDashboard() {
 
           {/* Kiosk Display Link */}
           <a 
-            href={user.franchiseId && user.franchiseId !== 'all' ? `/kiosk?branch=${user.franchiseId}` : '/kiosk'} 
+            href={!userAccess.isMultiBranch && userAccess.primaryBranchId ? `/kiosk?branch=${userAccess.primaryBranchId}` : (userAccess.allowedBranchIds.length > 0 ? `/kiosk?branch=${userAccess.allowedBranchIds[0]}` : '/kiosk')} 
             target="_blank" 
             rel="noopener noreferrer" 
             className="admin-nav-item"
@@ -339,12 +351,17 @@ export default function AdminDashboard() {
   );
 }
 
-function WaitlistTab({ userFranchiseId }) {
+function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
+  const access = React.useMemo(
+    () => resolveAdminBranchAccess({ role: userRole, franchiseId: userFranchiseId, franchiseIds: userFranchiseIds }),
+    [userRole, userFranchiseId, JSON.stringify(userFranchiseIds)]
+  );
   const [waitlist, setWaitlist] = useState({});
   const [historyList, setHistoryList] = useState([]);
   const [franchises, setFranchises] = useState([]);
-  const [viewHistory, setViewHistory] = useState(false);
-  const [branchFilter, setBranchFilter] = useState(userFranchiseId === 'all' ? 'all' : userFranchiseId);
+  const [waitlistView, setWaitlistView] = useState('queue'); // 'queue' | 'today_seated' | 'history'
+  const [seatedBannerMsg, setSeatedBannerMsg] = useState('');
+  const [branchFilter, setBranchFilter] = useState(access.isMultiBranch ? 'all' : access.primaryBranchId);
   const [searchTerm, setSearchTerm] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [newParty, setNewParty] = useState({
@@ -356,9 +373,14 @@ function WaitlistTab({ userFranchiseId }) {
     kidsCount: 0,
     infantsCount: 0,
     estWaitTimeMins: 15,
-    franchiseId: ''
+    franchiseId: access.isMultiBranch ? (access.allowedBranchIds[0] || '') : access.primaryBranchId
   });
   const [activeBrackets, setActiveBrackets] = useState([]);
+
+  const accessibleFranchises = React.useMemo(
+    () => access.filterAccessibleBranches(franchises),
+    [franchises, access]
+  );
 
   useEffect(() => {
     const tick = setInterval(() => setNowMs(Date.now()), 15000);
@@ -366,13 +388,15 @@ function WaitlistTab({ userFranchiseId }) {
   }, []);
 
   useEffect(() => {
-    let unsubF = null;
-    if (userFranchiseId === 'all') {
-      unsubF = onSnapshot(collection(db, 'franchises'), snap => {
-        const list = snap.docs.map(d => ({ id: d.id, name: d.data().name })).filter(f => f.id !== 'hq');
-        setFranchises(list);
+    const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
+      const list = snap.docs.map(d => ({ id: d.id, name: d.data().name })).filter(f => f.id !== 'hq');
+      setFranchises(list);
+      const allowed = access.filterAccessibleBranches(list);
+      setNewParty(prev => {
+        if (prev.franchiseId && access.canAccessBranch(prev.franchiseId)) return prev;
+        return { ...prev, franchiseId: allowed[0]?.id || '' };
       });
-    }
+    });
 
     const q = query(collection(db, 'waitlist'));
     const unsub = onSnapshot(q, (snap) => {
@@ -380,7 +404,7 @@ function WaitlistTab({ userFranchiseId }) {
       const historyArr = [];
       snap.forEach(doc => {
         const d = { id: doc.id, ...doc.data() };
-        if (userFranchiseId !== 'all' && d.franchiseId !== userFranchiseId) return;
+        if (!access.canAccessBranch(d.franchiseId)) return;
 
         if (['waiting', 'ready'].includes(d.status)) {
           const bId = d.bracket || 'small';
@@ -400,12 +424,12 @@ function WaitlistTab({ userFranchiseId }) {
     });
     return () => {
       unsub();
-      if (unsubF) unsubF();
+      unsubF();
     };
-  }, [userFranchiseId]);
+  }, [access.primaryBranchId, access.isMultiBranch, JSON.stringify(access.allowedBranchIds)]);
 
   useEffect(() => {
-    const targetFid = userFranchiseId === 'all' ? newParty.franchiseId : userFranchiseId;
+    const targetFid = access.isMultiBranch ? newParty.franchiseId : access.primaryBranchId;
     if (!targetFid) {
       setActiveBrackets([
         { id: 'small', name: 'Small Groups', minSize: 2, maxSize: 5 },
@@ -428,7 +452,7 @@ function WaitlistTab({ userFranchiseId }) {
       }
     });
     return () => unsub();
-  }, [newParty.franchiseId, userFranchiseId]);
+  }, [newParty.franchiseId, access.isMultiBranch, access.primaryBranchId]);
 
   const adultsNum = Math.max(0, parseInt(newParty.adultsCount, 10) || 0);
   const kidsNum = Math.max(0, parseInt(newParty.kidsCount, 10) || 0);
@@ -487,7 +511,8 @@ function WaitlistTab({ userFranchiseId }) {
 
   const handleAdd = async (e) => {
     e.preventDefault();
-    if (userFranchiseId === 'all' && !newParty.franchiseId) return alert('Select target branch');
+    const targetFid = access.isMultiBranch ? newParty.franchiseId : access.primaryBranchId;
+    if (!targetFid || !access.canAccessBranch(targetFid)) return alert('Select target branch');
 
     if (adultsNum < 1) {
       return alert('At least 1 adult is required for a walk-in party.');
@@ -502,7 +527,6 @@ function WaitlistTab({ userFranchiseId }) {
     }
 
     const targetBracketId = matchingBracket.id;
-    const targetFid = userFranchiseId === 'all' ? newParty.franchiseId : userFranchiseId;
     const branchQueueCount = (waitlist[targetBracketId] || []).filter(p => p.franchiseId === targetFid).length;
     const position = branchQueueCount + 1;
     const formattedPhone = formatPhoneNumber(newParty.phone);
@@ -576,6 +600,10 @@ function WaitlistTab({ userFranchiseId }) {
 
       await batch.commit();
 
+      if (newStatus === 'seated') {
+        setSeatedBannerMsg(`${party.name} marked Seated — moved to "Today's Seated Walk-ins" to mark Order Placed.`);
+      }
+
       // Trigger notification for walk-in customer status change (Email + SMS)
       const targetFid = party.franchiseId;
       const fDoc = franchises.find(f => f.id === targetFid);
@@ -585,6 +613,19 @@ function WaitlistTab({ userFranchiseId }) {
       }, fDoc);
     } catch (err) {
       console.error(err);
+    }
+  };
+
+  // Internal branch-only marker ("Order Placed") — does NOT send SMS/Email to customer
+  const toggleOrderPlaced = async (party) => {
+    try {
+      const nextVal = !party.orderPlaced;
+      await updateDoc(doc(db, 'waitlist', party.id), {
+        orderPlaced: nextVal,
+        orderPlacedAt: nextVal ? serverTimestamp() : null
+      });
+    } catch (err) {
+      console.error('Error toggling orderPlaced:', err);
     }
   };
 
@@ -608,13 +649,31 @@ function WaitlistTab({ userFranchiseId }) {
     }
   };
 
+  const revertWalkinToQueue = async (party) => {
+    if (!window.confirm(`Revert ${party.name} back to Active Waiting Queue?`)) return;
+    try {
+      const bId = party.bracket || 'small';
+      const activeCount = (waitlist[bId] || []).filter(item => item.franchiseId === party.franchiseId).length;
+      await updateDoc(doc(db, 'waitlist', party.id), {
+        status: 'waiting',
+        position: activeCount + 1,
+        statusUpdatedAt: null
+      });
+    } catch (err) {
+      console.error('Error reverting walk-in party:', err);
+      alert('Failed to revert walk-in party.');
+    }
+  };
+
   const filterQueueItem = (p) => {
-    if (userFranchiseId === 'all' && branchFilter !== 'all' && p.franchiseId !== branchFilter) return false;
+    if (!access.canAccessBranch(p.franchiseId)) return false;
+    if (access.isMultiBranch && branchFilter !== 'all' && p.franchiseId !== branchFilter) return false;
     if (!searchTerm.trim()) return true;
     const q = searchTerm.trim().toLowerCase();
     return (p.name || '').toLowerCase().includes(q) || (p.phone || '').toLowerCase().includes(q);
   };
 
+  const todayTorontoStr = getTorontoDateStr(nowMs);
   const allActiveFlat = Object.values(waitlist).flat().filter(filterQueueItem);
   const waitingPartiesCount = allActiveFlat.filter(p => p.status === 'waiting').length;
   const readyPartiesCount = allActiveFlat.filter(p => p.status === 'ready').length;
@@ -624,6 +683,23 @@ function WaitlistTab({ userFranchiseId }) {
     const elapsed = Math.floor((nowMs - p.timestamp.toMillis()) / 60000);
     return elapsed > (Number(p.estWaitTimeMins) || 15);
   }).length;
+
+  const filteredHistoryAll = historyList.filter(filterQueueItem);
+  const todaySeatedWalkins = filteredHistoryAll
+    .filter(h => {
+      if (h.status !== 'seated') return false;
+      const seatedMs = h.statusUpdatedAt?.toMillis
+        ? h.statusUpdatedAt.toMillis()
+        : (h.timestamp?.toMillis ? h.timestamp.toMillis() : 0);
+      return seatedMs ? getTorontoDateStr(seatedMs) === todayTorontoStr : true;
+    })
+    .sort((a, b) => {
+      if (Boolean(a.orderPlaced) !== Boolean(b.orderPlaced)) return a.orderPlaced ? 1 : -1;
+      const am = a.statusUpdatedAt?.toMillis ? a.statusUpdatedAt.toMillis() : 0;
+      const bm = b.statusUpdatedAt?.toMillis ? b.statusUpdatedAt.toMillis() : 0;
+      return bm - am;
+    });
+  const pendingOrderWalkinsCount = todaySeatedWalkins.filter(w => !w.orderPlaced).length;
 
   const renderTable = (items) => {
     const filteredItems = items.filter(filterQueueItem);
@@ -683,7 +759,7 @@ function WaitlistTab({ userFranchiseId }) {
                   <td style={{ fontWeight: 600 }}>
                     <div>{p.name}</div>
                     <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', fontWeight: 400 }}>{p.phone}</div>
-                    {userFranchiseId === 'all' && (
+                    {access.isMultiBranch && (
                       <div style={{ fontSize: '0.74rem', color: 'var(--color-primary)', marginTop: '0.15rem' }}>
                         📍 {franchises.find(f => f.id === p.franchiseId)?.name || (p.franchiseId === 'hq' ? 'All Branches' : 'HQ')}
                       </div>
@@ -707,10 +783,10 @@ function WaitlistTab({ userFranchiseId }) {
                   </td>
                   <td>
                     <span className={`badge ${p.status === 'ready' ? 'badge-success' : 'badge-warning'}`}>
-                      {p.status}
+                      {p.status === 'ready' ? 'ready to be seated' : p.status}
                     </span>
                   </td>
-                  <td style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <td style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
                     {p.status === 'waiting' && (
                       <button className="action-btn action-seat" style={{ background: 'var(--color-primary)' }} onClick={() => updateStatus(p, 'ready')}>
                         Ready
@@ -718,7 +794,7 @@ function WaitlistTab({ userFranchiseId }) {
                     )}
                     {p.status === 'ready' && (
                       <>
-                        <button className="action-btn action-seat" onClick={() => updateStatus(p, 'seated')}>Seat</button>
+                        <button className="action-btn action-seat" onClick={() => updateStatus(p, 'seated')}>Seated</button>
                         <button className="btn btn-outline" style={{ padding: '0.28rem 0.55rem', fontSize: '0.74rem' }} onClick={() => updateStatus(p, 'waiting')}>
                           Wait
                         </button>
@@ -748,7 +824,7 @@ function WaitlistTab({ userFranchiseId }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
           <h1 className="dashboard-title">Waitlist Management</h1>
           <a
-            href={userFranchiseId !== 'all' ? `/kiosk?branch=${userFranchiseId}` : (newParty.franchiseId ? `/kiosk?branch=${newParty.franchiseId}` : '/kiosk')}
+            href={!access.isMultiBranch && access.primaryBranchId ? `/kiosk?branch=${access.primaryBranchId}` : (newParty.franchiseId ? `/kiosk?branch=${newParty.franchiseId}` : '/kiosk')}
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-outline"
@@ -766,7 +842,7 @@ function WaitlistTab({ userFranchiseId }) {
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
           />
-          {userFranchiseId === 'all' && (
+          {access.isMultiBranch && (
             <select
               className="form-control"
               style={{ width: 'auto', padding: '0.42rem 0.7rem', fontSize: '0.85rem' }}
@@ -777,14 +853,121 @@ function WaitlistTab({ userFranchiseId }) {
                 if (val !== 'all') setNewParty(prev => ({ ...prev, franchiseId: val }));
               }}
             >
-              <option value="all">All Branches</option>
-              {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+              <option value="all">{access.isGlobalAll ? 'All Branches' : 'All Assigned Branches'}</option>
+              {accessibleFranchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
             </select>
           )}
-          <button className={`btn ${!viewHistory ? 'btn-primary' : 'btn-outline'}`} onClick={() => setViewHistory(false)}>Active Queue</button>
-          <button className={`btn ${viewHistory ? 'btn-primary' : 'btn-outline'}`} onClick={() => setViewHistory(true)}>Backend History</button>
         </div>
       </div>
+
+      {/* Big Easy-to-Navigate Mode Switcher */}
+      <div style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 210px), 1fr))',
+        gap: '0.75rem',
+        marginBottom: '1.25rem'
+      }}>
+        <button
+          type="button"
+          onClick={() => setWaitlistView('queue')}
+          className={`btn ${waitlistView === 'queue' ? 'btn-primary' : 'btn-outline'}`}
+          style={{
+            padding: '0.85rem 1rem',
+            fontSize: '1rem',
+            fontWeight: 700,
+            borderRadius: '12px',
+            justifyContent: 'space-between'
+          }}
+        >
+          <span>1. Waiting Queue</span>
+          <span className="badge" style={{
+            background: waitlistView === 'queue' ? 'rgba(255,255,255,0.22)' : 'var(--subtle-bg)',
+            color: waitlistView === 'queue' ? '#fff' : 'var(--color-text)',
+            fontSize: '0.85rem'
+          }}>
+            {allActiveFlat.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => { setWaitlistView('today_seated'); setSeatedBannerMsg(''); }}
+          className={`btn ${waitlistView === 'today_seated' ? 'btn-primary' : 'btn-outline'}`}
+          style={{
+            padding: '0.85rem 1rem',
+            fontSize: '1rem',
+            fontWeight: 700,
+            borderRadius: '12px',
+            justifyContent: 'space-between',
+            borderColor: waitlistView === 'today_seated' ? 'transparent' : (pendingOrderWalkinsCount > 0 ? '#f59e0b' : undefined)
+          }}
+        >
+          <span>2. Today&apos;s Seated Walk-ins</span>
+          <span className="badge" style={{
+            background: pendingOrderWalkinsCount > 0 ? '#f59e0b' : 'rgba(52,199,89,0.2)',
+            color: pendingOrderWalkinsCount > 0 ? '#000' : 'var(--color-success)',
+            fontSize: '0.82rem',
+            fontWeight: 800
+          }}>
+            {pendingOrderWalkinsCount > 0 ? `${pendingOrderWalkinsCount} Need Order` : `${todaySeatedWalkins.length} Seated`}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setWaitlistView('history')}
+          className={`btn ${waitlistView === 'history' ? 'btn-primary' : 'btn-outline'}`}
+          style={{
+            padding: '0.85rem 1rem',
+            fontSize: '1rem',
+            fontWeight: 700,
+            borderRadius: '12px',
+            justifyContent: 'space-between'
+          }}
+        >
+          <span>3. Past History</span>
+          <span className="badge" style={{
+            background: waitlistView === 'history' ? 'rgba(255,255,255,0.22)' : 'var(--subtle-bg)',
+            color: waitlistView === 'history' ? '#fff' : 'var(--color-text)',
+            fontSize: '0.85rem'
+          }}>
+            {filteredHistoryAll.length}
+          </span>
+        </button>
+      </div>
+
+      {seatedBannerMsg && waitlistView === 'queue' && (
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '0.75rem',
+          padding: '0.85rem 1.1rem',
+          marginBottom: '1.1rem',
+          borderRadius: '12px',
+          background: 'rgba(52, 199, 89, 0.14)',
+          border: '1px solid rgba(52, 199, 89, 0.45)',
+          color: 'var(--color-text)',
+          fontSize: '0.95rem',
+          fontWeight: 600
+        }}>
+          <span>✅ {seatedBannerMsg}</span>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ padding: '0.45rem 0.9rem', fontSize: '0.88rem' }}
+              onClick={() => { setWaitlistView('today_seated'); setSeatedBannerMsg(''); }}
+            >
+              Open Today&apos;s Seated →
+            </button>
+            <button type="button" className="btn btn-outline" style={{ padding: '0.45rem 0.65rem', fontSize: '0.82rem' }} onClick={() => setSeatedBannerMsg('')}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Waitlist Live KPI Strip */}
       <div className="waitlist-kpi-grid">
@@ -797,7 +980,7 @@ function WaitlistTab({ userFranchiseId }) {
           <span className="waitlist-kpi-value">{totalQueuedGuests}</span>
         </div>
         <div className="waitlist-kpi-card">
-          <span className="waitlist-kpi-label">Ready to Seat</span>
+          <span className="waitlist-kpi-label">Ready to be Seated</span>
           <span className="waitlist-kpi-value" style={{ color: 'var(--color-success)' }}>{readyPartiesCount}</span>
         </div>
         <div className="waitlist-kpi-card">
@@ -806,7 +989,7 @@ function WaitlistTab({ userFranchiseId }) {
         </div>
       </div>
 
-      {!viewHistory ? (
+      {waitlistView === 'queue' && (
         <>
           <form className="add-panel" onSubmit={handleAdd} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
             <div>
@@ -860,12 +1043,12 @@ function WaitlistTab({ userFranchiseId }) {
                 />
               </div>
 
-              {userFranchiseId === 'all' && (
+              {access.isMultiBranch && (
                 <div className="form-group" style={{ margin: 0, flex: '1 1 165px' }}>
                   <label className="form-label">Branch Assign</label>
                   <select className="form-control" value={newParty.franchiseId} onChange={e => setNewParty({ ...newParty, franchiseId: e.target.value })}>
                     <option value="">Select Branch...</option>
-                    {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+                    {accessibleFranchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
                   </select>
                 </div>
               )}
@@ -976,14 +1159,148 @@ function WaitlistTab({ userFranchiseId }) {
             ))}
           </div>
         </>
-      ) : (
+      )}
+
+      {waitlistView === 'today_seated' && (
+        <div className="animate-fade-in">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
+            <div>
+              <h2 style={{ fontSize: '1.35rem', fontWeight: 700, margin: 0, color: 'var(--color-text)' }}>
+                Today&apos;s Seated Walk-ins ({todayTorontoStr})
+              </h2>
+              <p style={{ margin: '0.25rem 0 0', fontSize: '0.95rem', color: 'var(--color-text-muted)' }}>
+                Tap the big button on any seated guest once their food order has been placed.
+              </p>
+            </div>
+          </div>
+
+          {todaySeatedWalkins.length === 0 ? (
+            <div style={{
+              padding: '3rem 1.5rem',
+              textAlign: 'center',
+              borderRadius: '16px',
+              background: 'var(--color-surface)',
+              border: '1px dashed var(--color-border)',
+              color: 'var(--color-text-muted)',
+              fontSize: '1.05rem'
+            }}>
+              No walk-in guests have been seated today yet. Seat someone from <strong>1. Waiting Queue</strong> first.
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 330px), 1fr))', gap: '1rem' }}>
+              {todaySeatedWalkins.map(w => {
+                const seatedMs = w.statusUpdatedAt?.toMillis
+                  ? w.statusUpdatedAt.toMillis()
+                  : (w.timestamp?.toMillis ? w.timestamp.toMillis() : null);
+                const seatedTimeText = seatedMs
+                  ? formatTorontoClock(seatedMs, { hour: '2-digit', minute: '2-digit', hour12: true })
+                  : 'Just now';
+
+                return (
+                  <div
+                    key={w.id}
+                    style={{
+                      background: 'var(--color-surface)',
+                      border: w.orderPlaced ? '2px solid rgba(52, 199, 89, 0.55)' : '2px solid rgba(245, 158, 11, 0.65)',
+                      borderRadius: '16px',
+                      padding: '1.25rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.9rem',
+                      boxShadow: 'var(--shadow-sm)'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <div>
+                        <div style={{ fontSize: '1.3rem', fontWeight: 700, color: 'var(--color-text)', lineHeight: 1.2 }}>{w.name}</div>
+                        <div style={{ fontSize: '0.92rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>{w.phone}</div>
+                      </div>
+                      <span
+                        className="badge"
+                        style={{
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          padding: '0.35rem 0.65rem',
+                          background: w.orderPlaced ? 'rgba(52, 199, 89, 0.16)' : 'rgba(245, 158, 11, 0.16)',
+                          color: w.orderPlaced ? 'var(--color-success)' : '#f59e0b'
+                        }}
+                      >
+                        {w.orderPlaced ? 'ORDER PLACED' : 'NEEDS ORDER'}
+                      </span>
+                    </div>
+
+                    <div style={{
+                      display: 'grid',
+                      gridTemplateColumns: '1fr 1fr',
+                      gap: '0.6rem',
+                      background: 'var(--subtle-bg)',
+                      borderRadius: '10px',
+                      padding: '0.75rem 0.9rem',
+                      fontSize: '0.92rem'
+                    }}>
+                      <div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>Party</div>
+                        <div style={{ fontWeight: 700 }}>{w.partySize} Guests</div>
+                        {(w.adultsCount !== undefined || w.kidsCount !== undefined || w.infantsCount > 0) && (
+                          <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
+                            {w.adultsCount || 0}A · {w.kidsCount || 0}K{w.infantsCount > 0 ? ` · ${w.infantsCount} Baby` : ''}
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>Seated At</div>
+                        <div style={{ fontWeight: 700 }}>{seatedTimeText}</div>
+                        {access.isMultiBranch && (
+                          <div style={{ fontSize: '0.76rem', color: 'var(--color-primary)', fontWeight: 600 }}>
+                            {franchises.find(f => f.id === w.franchiseId)?.name || 'Branch'}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => toggleOrderPlaced(w)}
+                      style={{
+                        width: '100%',
+                        padding: '0.9rem 1rem',
+                        fontSize: '1.05rem',
+                        fontWeight: 800,
+                        borderRadius: '12px',
+                        background: w.orderPlaced ? 'var(--color-success)' : 'var(--color-primary)',
+                        color: '#ffffff',
+                        border: 'none',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {w.orderPlaced ? '✓ Order Placed (Tap to Undo)' : 'Mark Order Placed'}
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      onClick={() => revertWalkinToQueue(w)}
+                      style={{ width: '100%', padding: '0.5rem', fontSize: '0.84rem', color: 'var(--color-text-muted)' }}
+                    >
+                      ↺ Back to Waiting Queue
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {waitlistView === 'history' && (
         <div>
           <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '1rem' }}>Historical Metrics</h3>
           <div className="data-table-container">
             <table className="data-table">
-              <thead><tr><th>Name</th><th>Party</th><th>Committed Wait</th><th>Actual Duration</th><th>Final Status</th></tr></thead>
+              <thead><tr><th>Name</th><th>Party</th><th>Committed Wait</th><th>Actual Duration</th><th>Final Status</th><th>Actions</th></tr></thead>
               <tbody>
-                {historyList.filter(filterQueueItem).map(h => {
+                {filteredHistoryAll.map(h => {
                   let start = h.timestamp?.toMillis ? h.timestamp.toMillis() : Date.now();
                   let end = h.statusUpdatedAt?.toMillis ? h.statusUpdatedAt.toMillis() : Date.now();
                   let diffMins = Math.max(0, Math.floor((end - start) / 60000));
@@ -991,12 +1308,27 @@ function WaitlistTab({ userFranchiseId }) {
                     <tr key={h.id}>
                       <td style={{ fontWeight: 600 }}>
                         {h.name}
-                        {userFranchiseId === 'all' && <div style={{ fontSize: '0.75rem', color: 'var(--color-primary)' }}>{franchises.find(f => f.id === h.franchiseId)?.name || (h.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>}
+                        {access.isMultiBranch && <div style={{ fontSize: '0.75rem', color: 'var(--color-primary)' }}>{franchises.find(f => f.id === h.franchiseId)?.name || (h.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</div>}
                       </td>
                       <td>{h.partySize}</td>
                       <td>{h.estWaitTimeMins || 15} mins</td>
                       <td><strong>{diffMins} mins</strong></td>
-                      <td><span className={`badge ${h.status === 'seated' ? 'badge-success' : 'badge-error'}`}>{h.status}</span></td>
+                      <td>
+                        <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <span className={`badge ${h.status === 'seated' ? 'badge-success' : 'badge-error'}`}>{h.status}</span>
+                          {h.orderPlaced && <span className="badge" style={{ background: 'rgba(139, 92, 246, 0.16)', color: '#a78bfa', fontSize: '0.68rem' }}>ORDER PLACED</span>}
+                        </div>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={() => revertWalkinToQueue(h)}
+                          style={{ padding: '0.26rem 0.6rem', fontSize: '0.75rem', color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.45)', fontWeight: 600 }}
+                        >
+                          ↺ Revert to Queue
+                        </button>
+                      </td>
                     </tr>
                   );
                 })}
@@ -1009,33 +1341,47 @@ function WaitlistTab({ userFranchiseId }) {
   );
 }
 
-function ReservationsTab({ userFranchiseId }) {
-  return <ReservationWorkspace userFranchiseId={userFranchiseId} />;
+function ReservationsTab({ userFranchiseId, userFranchiseIds, userRole }) {
+  return <ReservationWorkspace userFranchiseId={userFranchiseId} userFranchiseIds={userFranchiseIds} userRole={userRole} />;
 }
 
-function SlotsTab({ userFranchiseId }) {
+function SlotsTab({ userFranchiseId, userFranchiseIds, userRole }) {
+  const access = React.useMemo(
+    () => resolveAdminBranchAccess({ role: userRole, franchiseId: userFranchiseId, franchiseIds: userFranchiseIds }),
+    [userRole, userFranchiseId, JSON.stringify(userFranchiseIds)]
+  );
   const [slots, setSlots] = useState([]);
   const [reservations, setReservations] = useState([]);
   const [franchises, setFranchises] = useState([]);
   const [selectedBranchId, setSelectedBranchId] = useState(
-    userFranchiseId === 'all' ? '' : userFranchiseId
+    access.isMultiBranch ? (access.allowedBranchIds[0] || '') : access.primaryBranchId
   );
   const [studioMode, setStudioMode] = useState('schedule'); // 'schedule' | 'floorplan'
+
+  const accessibleFranchises = React.useMemo(
+    () => access.filterAccessibleBranches(franchises),
+    [franchises, access]
+  );
 
   useEffect(() => {
     const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
       const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       setFranchises(list);
-      if (userFranchiseId === 'all' && !selectedBranchId && list.length > 0) {
-        const firstNonHq = list.find(f => f.id !== 'hq') || list[0];
-        setSelectedBranchId(firstNonHq.id);
+      const allowed = access.filterAccessibleBranches(list);
+      if (access.isMultiBranch && allowed.length > 0) {
+        setSelectedBranchId(prev => (prev && access.canAccessBranch(prev) ? prev : allowed[0].id));
+      } else if (!access.isMultiBranch) {
+        setSelectedBranchId(access.primaryBranchId);
       }
     });
 
     const unsubSlots = onSnapshot(collection(db, 'slots'), snap => {
       const arr = [];
       snap.forEach(docSnap => {
-        arr.push({ id: docSnap.id, ...docSnap.data() });
+        const d = docSnap.data();
+        if (access.canAccessBranch(d.franchiseId)) {
+          arr.push({ id: docSnap.id, ...d });
+        }
       });
       setSlots(arr);
     });
@@ -1043,7 +1389,10 @@ function SlotsTab({ userFranchiseId }) {
     const unsubRes = onSnapshot(collection(db, 'reservations'), snap => {
       const arr = [];
       snap.forEach(docSnap => {
-        arr.push({ id: docSnap.id, ...docSnap.data() });
+        const d = docSnap.data();
+        if (access.canAccessBranch(d.franchiseId)) {
+          arr.push({ id: docSnap.id, ...d });
+        }
       });
       setReservations(arr);
     });
@@ -1053,9 +1402,9 @@ function SlotsTab({ userFranchiseId }) {
       unsubSlots();
       unsubRes();
     };
-  }, [userFranchiseId]);
+  }, [access.primaryBranchId, access.isMultiBranch, JSON.stringify(access.allowedBranchIds)]);
 
-  const activeBranchId = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
+  const activeBranchId = access.isMultiBranch ? selectedBranchId : access.primaryBranchId;
   const activeFranchiseDoc = franchises.find(f => f.id === activeBranchId) || null;
   const branchSlots = slots.filter(s => s.franchiseId === activeBranchId);
   const branchReservations = reservations.filter(r => r.franchiseId === activeBranchId);
@@ -1071,14 +1420,14 @@ function SlotsTab({ userFranchiseId }) {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-          {userFranchiseId === 'all' && (
+          {access.isMultiBranch && (
             <select
               className="form-control"
               style={{ width: 'auto', padding: '0.42rem 0.75rem', fontSize: '0.85rem' }}
               value={selectedBranchId}
               onChange={e => setSelectedBranchId(e.target.value)}
             >
-              {franchises.filter(f => f.id !== 'hq').map(f => (
+              {accessibleFranchises.map(f => (
                 <option key={f.id} value={f.id}>{f.name}</option>
               ))}
             </select>
@@ -1146,7 +1495,20 @@ function FranchisesTab({ currentUser }) {
   const [newFranchise, setNewFranchise] = useState({ name: '', location: '', phone: '', email: '' });
   
   const [showAddStaff, setShowAddStaff] = useState(false);
-  const [newStaff, setNewStaff] = useState({ email: '', password: '', role: 'franchise_owner', franchiseId: '' });
+  const [newStaff, setNewStaff] = useState({ email: '', password: '', role: 'franchise_owner', franchiseIds: [], globalAccess: false });
+
+  const assignableBranches = React.useMemo(
+    () => franchises.filter(f => f.id !== 'hq'),
+    [franchises]
+  );
+
+  const toggleStaffBranch = (branchId) => {
+    setNewStaff(prev => {
+      const exists = prev.franchiseIds.includes(branchId);
+      const next = exists ? prev.franchiseIds.filter(id => id !== branchId) : [...prev.franchiseIds, branchId];
+      return { ...prev, franchiseIds: next, globalAccess: false };
+    });
+  };
 
   useEffect(() => {
     const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
@@ -1205,19 +1567,26 @@ function FranchisesTab({ currentUser }) {
 
   const handleSaveStaff = async (e) => {
     e.preventDefault();
-    if(!newStaff.email || !newStaff.franchiseId) return alert('Fill all required fields');
-    
-    // Update existing staff role / branch
+    const isGlobal = newStaff.role === 'super_admin' || newStaff.globalAccess;
+    const cleanBranchIds = isGlobal ? ['all'] : (newStaff.franchiseIds || []).filter(id => id && id !== 'all');
+    if (!newStaff.email || (!isGlobal && cleanBranchIds.length === 0)) {
+      return alert('Please enter an email and select at least one branch (or Global access).');
+    }
+
+    const primaryBranchId = isGlobal ? 'all' : cleanBranchIds[0];
+
+    // Update existing staff role / multi-branch permissions
     if (newStaff.id) {
       try {
         await updateDoc(doc(db, 'admins', newStaff.id), {
           role: newStaff.role,
-          franchiseId: newStaff.franchiseId
+          franchiseId: primaryBranchId,
+          franchiseIds: cleanBranchIds
         });
-        setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseId: '' });
+        setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseIds: [], globalAccess: false });
         setShowAddStaff(false);
         alert('Staff permissions updated successfully.');
-      } catch(err) {
+      } catch (err) {
         console.error(err);
         alert('Failed to update staff: ' + err.message);
       }
@@ -1230,23 +1599,24 @@ function FranchisesTab({ currentUser }) {
       // Create a secondary app to avoid logging out the super_admin
       const secondaryApp = initializeApp(firebaseConfig, "SecondaryApp" + Math.random());
       const secondaryAuth = getSecondaryAuth(secondaryApp);
-      
+
       const userCred = await createSecondaryUser(secondaryAuth, newStaff.email, newStaff.password);
-      
+
       await setDoc(doc(db, 'admins', userCred.user.uid), {
         email: newStaff.email,
         role: newStaff.role,
-        franchiseId: newStaff.franchiseId,
+        franchiseId: primaryBranchId,
+        franchiseIds: cleanBranchIds,
         createdAt: serverTimestamp()
       });
-      
+
       // Cleanup auth instance
       await secondaryAuth.signOut();
-      
-      setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseId: '' });
+
+      setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseIds: [], globalAccess: false });
       setShowAddStaff(false);
       alert('Staff created successfully.');
-    } catch(err) {
+    } catch (err) {
       console.error(err);
       alert('Failed to add staff: ' + err.message);
     }
@@ -1262,11 +1632,11 @@ function FranchisesTab({ currentUser }) {
     try {
       await deleteDoc(doc(db, 'admins', staffMember.id));
       if (newStaff.id === staffMember.id) {
-        setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseId: '' });
+        setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseIds: [], globalAccess: false });
         setShowAddStaff(false);
       }
       alert(`Staff account "${staffMember.email}" has been removed.`);
-    } catch(err) {
+    } catch (err) {
       console.error(err);
       alert('Failed to delete staff: ' + err.message);
     }
@@ -1285,7 +1655,7 @@ function FranchisesTab({ currentUser }) {
             className={`btn ${showAddStaff ? 'btn-primary' : 'btn-outline'}`} 
             onClick={() => {
               if (showAddStaff && newStaff.id) {
-                setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseId: '' });
+                setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseIds: [], globalAccess: false });
               }
               setShowAddStaff(!showAddStaff);
               if (!showAddStaff) setShowAddFranchise(false);
@@ -1385,19 +1755,84 @@ function FranchisesTab({ currentUser }) {
           )}
           <div className="form-group" style={{marginBottom: 0}}>
             <label className="form-label">Role</label>
-            <select className="form-control" value={newStaff.role} onChange={e=>setNewStaff({...newStaff, role: e.target.value})}>
+            <select
+              className="form-control"
+              value={newStaff.role}
+              onChange={e => {
+                const nextRole = e.target.value;
+                setNewStaff(prev => ({
+                  ...prev,
+                  role: nextRole,
+                  globalAccess: nextRole === 'super_admin' ? true : prev.globalAccess
+                }));
+              }}
+            >
               <option value="staff">Branch Staff</option>
-              <option value="franchise_owner">Franchise Owner</option>
+              <option value="franchise_owner">Franchise Owner / Multi-Branch Admin</option>
               <option value="super_admin">Super Admin</option>
             </select>
           </div>
-          <div className="form-group" style={{marginBottom: 0}}>
-            <label className="form-label">Assign Branch</label>
-            <select required className="form-control" value={newStaff.franchiseId} onChange={e=>setNewStaff({...newStaff, franchiseId: e.target.value})}>
-              <option value="">Select Branch...</option>
-              <option value="all">Global (All Branches)</option>
-              {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-            </select>
+          <div className="form-group" style={{ gridColumn: '1 / -1', marginBottom: 0 }}>
+            <label className="form-label">Assign Branch Access (Select One or Multiple)</label>
+            <div style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '0.6rem',
+              padding: '0.75rem 0.9rem',
+              borderRadius: '10px',
+              background: 'var(--color-surface)',
+              border: '1px solid var(--color-border)'
+            }}>
+              <label style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                padding: '0.35rem 0.7rem',
+                borderRadius: '999px',
+                border: (newStaff.role === 'super_admin' || newStaff.globalAccess) ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
+                background: (newStaff.role === 'super_admin' || newStaff.globalAccess) ? 'rgba(255, 65, 6, 0.14)' : 'var(--subtle-bg)',
+                cursor: 'pointer',
+                fontSize: '0.84rem',
+                fontWeight: 600
+              }}>
+                <input
+                  type="checkbox"
+                  checked={newStaff.role === 'super_admin' || newStaff.globalAccess}
+                  onChange={e => setNewStaff(prev => ({ ...prev, globalAccess: e.target.checked, franchiseIds: e.target.checked ? [] : prev.franchiseIds }))}
+                  style={{ accentColor: 'var(--color-primary)' }}
+                />
+                <span>Global (All Branches)</span>
+              </label>
+
+              {!(newStaff.role === 'super_admin' || newStaff.globalAccess) && assignableBranches.map(f => {
+                const checked = (newStaff.franchiseIds || []).includes(f.id);
+                return (
+                  <label
+                    key={f.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.45rem',
+                      padding: '0.35rem 0.7rem',
+                      borderRadius: '999px',
+                      border: checked ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
+                      background: checked ? 'rgba(255, 65, 6, 0.14)' : 'var(--subtle-bg)',
+                      cursor: 'pointer',
+                      fontSize: '0.84rem',
+                      fontWeight: 600
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleStaffBranch(f.id)}
+                      style={{ accentColor: 'var(--color-primary)' }}
+                    />
+                    <span>{f.name}</span>
+                  </label>
+                );
+              })}
+            </div>
           </div>
           <div style={{display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center'}}>
             <button type="submit" className="btn btn-primary" style={{flex: '1 1 120px'}}>
@@ -1407,7 +1842,7 @@ function FranchisesTab({ currentUser }) {
               type="button" 
               className="btn btn-outline" 
               onClick={() => {
-                setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseId: '' });
+                setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseIds: [], globalAccess: false });
                 setShowAddStaff(false);
               }}
               style={{flex: '1 1 80px'}}
@@ -1498,12 +1933,27 @@ function FranchisesTab({ currentUser }) {
                </thead>
                <tbody>
                  {staff.map(s => {
-                   const branch = franchises.find(f => f.id === s.franchiseId);
+                   const memberAccess = resolveAdminBranchAccess(s);
+                   const branchBadges = memberAccess.isGlobalAll
+                     ? []
+                     : memberAccess.allowedBranchIds.map(bid => franchises.find(f => f.id === bid)?.name || bid);
                    return (
                      <tr key={s.id}>
                        <td style={{fontWeight: 500}}>{s.email}</td>
                        <td><span className={`badge ${s.role === 'super_admin' ? 'badge-primary' : (s.role === 'franchise_owner' ? 'badge-success' : 'badge-warning')}`}>{s.role?.replace('_', ' ')}</span></td>
-                       <td>{branch ? branch.name : (s.franchiseId === 'all' ? 'Global (All)' : s.franchiseId || 'Unassigned')}</td>
+                       <td>
+                         {memberAccess.isGlobalAll ? (
+                           <span className="badge badge-primary">Global (All)</span>
+                         ) : branchBadges.length > 0 ? (
+                           <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                             {branchBadges.map(bName => (
+                               <span key={bName} className="badge badge-warning" style={{ fontSize: '0.75rem' }}>{bName}</span>
+                             ))}
+                           </div>
+                         ) : (
+                           <span style={{ color: 'var(--color-text-muted)' }}>Unassigned</span>
+                         )}
+                       </td>
                        <td>
                          <div style={{display: 'flex', gap: '0.4rem', alignItems: 'center'}}>
                            <button 
@@ -1514,7 +1964,8 @@ function FranchisesTab({ currentUser }) {
                                  id: s.id,
                                  email: s.email,
                                  role: s.role || 'staff',
-                                 franchiseId: s.franchiseId || '',
+                                 franchiseIds: memberAccess.allowedBranchIds,
+                                 globalAccess: memberAccess.isGlobalAll,
                                  password: ''
                                });
                                setShowAddStaff(true);
@@ -1549,9 +2000,15 @@ function FranchisesTab({ currentUser }) {
   );
 }
 
-function SettingsTab({ userFranchiseId, callbackBranchId }) {
+function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBranchId }) {
+  const access = React.useMemo(
+    () => resolveAdminBranchAccess({ role: userRole, franchiseId: userFranchiseId, franchiseIds: userFranchiseIds }),
+    [userRole, userFranchiseId, JSON.stringify(userFranchiseIds)]
+  );
   const [franchises, setFranchises] = useState([]);
-  const [selectedBranchId, setSelectedBranchId] = useState(userFranchiseId === 'all' ? '' : userFranchiseId);
+  const [selectedBranchId, setSelectedBranchId] = useState(
+    access.isGlobalAll ? '' : (access.allowedBranchIds[0] || access.primaryBranchId || '')
+  );
   const [brackets, setBrackets] = useState([]);
   const [kioskBrackets, setKioskBrackets] = useState([]);
   const [notifs, setNotifs] = useState({ emailEnabled: true, smsEnabled: true });
@@ -1582,22 +2039,32 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
   const [hasPlatformSecretKeyTest, setHasPlatformSecretKeyTest] = useState(false);
   const [globalLinks, setGlobalLinks] = useState({ terms: '', policies: '', cancel: '' });
   
+  const accessibleFranchises = React.useMemo(
+    () => access.filterAccessibleBranches(franchises),
+    [franchises, access]
+  );
+
   useEffect(() => {
-    if (userFranchiseId === 'all') {
+    if (access.isMultiBranch) {
       const unsub = onSnapshot(collection(db, 'franchises'), snap => {
-        setFranchises(snap.docs.map(d => ({id: d.id, ...d.data()})));
+        const list = snap.docs.map(d => ({id: d.id, ...d.data()}));
+        setFranchises(list);
+        const allowed = access.filterAccessibleBranches(list);
+        if (!access.isGlobalAll && allowed.length > 0) {
+          setSelectedBranchId(prev => (prev && access.canAccessBranch(prev) ? prev : allowed[0].id));
+        }
       });
       return () => unsub();
     }
-  }, [userFranchiseId]);
+  }, [access.isMultiBranch, access.isGlobalAll, JSON.stringify(access.allowedBranchIds)]);
 
   useEffect(() => {
-    if (!selectedBranchId && userFranchiseId === 'all') {
+    const branchToFetch = access.isMultiBranch ? selectedBranchId : access.primaryBranchId;
+    if (!branchToFetch) {
       setBrackets([]);
       setKioskBrackets([]);
       return;
     }
-    const branchToFetch = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
     const unsub = onSnapshot(doc(db, 'franchises', branchToFetch), async (docSnap) => {
       if (docSnap.exists()) {
         const data = docSnap.data();
@@ -1664,7 +2131,8 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
 
   const saveBrackets = async () => {
     try {
-      const target = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
+      const target = access.isMultiBranch ? selectedBranchId : access.primaryBranchId;
+      if (!target) return alert('Select a branch first.');
       const updateData = {
         partyBrackets: brackets,
         kioskBrackets: kioskBrackets,
@@ -1857,18 +2325,18 @@ function SettingsTab({ userFranchiseId, callbackBranchId }) {
       </div>
 
       <div className="data-table-container relative" style={{padding: '2rem'}}>
-        {userFranchiseId === 'all' && (
+        {access.isMultiBranch && (
           <div style={{marginBottom: '2rem', maxWidth: '400px'}}>
              <label className="form-label">Select Branch to Configure</label>
              <select className="form-control" value={selectedBranchId} onChange={(e) => setSelectedBranchId(e.target.value)}>
                <option value="">-- Select Branch --</option>
-               <option value="hq">HQ / Global Website Settings</option>
-               {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+               {access.isGlobalAll && <option value="hq">HQ / Global Website Settings</option>}
+               {accessibleFranchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
              </select>
           </div>
         )}
 
-        {(selectedBranchId || userFranchiseId !== 'all') ? (
+        {(selectedBranchId || !access.isMultiBranch) ? (
           <div>
             {/* Section 1: Reservation Party Size Brackets */}
             <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem'}}>
@@ -2483,9 +2951,13 @@ const getWaitlistDateTime = (w) => {
   return new Date();
 };
 
-function ReportingTab({ userFranchiseId }) {
+function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
+  const access = React.useMemo(
+    () => resolveAdminBranchAccess({ role: userRole, franchiseId: userFranchiseId, franchiseIds: userFranchiseIds }),
+    [userRole, userFranchiseId, JSON.stringify(userFranchiseIds)]
+  );
   const [franchises, setFranchises] = useState([]);
-  const [selectedBranchId, setSelectedBranchId] = useState(userFranchiseId === 'all' ? 'all' : userFranchiseId);
+  const [selectedBranchId, setSelectedBranchId] = useState(access.isMultiBranch ? 'all' : access.primaryBranchId);
   const [timeRange, setTimeRange] = useState("7d"); // 'today' | '7d' | '30d' | 'custom'
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -2493,30 +2965,41 @@ function ReportingTab({ userFranchiseId }) {
   const [waitlistData, setWaitlistData] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  const accessibleFranchises = React.useMemo(
+    () => access.filterAccessibleBranches(franchises),
+    [franchises, access]
+  );
+
   useEffect(() => {
-    if (userFranchiseId === 'all') {
+    if (access.isMultiBranch) {
       const unsub = onSnapshot(collection(db, 'franchises'), snap => {
         setFranchises(snap.docs.map(d => ({id: d.id, ...d.data()})));
       });
       return () => unsub();
     }
-  }, [userFranchiseId]);
+  }, [access.isMultiBranch]);
 
   useEffect(() => {
     setLoading(true);
-    const branchToQuery = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
+    const branchToQuery = access.isMultiBranch ? selectedBranchId : access.primaryBranchId;
 
-    // Secure Firestore Scoping: Query matches user franchise permissions to prevent security rejection
-    const resQuery = branchToQuery === 'all' 
-      ? collection(db, 'reservations') 
-      : query(collection(db, 'reservations'), where('franchiseId', '==', branchToQuery));
-      
-    const waitQuery = branchToQuery === 'all' 
-      ? collection(db, 'waitlist') 
-      : query(collection(db, 'waitlist'), where('franchiseId', '==', branchToQuery));
+    const buildScopedQuery = (colName) => {
+      if (branchToQuery && branchToQuery !== 'all') {
+        return query(collection(db, colName), where('franchiseId', '==', branchToQuery));
+      }
+      if (!access.isGlobalAll && access.allowedBranchIds.length > 0 && access.allowedBranchIds.length <= 30) {
+        return query(collection(db, colName), where('franchiseId', 'in', access.allowedBranchIds));
+      }
+      return collection(db, colName);
+    };
+
+    const resQuery = buildScopedQuery('reservations');
+    const waitQuery = buildScopedQuery('waitlist');
 
     const unsubRes = onSnapshot(resQuery, snap => {
-      setReservationsData(snap.docs.map(d => ({id: d.id, ...d.data()})));
+      setReservationsData(
+        snap.docs.map(d => ({id: d.id, ...d.data()})).filter(d => access.canAccessBranch(d.franchiseId))
+      );
       setLoading(false);
     }, err => {
       console.error("Firestore Res Query Error:", err);
@@ -2524,7 +3007,9 @@ function ReportingTab({ userFranchiseId }) {
     });
 
     const unsubWait = onSnapshot(waitQuery, snap => {
-      setWaitlistData(snap.docs.map(d => ({id: d.id, ...d.data()})));
+      setWaitlistData(
+        snap.docs.map(d => ({id: d.id, ...d.data()})).filter(d => access.canAccessBranch(d.franchiseId))
+      );
     }, err => {
       console.error("Firestore Wait Query Error:", err);
     });
@@ -2533,7 +3018,7 @@ function ReportingTab({ userFranchiseId }) {
       unsubRes();
       unsubWait();
     };
-  }, [userFranchiseId, selectedBranchId]);
+  }, [access.isMultiBranch, access.isGlobalAll, access.primaryBranchId, JSON.stringify(access.allowedBranchIds), selectedBranchId]);
 
   const filteredReservations = React.useMemo(() => {
     const todayTor = getTorontoDateStr();
@@ -2855,12 +3340,12 @@ function ReportingTab({ userFranchiseId }) {
     }));
   }, [filteredReservations, filteredWaitlist]);
 
-  // Franchise performance breakdown computation (HQ Only)
+  // Franchise performance breakdown computation (HQ & Multi-branch admins)
   const franchiseContribution = React.useMemo(() => {
-    if (selectedBranchId !== 'all') return [];
-    
+    if (!access.isMultiBranch || selectedBranchId !== 'all') return [];
+
     const data = {};
-    franchises.forEach(f => {
+    accessibleFranchises.forEach(f => {
       data[f.id] = {
         name: f.name,
         reservations: 0,
@@ -2870,13 +3355,15 @@ function ReportingTab({ userFranchiseId }) {
       };
     });
 
-    data['hq'] = {
-      name: 'HQ Default',
-      reservations: 0,
-      walkins: 0,
-      covers: 0,
-      revenue: 0
-    };
+    if (access.isGlobalAll) {
+      data['hq'] = {
+        name: 'HQ Default',
+        reservations: 0,
+        walkins: 0,
+        covers: 0,
+        revenue: 0
+      };
+    }
 
     filteredReservations.forEach(r => {
       const fId = r.franchiseId || 'hq';
@@ -3285,15 +3772,15 @@ function ReportingTab({ userFranchiseId }) {
         
         {/* Controls */}
         <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
-          {userFranchiseId === 'all' && (
+          {access.isMultiBranch && (
             <select 
               className="form-control" 
               value={selectedBranchId} 
               onChange={e => setSelectedBranchId(e.target.value)}
-              style={{ width: '180px', margin: 0 }}
+              style={{ width: '190px', margin: 0 }}
             >
-              <option value="all">All Branches (HQ)</option>
-              {franchises.map(f => (
+              <option value="all">{access.isGlobalAll ? 'All Branches (HQ)' : 'All Assigned Branches'}</option>
+              {accessibleFranchises.map(f => (
                 <option key={f.id} value={f.id}>{f.name}</option>
               ))}
             </select>
@@ -3622,18 +4109,28 @@ function PlaceholderTab({title, desc, icon}) {
   );
 }
 
-function RamadanTab({ userFranchiseId, isSuperAdmin }) {
+function RamadanTab({ userFranchiseId, userFranchiseIds, userRole, isSuperAdmin }) {
+  const access = React.useMemo(
+    () => resolveAdminBranchAccess({ role: userRole, franchiseId: userFranchiseId, franchiseIds: userFranchiseIds }),
+    [userRole, userFranchiseId, JSON.stringify(userFranchiseIds)]
+  );
   const [activeSubTab, setActiveSubTab] = useState('reservations'); // 'reservations' | 'config'
   const [reservations, setReservations] = useState([]);
   const [franchises, setFranchises] = useState([]);
-  const [selectedFranchise, setSelectedFranchise] = useState(userFranchiseId);
+  const [selectedFranchise, setSelectedFranchise] = useState(access.isMultiBranch ? 'all' : access.primaryBranchId);
   const [selectedDate, setSelectedDate] = useState('');
   const [acceptTarget, setAcceptTarget] = useState(null);
+  const [assignTableTarget, setAssignTableTarget] = useState(null);
   const [tableAssigned, setTableAssigned] = useState('');
 
   // Scope Switch: 'global' | 'franchise'
   const [configScope, setConfigScope] = useState(isSuperAdmin ? 'global' : 'franchise');
-  const [configBranchId, setConfigBranchId] = useState(isSuperAdmin ? '' : userFranchiseId);
+  const [configBranchId, setConfigBranchId] = useState(isSuperAdmin ? '' : (access.allowedBranchIds[0] || access.primaryBranchId || ''));
+
+  const accessibleFranchises = React.useMemo(
+    () => access.filterAccessibleBranches(franchises),
+    [franchises, access]
+  );
 
   const DEFAULT_RAMADAN = {
     enabled: true,
@@ -3662,8 +4159,9 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
     const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
       const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(f => f.id !== 'hq');
       setFranchises(list);
-      if (isSuperAdmin && !configBranchId && list.length > 0) {
-        setConfigBranchId(list[0].id);
+      const allowed = access.filterAccessibleBranches(list);
+      if (allowed.length > 0) {
+        setConfigBranchId(prev => (prev && access.canAccessBranch(prev) ? prev : allowed[0].id));
       }
     });
 
@@ -3686,9 +4184,9 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
     };
   }, []);
 
-  const targetConfigDocId = configScope === 'global'
+  const targetConfigDocId = configScope === 'global' && isSuperAdmin
     ? 'global'
-    : (isSuperAdmin ? configBranchId : userFranchiseId);
+    : configBranchId;
 
   useEffect(() => {
     if (!targetConfigDocId) return;
@@ -3791,7 +4289,11 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
   };
 
   const confirmAcceptRamadan = async () => {
-    if (!tableAssigned) return alert('Please assign a table number.');
+    const cleanTable = tableAssigned.trim();
+    const tablesArray = cleanTable
+      ? cleanTable.split(/\+|,/).map(t => t.trim()).filter(Boolean)
+      : [];
+
     try {
       if (acceptTarget.paymentIntentId && acceptTarget.paymentStatus === 'authorized') {
         const capRes = await fetch('/api/capture-payment', {
@@ -3813,14 +4315,15 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
 
       await updateDoc(doc(db, 'reservations', acceptTarget.id), {
         status: 'confirmed',
-        table: tableAssigned,
+        table: cleanTable,
+        tables: tablesArray,
         paymentStatus: nextPayStatus
       });
 
       try {
         const fDoc = franchises.find(f => f.id === acceptTarget.franchiseId);
         triggerReservationNotifications(
-          { ...acceptTarget, status: 'confirmed', table: tableAssigned, paymentStatus: nextPayStatus },
+          { ...acceptTarget, status: 'confirmed', table: cleanTable, tables: tablesArray, paymentStatus: nextPayStatus },
           fDoc
         );
       } catch (e) {
@@ -3828,11 +4331,40 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
       }
 
       setAcceptTarget(null);
-      alert('Ramadan Buffet reservation confirmed & payment charged successfully!');
+      setTableAssigned('');
+      alert(cleanTable
+        ? `Ramadan Buffet reservation confirmed (Table ${cleanTable}) & payment charged successfully!`
+        : 'Ramadan Buffet reservation accepted & payment charged! You can assign a table anytime from the list.');
     } catch (err) {
       console.error(err);
       alert('Failed to accept reservation.');
     }
+  };
+
+  const handleAssignRamadanTable = async () => {
+    if (!assignTableTarget) return;
+    const cleanTable = tableAssigned.trim();
+    const tablesArray = cleanTable
+      ? cleanTable.split(/\+|,/).map(t => t.trim()).filter(Boolean)
+      : [];
+
+    try {
+      await updateDoc(doc(db, 'reservations', assignTableTarget.id), {
+        table: cleanTable,
+        tables: tablesArray
+      });
+      setAssignTableTarget(null);
+      setTableAssigned('');
+    } catch (err) {
+      console.error(err);
+      alert('Failed to update assigned table.');
+    }
+  };
+
+  const getBranchTablesForRes = (resObj) => {
+    if (!resObj?.franchiseId) return [];
+    const fDoc = franchises.find(f => f.id === resObj.franchiseId);
+    return getAllTablesFromFloorPlan(fDoc?.floorPlan);
   };
 
   const handleRejectRamadan = async (resDoc) => {
@@ -3874,6 +4406,7 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
   };
 
   const filtered = reservations.filter(r => {
+    if (!access.canAccessBranch(r.franchiseId)) return false;
     if (selectedFranchise !== 'all' && r.franchiseId !== selectedFranchise) return false;
     if (selectedDate && r.date !== selectedDate) return false;
     return true;
@@ -3917,10 +4450,10 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
         <div className="animate-fade-in">
           {/* Filters */}
           <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-            {userFranchiseId === 'all' && (
-              <select className="form-control" style={{ maxWidth: '220px' }} value={selectedFranchise} onChange={e => setSelectedFranchise(e.target.value)}>
-                <option value="all">All Branches</option>
-                {franchises.map(f => (
+            {access.isMultiBranch && (
+              <select className="form-control" style={{ maxWidth: '230px' }} value={selectedFranchise} onChange={e => setSelectedFranchise(e.target.value)}>
+                <option value="all">{access.isGlobalAll ? 'All Branches' : 'All Assigned Branches'}</option>
+                {accessibleFranchises.map(f => (
                   <option key={f.id} value={f.id}>{f.name}</option>
                 ))}
               </select>
@@ -3982,7 +4515,25 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
                         <span className={`badge ${r.status === 'confirmed' ? 'badge-success' : r.status === 'cancelled' ? 'badge-error' : 'badge-warning'}`}>
                           {r.status.toUpperCase()}
                         </span>
-                        {r.table && <div style={{ fontSize: '0.8rem', marginTop: '0.2rem', color: 'var(--color-text-muted)' }}>Table: {r.table}</div>}
+                        {r.table ? (
+                          <div style={{ fontSize: '0.82rem', marginTop: '0.3rem', color: 'var(--color-success)', fontWeight: 700 }}>
+                            Table: {r.table}
+                          </div>
+                        ) : r.status === 'confirmed' ? (
+                          <div style={{
+                            fontSize: '0.74rem',
+                            marginTop: '0.3rem',
+                            color: '#f59e0b',
+                            background: 'rgba(245, 158, 11, 0.12)',
+                            border: '1px solid rgba(245, 158, 11, 0.35)',
+                            borderRadius: '6px',
+                            padding: '0.2rem 0.45rem',
+                            display: 'inline-block',
+                            fontWeight: 600
+                          }}>
+                            ⚠ Table Pending Assignment
+                          </div>
+                        ) : null}
                       </td>
                       <td>
                         <span className={`badge ${r.paymentStatus === 'paid' ? 'badge-success' : r.paymentStatus === 'authorized' ? 'badge-primary' : 'badge-warning'}`}>
@@ -3990,10 +4541,10 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
                         </span>
                       </td>
                       <td>
-                        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
                           {r.status === 'pending' && (
                             <>
-                              <button className="action-btn action-seat" onClick={() => { setAcceptTarget(r); setTableAssigned(''); }}>
+                              <button className="action-btn action-seat" onClick={() => { setAcceptTarget(r); setTableAssigned(r.table || ''); }}>
                                 Accept & Charge
                               </button>
                               <button className="action-btn action-cancel" onClick={() => handleRejectRamadan(r)}>
@@ -4002,7 +4553,23 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
                             </>
                           )}
                           {r.status === 'confirmed' && (
-                            <span style={{ fontSize: '0.85rem', color: 'var(--color-success)', fontWeight: 600 }}>Accepted & Charged</span>
+                            <>
+                              <button
+                                type="button"
+                                className={`btn ${r.table ? 'btn-outline' : 'btn-primary'}`}
+                                style={{
+                                  padding: '0.32rem 0.65rem',
+                                  fontSize: '0.78rem',
+                                  background: r.table ? undefined : '#f59e0b',
+                                  color: r.table ? undefined : '#000',
+                                  fontWeight: 700
+                                }}
+                                onClick={() => { setAssignTableTarget(r); setTableAssigned(r.table || ''); }}
+                              >
+                                {r.table ? 'Edit Table' : 'Assign Table'}
+                              </button>
+                              <span style={{ fontSize: '0.78rem', color: 'var(--color-success)', fontWeight: 600 }}>Charged</span>
+                            </>
                           )}
                           {r.status === 'cancelled' && (
                             <span style={{ fontSize: '0.85rem', color: 'var(--color-error)' }}>Hold Released</span>
@@ -4068,7 +4635,7 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
 
             {configScope === 'franchise' && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'center', borderTop: '1px solid var(--color-border)', paddingTop: '1rem' }}>
-                {isSuperAdmin && (
+                {access.isMultiBranch && (
                   <div style={{ minWidth: '220px' }}>
                     <label className="form-label" style={{ fontSize: '0.78rem', marginBottom: '0.25rem' }}>Select Franchise</label>
                     <select
@@ -4076,7 +4643,7 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
                       value={configBranchId}
                       onChange={e => setConfigBranchId(e.target.value)}
                     >
-                      {franchises.map(f => (
+                      {accessibleFranchises.map(f => (
                         <option key={f.id} value={f.id}>{f.name}</option>
                       ))}
                     </select>
@@ -4333,34 +4900,131 @@ function RamadanTab({ userFranchiseId, isSuperAdmin }) {
         </div>
       )}
 
-      {/* Accept / Assign Table Modal */}
+      {/* Accept / Optional Assign Table Modal */}
       <AdminModal
         open={Boolean(acceptTarget)}
         onClose={() => setAcceptTarget(null)}
         title="Confirm & Charge Ramadan Reservation"
-        subtitle={acceptTarget ? `Assign a table for ${acceptTarget.name} (${acceptTarget.partySize} guests)` : ''}
-        maxWidth="430px"
+        subtitle={acceptTarget ? `${acceptTarget.name} (${acceptTarget.partySize} guests) — Table assignment is optional and can be added later.` : ''}
+        maxWidth="450px"
       >
-        {acceptTarget && (
-          <div>
-            <div className="form-group">
-              <label className="form-label">Table Number / Section</label>
-              <input type="text" required className="form-control" placeholder="e.g. Table R-12" value={tableAssigned} onChange={e => setTableAssigned(e.target.value)} autoFocus />
-            </div>
-            <div className="payment-box" style={{ padding: '1rem', marginBottom: '1.5rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-                <span>Stripe Charge Amount:</span>
-                <span style={{ color: 'var(--color-primary)' }}>${(acceptTarget.totalAmount || 0).toFixed(2)}</span>
+        {acceptTarget && (() => {
+          const branchTables = getBranchTablesForRes(acceptTarget);
+          return (
+            <div>
+              {branchTables.length > 0 && (
+                <div className="form-group">
+                  <label className="form-label">Quick Select Floor Table (Optional)</label>
+                  <select
+                    className="form-control"
+                    value={branchTables.some(t => t.label === tableAssigned) ? tableAssigned : ''}
+                    onChange={e => { if (e.target.value) setTableAssigned(e.target.value); }}
+                  >
+                    <option value="">-- Choose a table or enter manually below --</option>
+                    {branchTables.map(t => (
+                      <option key={t.id} value={t.label}>
+                        Table {t.label} ({t.seats} seats • {t.zoneName})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="form-group">
+                <label className="form-label">Table Number / Section (Optional)</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="Leave blank to assign later, or type e.g. T-5"
+                  value={tableAssigned}
+                  onChange={e => setTableAssigned(e.target.value)}
+                  autoFocus
+                />
+              </div>
+
+              <div className="payment-box" style={{ padding: '1rem', marginBottom: '1.5rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                  <span>Stripe Charge Amount:</span>
+                  <span style={{ color: 'var(--color-primary)' }}>${(acceptTarget.totalAmount || 0).toFixed(2)}</span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                <button className="btn btn-outline" onClick={() => setAcceptTarget(null)}>Cancel</button>
+                <button className="btn btn-primary" style={{ background: '#f59e0b', color: '#000', fontWeight: 700 }} onClick={confirmAcceptRamadan}>
+                  {tableAssigned.trim() ? 'Confirm Table & Capture Payment' : 'Accept Now & Capture Payment'}
+                </button>
               </div>
             </div>
-            <div style={{ display: 'flex', gap: '1rem', justifyContent: 'flex-end' }}>
-              <button className="btn btn-outline" onClick={() => setAcceptTarget(null)}>Cancel</button>
-              <button className="btn btn-primary" style={{ background: '#f59e0b', color: '#000', fontWeight: 700 }} onClick={confirmAcceptRamadan}>
-                Confirm Table & Capture Payment
-              </button>
+          );
+        })()}
+      </AdminModal>
+
+      {/* Simple Post-Acceptance Assign / Update Table Modal */}
+      <AdminModal
+        open={Boolean(assignTableTarget)}
+        onClose={() => setAssignTableTarget(null)}
+        title="Assign Ramadan Table"
+        subtitle={assignTableTarget ? `${assignTableTarget.name} (${assignTableTarget.partySize} guests • ${assignTableTarget.date})` : ''}
+        maxWidth="440px"
+      >
+        {assignTableTarget && (() => {
+          const branchTables = getBranchTablesForRes(assignTableTarget);
+          return (
+            <div>
+              {branchTables.length > 0 && (
+                <div className="form-group">
+                  <label className="form-label">Select Table from Branch</label>
+                  <select
+                    className="form-control"
+                    value={branchTables.some(t => t.label === tableAssigned) ? tableAssigned : ''}
+                    onChange={e => setTableAssigned(e.target.value)}
+                  >
+                    <option value="">-- Unassigned / Custom Entry --</option>
+                    {branchTables.map(t => (
+                      <option key={t.id} value={t.label}>
+                        Table {t.label} ({t.seats} seats • {t.zoneName})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="form-group">
+                <label className="form-label">Table Number / Section</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="e.g. 5, 5 + 6, or Patio A"
+                  value={tableAssigned}
+                  onChange={e => setTableAssigned(e.target.value)}
+                  autoFocus
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                <button className="btn btn-outline" onClick={() => setAssignTableTarget(null)}>Cancel</button>
+                {assignTableTarget.table && (
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    style={{ color: 'var(--color-error)', borderColor: 'rgba(239, 68, 68, 0.4)' }}
+                    onClick={() => setTableAssigned('')}
+                  >
+                    Clear
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ background: '#f59e0b', color: '#000', fontWeight: 700 }}
+                  onClick={handleAssignRamadanTable}
+                >
+                  Save Table
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </AdminModal>
     </div>
   );

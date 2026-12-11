@@ -6,6 +6,7 @@ import { collection, addDoc, serverTimestamp, query, where, getDocs, onSnapshot,
 import { triggerReservationNotifications } from '../lib/notifications';
 import { formatPhoneNumber } from '../lib/phoneUtils';
 import { getTorontoDateStr, parseTorontoDateTimeMs, formatTorontoDate } from '../lib/timezone';
+import { slotsOverlapBooking } from '../lib/floorPlanPresets';
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -113,7 +114,7 @@ export default function Home() {
       const dayRes = [];
       resSnap.forEach(doc => {
         const d = doc.data();
-        if (d.status === 'confirmed' && (d.franchiseId === formData.franchiseId || d.franchiseId === 'hq' || d.franchiseId === 'all' || !d.franchiseId)) dayRes.push(d);
+        if (['confirmed', 'seated'].includes(d.status) && (d.franchiseId === formData.franchiseId || d.franchiseId === 'hq' || d.franchiseId === 'all' || !d.franchiseId)) dayRes.push(d);
       });
 
       const groupedOptions = {};
@@ -129,26 +130,40 @@ export default function Home() {
           else if (formData.bracket === 'large') cap = s.capLarge || 0;
         }
 
-        const booked = dayRes
-          .filter(r => r.time === s.time && r.date === s.date && r.bracket === formData.bracket)
+        const overlappingRes = dayRes.filter(r => r.date === s.date && slotsOverlapBooking(s.time, r));
+        const isBlockedByAdmin = overlappingRes.some(r => r.blockCustomerSlots === true);
+
+        const booked = overlappingRes
+          .filter(r => r.bracket === formData.bracket)
           .reduce((acc, r) => acc + ((Array.isArray(r.tables) && r.tables.length > 1) ? r.tables.length : 1), 0);
 
         // Evaluate slot availability strictly in restaurant Toronto timezone (America/Toronto)
         const targetMs = parseTorontoDateTimeMs(s.date, s.time);
         const diffHours = (targetMs - nowMs) / (1000 * 60 * 60);
 
-        if (cap - booked > 0 && diffHours >= 0) {
-          if (!groupedOptions[s.date]) groupedOptions[s.date] = [];
-          groupedOptions[s.date].push(s.time);
+        if (diffHours >= 0) {
+          if (!groupedOptions[s.date]) groupedOptions[s.date] = { available: [], blocked: [] };
+          if (!isBlockedByAdmin && cap - booked > 0) {
+            if (!groupedOptions[s.date].available.includes(s.time)) {
+              groupedOptions[s.date].available.push(s.time);
+            }
+          } else {
+            if (!groupedOptions[s.date].blocked.includes(s.time)) {
+              groupedOptions[s.date].blocked.push(s.time);
+            }
+          }
         }
       });
 
       // Sort dates
       const sortedDates = Object.keys(groupedOptions).sort();
       const finalOptions = sortedDates.map(date => {
+         const avail = groupedOptions[date].available.sort();
+         const blocked = groupedOptions[date].blocked.filter(t => !avail.includes(t)).sort();
          return {
             date,
-            times: groupedOptions[date].sort()
+            times: avail,
+            blockedTimes: blocked
          };
       });
       
@@ -738,14 +753,21 @@ export default function Home() {
                       </span>
                     </div>
                     <div className="time-slot-grid">
-                      {activeDateGroup.times.map(t => {
-                        const isSelected = formData.date === activeDateGroup.date && formData.time === t;
+                      {[...activeDateGroup.times, ...(activeDateGroup.blockedTimes || [])].sort().map(t => {
+                        const isBlocked = (activeDateGroup.blockedTimes || []).includes(t);
+                        const isSelected = !isBlocked && formData.date === activeDateGroup.date && formData.time === t;
                         return (
                           <button
                             type="button"
                             key={t}
+                            disabled={isBlocked}
+                            aria-disabled={isBlocked}
+                            title={isBlocked ? 'This timeslot is currently unavailable' : `Select ${formatTime12h(t)}`}
                             className={`time-slot-pill ${isSelected ? 'selected' : ''}`}
-                            onClick={() => setFormData({ ...formData, date: activeDateGroup.date, time: t })}
+                            style={isBlocked ? { opacity: 0.38, cursor: 'not-allowed', textDecoration: 'line-through' } : undefined}
+                            onClick={() => {
+                              if (!isBlocked) setFormData({ ...formData, date: activeDateGroup.date, time: t });
+                            }}
                           >
                             {formatTime12h(t)}
                           </button>

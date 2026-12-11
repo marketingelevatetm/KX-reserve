@@ -8,6 +8,8 @@ import {
   getReservationTableLabels,
   formatAssignedTables,
   formatTimeRange90m,
+  formatBookingTimeRange,
+  slotsOverlapBooking,
   timeToMinutes
 } from '../src/lib/floorPlanPresets.js';
 import { formatPhoneNumber } from '../src/lib/phoneUtils.js';
@@ -20,6 +22,7 @@ import {
   formatTorontoDate,
   getTorontoHour
 } from '../src/lib/timezone.js';
+import { resolveAdminBranchAccess } from '../src/lib/adminAccess.js';
 
 // =========================================================================
 // Helper: Extracted exact checkExpiration logic from src/app/kiosk/page.jsx
@@ -391,4 +394,119 @@ test('Reservation & Walk-in Slot Sorting: Settings bracket move/sort + Waitlist 
   assert.ok(adminSrc.includes('setKioskBrackets(moveArrayItem(kioskBrackets'), 'Walk-in brackets support drag/button move reordering');
   assert.ok(adminSrc.includes('setKioskBrackets(sortByMinMaxSize(kioskBrackets))'), 'Walk-in brackets support sorting by size');
   assert.ok(adminSrc.includes('moveQueuePosition'), 'Waitlist queue supports moving parties up/down within same branch & bracket');
+});
+
+test('Ramadan Admin Table Assignment: optional on accept + simple assign/reminder on confirmed', () => {
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+  assert.ok(!adminSrc.includes("if (!tableAssigned) return alert('Please assign a table number.')"), 'Ramadan acceptance must allow accepting without assigning table');
+  assert.ok(adminSrc.includes('Table Pending Assignment'), 'Confirmed Ramadan booking without table must display pending reminder');
+  assert.ok(adminSrc.includes('handleAssignRamadanTable'), 'Confirmed Ramadan bookings must allow simple table assignment/editing');
+});
+
+test('Multi-Franchise Access Scoping: one email can access multiple assigned branches cleanly', () => {
+  const branches = [
+    { id: 'hq', name: 'HQ' },
+    { id: 'mississauga', name: 'Mississauga' },
+    { id: 'ajax', name: 'Ajax' },
+    { id: 'etobicoke', name: 'Etobicoke' }
+  ];
+
+  // Legacy single franchise
+  const single = resolveAdminBranchAccess({ role: 'franchise_owner', franchiseId: 'mississauga' });
+  assert.equal(single.isMultiBranch, false);
+  assert.equal(single.isGlobalAll, false);
+  assert.equal(single.canAccessBranch('mississauga'), true);
+  assert.equal(single.canAccessBranch('ajax'), false);
+  assert.deepEqual(single.filterAccessibleBranches(branches).map(b => b.id), ['mississauga']);
+
+  // Multi-franchise manager assigned 2 branches
+  const multi = resolveAdminBranchAccess({
+    role: 'franchise_owner',
+    franchiseId: 'mississauga',
+    franchiseIds: ['mississauga', 'ajax']
+  });
+  assert.equal(multi.isMultiBranch, true);
+  assert.equal(multi.isGlobalAll, false);
+  assert.equal(multi.canAccessBranch('mississauga'), true);
+  assert.equal(multi.canAccessBranch('ajax'), true);
+  assert.equal(multi.canAccessBranch('etobicoke'), false);
+  assert.deepEqual(multi.filterAccessibleBranches(branches).map(b => b.id), ['mississauga', 'ajax']);
+
+  // Super Admin unrestricted
+  const sa = resolveAdminBranchAccess({ role: 'super_admin', franchiseId: 'all' });
+  assert.equal(sa.isGlobalAll, true);
+  assert.equal(sa.canAccessBranch('etobicoke'), true);
+  assert.deepEqual(sa.filterAccessibleBranches(branches).map(b => b.id), ['mississauga', 'ajax', 'etobicoke']);
+});
+
+test('Walk-in Ready-to-be-Seated Notice (5m Hold) & Branch-Only Order Placed Toggle', () => {
+  const notifSrc = fs.readFileSync(new URL('../src/lib/notifications.js', import.meta.url), 'utf8');
+  const kioskSrc = fs.readFileSync(new URL('../src/app/kiosk/page.jsx', import.meta.url), 'utf8');
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+
+  assert.match(notifSrc, /ready to be seated/i);
+  assert.match(notifSrc, /5 min|5 minutes/i);
+  assert.match(notifSrc, /next guest in line/i);
+  assert.ok(kioskSrc.includes('READY TO BE SEATED'));
+  assert.match(kioskSrc, /held for 5 minutes/i);
+  assert.ok(adminSrc.includes('toggleOrderPlaced'), 'WaitlistTab must support internal Order Placed button');
+  assert.ok(adminSrc.includes('ORDER PLACED'), 'WaitlistTab must display internal ORDER PLACED badge');
+  assert.ok(adminSrc.includes('todaySeatedWalkins'), 'WaitlistTab must provide Today\'s Seated Walk-ins view for seated parties');
+  assert.ok(adminSrc.includes('Mark Order Placed'), 'Today\'s Seated Walk-ins panel must have big Mark Order Placed action');
+});
+
+test('Reservation Seating Date Guard & Manager Revert: locks non-today Seat button and allows Revert', () => {
+  const rwSrc = fs.readFileSync(new URL('../src/components/admin/ReservationWorkspace.jsx', import.meta.url), 'utf8');
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+
+  assert.ok(rwSrc.includes('const canSeatReservation = (res) => Boolean(res && res.date === todayStr);'), 'Must disable Seat when reservation date !== Toronto todayStr');
+  assert.ok(rwSrc.includes("if (status === 'seated' && !canSeatReservation(res))"), 'updateStatus must enforce date check for seated');
+  assert.ok(rwSrc.includes('const revertReservation = async (res)'), 'Managers must have revertReservation helper');
+  assert.ok(rwSrc.includes('revertReservation(r)'), 'UI must expose Revert button on reservation views');
+  assert.ok(adminSrc.includes('revertWalkinToQueue'), 'Managers must also be able to revert walk-in history back to queue');
+});
+
+test('Manual Table Booking From-To Duration & Customer Slot Blocking', () => {
+  const manualBooking = {
+    id: 'man1',
+    name: 'VIP Walk-in Event',
+    date: '2026-12-12',
+    time: '17:00',
+    endTime: '20:30',
+    status: 'confirmed',
+    franchiseId: 'mississauga',
+    table: '5',
+    tables: ['5'],
+    isManual: true,
+    blockCustomerSlots: true
+  };
+
+  assert.equal(formatBookingTimeRange(manualBooking), '5:00 PM – 8:30 PM');
+
+  // Slot overlaps across the full custom range
+  assert.equal(slotsOverlapBooking('15:30', manualBooking), false, '15:30-17:00 ends at 17:00 so it does not overlap');
+  assert.equal(slotsOverlapBooking('16:00', manualBooking), true, '16:00-17:30 overlaps 17:00 start');
+  assert.equal(slotsOverlapBooking('18:00', manualBooking), true, '18:00-19:30 sits inside manual block');
+  assert.equal(slotsOverlapBooking('20:00', manualBooking), true, '20:00-21:30 overlaps end of 20:30 manual block');
+  assert.equal(slotsOverlapBooking('20:30', manualBooking), false, '20:30 starts right when manual booking ends');
+
+  // Conflict checker on Table 5 for custom durations
+  assert.ok(
+    findTableConflict({ tableLabel: '5', date: '2026-12-12', time: '19:00', endTime: '21:00', franchiseId: 'mississauga', reservations: [manualBooking] }),
+    'Overlapping custom request must conflict on Table 5'
+  );
+  assert.equal(
+    findTableConflict({ tableLabel: '5', date: '2026-12-12', time: '20:30', endTime: '22:00', franchiseId: 'mississauga', reservations: [manualBooking] }),
+    null,
+    'Non-overlapping request starting at 20:30 must be free'
+  );
+
+  // Source wiring checks
+  const rwSrc = fs.readFileSync(new URL('../src/components/admin/ReservationWorkspace.jsx', import.meta.url), 'utf8');
+  const homeSrc = fs.readFileSync(new URL('../src/app/page.jsx', import.meta.url), 'utf8');
+  assert.ok(rwSrc.includes('handleSaveManualTableBooking'), 'ReservationWorkspace must support manual table booking');
+  assert.ok(rwSrc.includes('blockCustomerSlots'), 'Manual booking modal must expose blockCustomerSlots option');
+  assert.ok(rwSrc.includes('Combine with a 2nd table'), 'Manual booking modal must expose combine table option');
+  assert.ok(rwSrc.includes('const tablesToBook = combine && table2 ? [table.label, table2] : [table.label];'), 'Manual booking must store & conflict-check both combined tables');
+  assert.ok(homeSrc.includes('slotsOverlapBooking(s.time, r)'), 'Customer page must check slotsOverlapBooking against manual/active bookings');
 });

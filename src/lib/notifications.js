@@ -318,15 +318,15 @@ ${franchiseData?.phone || ''}`;
       smsMessage = `KarachiXpress: Hello ${customerName}! You're on waitlist at ${branchName}. Pos: #${position} (${partySize} guests). Est: ~${estWait}m. Track your spot: ${customerPassLink}`;
 
     } else if (status === 'ready') {
-      emailSubject = `Your Table is Ready! - ${branchName}`;
-      emailBadge = 'TABLE READY';
+      emailSubject = `Your Table is Ready to be Seated! - ${branchName}`;
+      emailBadge = 'READY TO BE SEATED';
       emailBadgeColor = '#15803d';
       emailBadgeBg = '#dcfce7';
       emailText = `Hello ${customerName},
 
-Great news! Your table for ${partySize} guests is now READY at ${branchName}.
+Great news! Your table for ${partySize} guests is now ready to be seated at ${branchName}.
 
-Please make your way to the host stand right away to be seated.
+Please make your way to the host stand right away. Your table will be held for 5 minutes, after which it will be allocated to the next guest in line.
 
 View live pass:
 ${customerPassLink}
@@ -336,7 +336,7 @@ ${branchName}
 ${franchiseData?.location || ''}
 ${franchiseData?.phone || ''}`;
 
-      smsMessage = `KarachiXpress: Hello ${customerName}! Your table for ${partySize} guests is now READY at ${branchName}. Please proceed to the host stand right away! Live pass: ${customerPassLink}`;
+      smsMessage = `KarachiXpress: Hello ${customerName}! Your table for ${partySize} guests at ${branchName} is now ready to be seated. We hold tables for 5 mins, after which it will be allocated to the next guest in line. Pass: ${customerPassLink}`;
 
     } else if (status === 'seated') {
       emailSubject = `Welcome to ${branchName} - KarachiXpress`;
@@ -406,7 +406,7 @@ ${franchiseData?.phone || ''}`;
                 <p style="margin: 0 0 8px;"><strong>Party Size:</strong> ${partySize} Guests</p>
                 ${status === 'waiting' ? `<p style="margin: 0 0 8px;"><strong>Queue Position:</strong> #${position}</p>` : ''}
                 ${status === 'waiting' ? `<p style="margin: 0;"><strong>Estimated Wait:</strong> ~${estWait} minutes</p>` : ''}
-                ${status === 'ready' ? `<p style="margin: 0; color: #15803d; font-weight: 700;">Your table is ready right now! Please visit the host stand.</p>` : ''}
+                ${status === 'ready' ? `<p style="margin: 0 0 6px; color: #15803d; font-weight: 700;">Your table is ready to be seated! Please visit the host stand right away.</p><p style="margin: 0; font-size: 13px; color: #b45309; font-weight: 600;">Note: Your table will be held for 5 minutes, after which it will be allocated to the next guest in line.</p>` : ''}
               </div>
               ${(status === 'waiting' || status === 'ready') && customerPassLink ? `
               <div style="text-align: center; margin: 20px 0;">

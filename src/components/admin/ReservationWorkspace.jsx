@@ -8,10 +8,14 @@ import {
   onSnapshot,
   doc,
   updateDoc,
-  getDocs
+  getDocs,
+  addDoc,
+  serverTimestamp
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { triggerReservationNotifications } from '../../lib/notifications';
+import { formatPhoneNumber } from '../../lib/phoneUtils';
+import { resolveAdminBranchAccess } from '../../lib/adminAccess';
 import { getTorontoDateStr, addDaysToTorontoDateStr, getTorontoYearMonth, formatTorontoDate } from '../../lib/timezone';
 import {
   getAllTablesFromFloorPlan,
@@ -20,7 +24,9 @@ import {
   findTableConflict,
   getTableBookingsForDate,
   formatTime12h,
-  formatTimeRange90m
+  formatTimeRange90m,
+  formatBookingTimeRange,
+  timeToMinutes
 } from '../../lib/floorPlanPresets';
 import AdminModal from './AdminModal';
 import {
@@ -37,20 +43,26 @@ import {
   Calendar as CalendarIcon,
   Bell,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  RotateCcw
 } from 'lucide-react';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-export default function ReservationWorkspace({ userFranchiseId }) {
+export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds, userRole }) {
   const todayStr = getTorontoDateStr();
   const tomorrowStr = addDaysToTorontoDateStr(todayStr, 1);
+
+  const access = useMemo(
+    () => resolveAdminBranchAccess({ role: userRole, franchiseId: userFranchiseId, franchiseIds: userFranchiseIds }),
+    [userRole, userFranchiseId, JSON.stringify(userFranchiseIds)]
+  );
 
   const [reservations, setReservations] = useState([]);
   const [returningIds, setReturningIds] = useState(new Set());
   const [franchises, setFranchises] = useState([]);
   const [selectedBranchId, setSelectedBranchId] = useState(
-    userFranchiseId === 'all' ? '' : userFranchiseId
+    access.isMultiBranch ? (access.allowedBranchIds[0] || '') : access.primaryBranchId
   );
 
   // Filters & View Modes
@@ -77,6 +89,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
   const [assignModal, setAssignModal] = useState(null); // { res, table1, table2, combine }
   const [manualTableFallback, setManualTableFallback] = useState('');
   const [inspectTableModal, setInspectTableModal] = useState(null); // { table, bookings, conflictWarning }
+  const [manualBookModal, setManualBookModal] = useState(null); // { table, date, fromTime, toTime, partySize, name, phone, email, blockCustomerSlots }
   const [toastMsg, setToastMsg] = useState('');
   const [processingId, setProcessingId] = useState(null);
 
@@ -85,13 +98,20 @@ export default function ReservationWorkspace({ userFranchiseId }) {
     setTimeout(() => setToastMsg(''), 3400);
   };
 
+  const accessibleFranchises = useMemo(
+    () => access.filterAccessibleBranches(franchises),
+    [franchises, access]
+  );
+
   useEffect(() => {
     const unsubF = onSnapshot(collection(db, 'franchises'), (snap) => {
       const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       setFranchises(list);
-      if (userFranchiseId === 'all' && !selectedBranchId && list.length > 0) {
-        const firstNonHq = list.find((f) => f.id !== 'hq') || list[0];
-        setSelectedBranchId(firstNonHq.id);
+      const allowed = access.filterAccessibleBranches(list);
+      if (access.isMultiBranch) {
+        setSelectedBranchId((prev) => (prev && access.canAccessBranch(prev) ? prev : (allowed[0]?.id || '')));
+      } else {
+        setSelectedBranchId(access.primaryBranchId);
       }
     });
 
@@ -100,7 +120,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
       const arr = [];
       snap.forEach((docSnap) => {
         const d = { id: docSnap.id, ...docSnap.data() };
-        if (userFranchiseId !== 'all' && d.franchiseId !== userFranchiseId) return;
+        if (!access.canAccessBranch(d.franchiseId)) return;
         arr.push(d);
       });
       setReservations(arr);
@@ -113,7 +133,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
         const userCounts = {};
         docsSnap.forEach((d) => {
           const data = d.data();
-          if (userFranchiseId !== 'all' && data.franchiseId !== userFranchiseId) return;
+          if (!access.canAccessBranch(data.franchiseId)) return;
           if (data.userId) userCounts[data.userId] = (userCounts[data.userId] || 0) + 1;
         });
         setReturningIds(new Set(Object.keys(userCounts).filter((k) => userCounts[k] >= 1)));
@@ -127,12 +147,12 @@ export default function ReservationWorkspace({ userFranchiseId }) {
       unsubF();
       unsubRes();
     };
-  }, [userFranchiseId]);
+  }, [access.primaryBranchId, access.isMultiBranch, JSON.stringify(access.allowedBranchIds)]);
 
   const activeFranchise = useMemo(() => {
-    const id = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
+    const id = access.isMultiBranch ? selectedBranchId : access.primaryBranchId;
     return franchises.find((f) => f.id === id) || null;
-  }, [franchises, selectedBranchId, userFranchiseId]);
+  }, [franchises, selectedBranchId, access]);
 
   const floorPlan = activeFranchise?.floorPlan;
   const hasFloorPlan = Boolean(floorPlan?.enabled && Array.isArray(floorPlan?.zones) && floorPlan.zones.length > 0);
@@ -152,11 +172,14 @@ export default function ReservationWorkspace({ userFranchiseId }) {
     setCombineFirstTable(null);
   }, [activeFranchise?.id, hasFloorPlan]);
 
-  // Filter reservations for the active branch
+  // Filter reservations strictly for the active accessible branch
   const branchReservations = useMemo(() => {
-    const targetFid = userFranchiseId === 'all' ? selectedBranchId : userFranchiseId;
-    return reservations.filter((r) => !targetFid || targetFid === 'all' || r.franchiseId === targetFid);
-  }, [reservations, selectedBranchId, userFranchiseId]);
+    const targetFid = access.isMultiBranch ? selectedBranchId : access.primaryBranchId;
+    return reservations.filter((r) => {
+      if (!access.canAccessBranch(r.franchiseId)) return false;
+      return !targetFid || targetFid === 'all' || r.franchiseId === targetFid;
+    });
+  }, [reservations, selectedBranchId, access]);
 
   // Aggregate telemetry per date across active branch (for badges + calendar popup)
   const bookingsByDate = useMemo(() => {
@@ -346,7 +369,13 @@ export default function ReservationWorkspace({ userFranchiseId }) {
     }
   };
 
+  const canSeatReservation = (res) => Boolean(res && res.date === todayStr);
+
   const updateStatus = async (res, status) => {
+    if (status === 'seated' && !canSeatReservation(res)) {
+      return alert(`Reservations can only be marked Seated on their scheduled date (${res.date}). Today in Toronto is ${todayStr}.`);
+    }
+
     setProcessingId(res.id);
     try {
       if (['declined', 'cancelled'].includes(status) && res.paymentIntentId && res.paymentStatus === 'authorized') {
@@ -366,7 +395,14 @@ export default function ReservationWorkspace({ userFranchiseId }) {
           ? 'void'
           : res.paymentStatus || 'authorized';
 
-      const payload = { status, paymentStatus: nextPayStatus };
+      const payload = {
+        status,
+        paymentStatus: nextPayStatus,
+        previousStatus: res.status || 'pending',
+        previousTable: res.table || '',
+        previousTables: Array.isArray(res.tables) ? res.tables : [],
+        previousIsCombined: Boolean(res.isCombined),
+      };
       if (['declined', 'cancelled', 'no-show'].includes(status)) {
         payload.table = '';
         payload.tables = [];
@@ -403,6 +439,76 @@ export default function ReservationWorkspace({ userFranchiseId }) {
     }
   };
 
+  // Manager Revert action: safely restores accidental Seated / No-Show / Declined / Cancelled states
+  const revertReservation = async (res) => {
+    if (!res) return;
+    const currentStatus = (res.status || '').toLowerCase();
+    let targetStatus = 'confirmed';
+    if (currentStatus === 'seated') {
+      targetStatus = 'confirmed';
+    } else if (['no-show', 'declined', 'cancelled'].includes(currentStatus)) {
+      targetStatus = res.previousStatus === 'pending' ? 'pending' : 'confirmed';
+    } else {
+      return;
+    }
+
+    if (!window.confirm(`Revert ${res.name}'s reservation from "${currentStatus.toUpperCase()}" back to "${targetStatus.toUpperCase()}"?`)) {
+      return;
+    }
+
+    setProcessingId(res.id);
+    try {
+      const payload = { status: targetStatus };
+
+      // Check if previous tables can be safely restored without creating a 90m conflict
+      const prevTables = Array.isArray(res.previousTables) && res.previousTables.length > 0
+        ? res.previousTables
+        : (res.previousTable ? [res.previousTable] : []);
+
+      if (targetStatus === 'confirmed' && prevTables.length > 0 && (!res.tables || res.tables.length === 0)) {
+        let hasConflict = false;
+        for (const tbl of prevTables) {
+          const conflict = findTableConflict({
+            tableLabel: tbl,
+            date: res.date,
+            time: res.time,
+            franchiseId: res.franchiseId,
+            reservations: branchReservations,
+            ignoreReservationId: res.id,
+          });
+          if (conflict) {
+            hasConflict = true;
+            break;
+          }
+        }
+        if (!hasConflict) {
+          payload.table = prevTables.join(' + ');
+          payload.tables = prevTables;
+          payload.isCombined = prevTables.length > 1;
+        }
+      }
+
+      await updateDoc(doc(db, 'reservations', res.id), payload);
+
+      if (inspectTableModal) {
+        setInspectTableModal((prev) =>
+          prev
+            ? {
+                ...prev,
+                bookings: prev.bookings.map((b) => (b.id === res.id ? { ...b, ...payload } : b)),
+              }
+            : null
+        );
+      }
+      showToast(`Reverted ${res.name} back to ${targetStatus.toUpperCase()}.`);
+    } catch (err) {
+      console.error(err);
+      alert('Failed to revert status: ' + err.message);
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
   const toggleAutoAccept = async () => {
     if (!activeFranchise) return;
     try {
@@ -432,6 +538,110 @@ export default function ReservationWorkspace({ userFranchiseId }) {
       conflictWarning,
       date: evalDate,
     });
+  };
+
+  const openManualBookForTable = (tableEl, targetDate) => {
+    setInspectTableModal(null);
+    setManualBookModal({
+      table: tableEl,
+      combine: false,
+      table2: '',
+      date: targetDate && targetDate !== 'all' ? targetDate : todayStr,
+      fromTime: '17:00',
+      toTime: '19:00',
+      partySize: Number(tableEl?.seats) || 4,
+      name: '',
+      phone: '',
+      email: '',
+      blockCustomerSlots: true
+    });
+  };
+
+  const handleSaveManualTableBooking = async (e) => {
+    e.preventDefault();
+    if (!manualBookModal || !activeFranchise) return;
+    const { table, combine, table2, date, fromTime, toTime, partySize, name, phone, email, blockCustomerSlots } = manualBookModal;
+
+    if (!name.trim() || !phone.trim() || !date || !fromTime || !toTime) {
+      return alert('Please enter date, From time, To time, customer name, and phone number.');
+    }
+
+    if (combine && (!table2 || table2 === table.label)) {
+      return alert('Please choose a distinct 2nd table to combine.');
+    }
+
+    const fromMins = timeToMinutes(fromTime);
+    const toMins = timeToMinutes(toTime);
+    if (toMins <= fromMins) {
+      return alert('"To" time must be later than "From" time.');
+    }
+
+    const tablesToBook = combine && table2 ? [table.label, table2] : [table.label];
+
+    for (const tblLabel of tablesToBook) {
+      const conflict = findTableConflict({
+        tableLabel: tblLabel,
+        date,
+        time: fromTime,
+        endTime: toTime,
+        franchiseId: activeFranchise.id,
+        reservations: branchReservations,
+      });
+
+      if (conflict) {
+        return alert(
+          `Conflict: Table ${tblLabel} is already booked on ${date} by ${conflict.name} (${formatBookingTimeRange(conflict)}).`
+        );
+      }
+    }
+
+    const pSize = Math.max(1, parseInt(partySize, 10) || 1);
+    const branchBrackets = activeFranchise.partyBrackets || [];
+    const matchedBracket = branchBrackets.find(
+      (b) => pSize >= Number(b.minSize) && pSize <= Number(b.maxSize)
+    ) || branchBrackets[0] || null;
+
+    setProcessingId('manual_' + table.label);
+    try {
+      const formattedPhone = formatPhoneNumber(phone.trim());
+      const bookingRef = 'MAN-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+      await addDoc(collection(db, 'reservations'), {
+        bookingRef,
+        franchiseId: activeFranchise.id,
+        franchiseName: activeFranchise.name || '',
+        userId: 'admin_manual',
+        name: name.trim(),
+        phone: formattedPhone,
+        email: email.trim(),
+        partySize: pSize,
+        bracket: matchedBracket ? matchedBracket.id : 'small',
+        date,
+        time: fromTime,
+        endTime: toTime,
+        table: tablesToBook.join(' + '),
+        tables: tablesToBook,
+        isCombined: tablesToBook.length > 1,
+        isManual: true,
+        source: 'manual',
+        blockCustomerSlots: Boolean(blockCustomerSlots),
+        status: 'confirmed',
+        paymentStatus: 'manual_admin',
+        createdAt: serverTimestamp(),
+        timestamp: Date.now()
+      });
+
+      setManualBookModal(null);
+      showToast(
+        tablesToBook.length > 1
+          ? `Combined ${formatAssignedTables(tablesToBook)} manually booked for ${name.trim()} (${formatBookingTimeRange({ time: fromTime, endTime: toTime })}).`
+          : `Table ${table.label} manually booked for ${name.trim()} (${formatBookingTimeRange({ time: fromTime, endTime: toTime })}).`
+      );
+    } catch (err) {
+      console.error('Manual booking failed:', err);
+      alert('Failed to create manual booking: ' + err.message);
+    } finally {
+      setProcessingId(null);
+    }
   };
 
   const handleTableClickOnCanvas = (tableEl, tableBookings, overlapConflict) => {
@@ -602,20 +812,18 @@ export default function ReservationWorkspace({ userFranchiseId }) {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-          {userFranchiseId === 'all' && (
+          {access.isMultiBranch && (
             <select
               className="form-control"
               style={{ width: 'auto', padding: '0.42rem 0.75rem', fontSize: '0.85rem' }}
               value={selectedBranchId}
               onChange={(e) => setSelectedBranchId(e.target.value)}
             >
-              {franchises
-                .filter((f) => f.id !== 'hq')
-                .map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
+              {accessibleFranchises.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
             </select>
           )}
 
@@ -888,7 +1096,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                     <span style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--color-text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
                       <GripVertical size={12} /> {r.bookingRef}
                     </span>
-                    <strong style={{ color: 'var(--color-primary)' }}>{formatTimeRange90m(r.time, true)}</strong>
+                    <strong style={{ color: 'var(--color-primary)' }}>{formatBookingTimeRange(r, true)}</strong>
                   </div>
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
@@ -933,14 +1141,39 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                         Decline
                       </button>
                     )}
-                    {r.status === 'confirmed' && (
+                    {r.status === 'confirmed' && (() => {
+                      const canSeat = canSeatReservation(r);
+                      return (
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          disabled={!canSeat || processingId === r.id}
+                          title={canSeat ? 'Mark guest as Seated' : `Seating is only available on reservation date (${r.date})`}
+                          style={{
+                            padding: '0.26rem 0.45rem',
+                            fontSize: '0.72rem',
+                            color: canSeat ? 'var(--color-success)' : 'var(--color-text-muted)',
+                            background: canSeat ? undefined : 'var(--subtle-bg)',
+                            borderColor: canSeat ? undefined : 'var(--color-border)',
+                            opacity: canSeat ? 1 : 0.45,
+                            cursor: canSeat ? 'pointer' : 'not-allowed'
+                          }}
+                          onClick={() => updateStatus(r, 'seated')}
+                        >
+                          Seat
+                        </button>
+                      );
+                    })()}
+                    {r.status === 'seated' && (
                       <button
                         type="button"
                         className="btn btn-outline"
-                        style={{ padding: '0.26rem 0.45rem', fontSize: '0.72rem', color: 'var(--color-success)' }}
-                        onClick={() => updateStatus(r, 'seated')}
+                        disabled={processingId === r.id}
+                        title="Revert Seated back to Confirmed"
+                        style={{ padding: '0.26rem 0.45rem', fontSize: '0.72rem', color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.45)' }}
+                        onClick={() => revertReservation(r)}
                       >
-                        Seat
+                        <RotateCcw size={11} /> Revert
                       </button>
                     )}
                   </div>
@@ -1144,7 +1377,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                   title={
                     isTable
                       ? tableBookings.length > 0
-                        ? `Table ${el.label}: ` + tableBookings.map((b) => `${b.name} (${formatTimeRange90m(b.time)})`).join(', ')
+                        ? `Table ${el.label}: ` + tableBookings.map((b) => `${b.name} (${formatBookingTimeRange(b)})`).join(', ')
                         : `Table ${el.label} (${el.seats} seats) — Free`
                       : el.label
                   }
@@ -1191,7 +1424,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                           {isCombined ? '🔗 ' : ''}{overlapConflict.name.split(' ')[0]} ({overlapConflict.partySize})
                         </div>
                         <div style={{ fontSize: '0.54rem', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
-                          {formatTimeRange90m(overlapConflict.time, true)}
+                          {formatBookingTimeRange(overlapConflict, true)}
                         </div>
                       </>
                     ) : isTable && evalTime && activeTicket ? (
@@ -1201,7 +1434,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                         </div>
                         {tableBookings.length > 0 && (
                           <div style={{ fontSize: '0.5rem', color: '#f59e0b', whiteSpace: 'nowrap' }}>
-                            Also: {formatTimeRange90m(tableBookings[0].time, true)}
+                            Also: {formatBookingTimeRange(tableBookings[0], true)}
                           </div>
                         )}
                       </>
@@ -1220,7 +1453,7 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                           {isCombined ? '🔗 ' : ''}{singleBooking.name.split(' ')[0]} ({singleBooking.partySize})
                         </div>
                         <div style={{ fontSize: '0.54rem', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
-                          {formatTimeRange90m(singleBooking.time, true)}
+                          {formatBookingTimeRange(singleBooking, true)}
                         </div>
                       </>
                     ) : isTable ? (
@@ -1257,15 +1490,18 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                   <tr key={r.id} style={{ background: r.status === 'pending' ? 'rgba(255,149,0,0.04)' : 'transparent' }}>
                     <td style={{ fontFamily: 'monospace', fontWeight: 'bold' }}>{r.bookingRef}</td>
                     <td>
-                      <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                        {r.name}
+                      <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        <span>{r.name}</span>
                         {returning && <Star size={14} color="#ff9500" fill="#ff9500" title="Returning Guest" />}
+                        {r.isManual && <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>MANUAL</span>}
                       </div>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>{r.email}</div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
+                        {r.email || r.phone}
+                      </div>
                     </td>
                     <td>
                       <div>{r.date}</div>
-                      <strong style={{ color: 'var(--color-primary)' }}>{formatTimeRange90m(r.time)}</strong>
+                      <strong style={{ color: 'var(--color-primary)' }}>{formatBookingTimeRange(r)}</strong>
                     </td>
                     <td>{r.partySize} Guests</td>
                     <td>
@@ -1290,18 +1526,54 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                           </button>
                         </>
                       )}
-                      {r.status === 'confirmed' && (
-                        <>
-                          <button className="action-btn action-seat" onClick={() => updateStatus(r, 'seated')}>
-                            Seat
-                          </button>
-                          <button className="action-btn" style={{ background: 'var(--subtle-bg)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }} onClick={() => openAssignModal(r)}>
-                            Table
-                          </button>
-                          <button className="action-btn action-cancel" onClick={() => updateStatus(r, 'no-show')}>
-                            No Show
-                          </button>
-                        </>
+                      {r.status === 'confirmed' && (() => {
+                        const canSeat = canSeatReservation(r);
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              className="action-btn action-seat"
+                              disabled={!canSeat || processingId === r.id}
+                              title={canSeat ? 'Mark guest as Seated' : `Seating locked until reservation date (${r.date})`}
+                              style={canSeat ? {} : {
+                                background: 'var(--subtle-bg)',
+                                color: 'var(--color-text-muted)',
+                                border: '1px solid var(--color-border)',
+                                opacity: 0.45,
+                                cursor: 'not-allowed'
+                              }}
+                              onClick={() => updateStatus(r, 'seated')}
+                            >
+                              Seat
+                            </button>
+                            <button className="action-btn" style={{ background: 'var(--subtle-bg)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }} onClick={() => openAssignModal(r)}>
+                              Table
+                            </button>
+                            <button className="action-btn action-cancel" onClick={() => updateStatus(r, 'no-show')}>
+                              No Show
+                            </button>
+                          </>
+                        );
+                      })()}
+                      {['seated', 'no-show', 'declined', 'cancelled'].includes(r.status) && (
+                        <button
+                          type="button"
+                          className="action-btn"
+                          disabled={processingId === r.id}
+                          onClick={() => revertReservation(r)}
+                          title="Revert accidental status change"
+                          style={{
+                            background: 'rgba(245, 158, 11, 0.14)',
+                            color: '#f59e0b',
+                            border: '1px solid rgba(245, 158, 11, 0.4)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.3rem',
+                            fontWeight: 700
+                          }}
+                        >
+                          <RotateCcw size={12} /> Revert
+                        </button>
                       )}
                     </td>
                   </tr>
@@ -1677,9 +1949,12 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
                         <strong style={{ color: 'var(--color-primary)', fontSize: '0.92rem' }}>
-                          ⏰ {formatTimeRange90m(b.time)}
+                          ⏰ {formatBookingTimeRange(b)}
                         </strong>
-                        {renderBadge(b.status)}
+                        <div style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
+                          {b.isManual && <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>MANUAL</span>}
+                          {renderBadge(b.status)}
+                        </div>
                       </div>
 
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.9rem' }}>
@@ -1693,32 +1968,65 @@ export default function ReservationWorkspace({ userFranchiseId }) {
                         </div>
                       )}
 
-                      {b.status === 'confirmed' && (
+                      {b.status === 'confirmed' && (() => {
+                        const canSeat = canSeatReservation(b);
+                        return (
+                          <div style={{ display: 'flex', gap: '0.45rem', marginTop: '0.25rem', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="action-btn action-seat"
+                              disabled={!canSeat || processingId === b.id}
+                              title={canSeat ? 'Mark guest as Seated' : `Seating locked until reservation date (${b.date})`}
+                              style={canSeat ? {} : {
+                                background: 'var(--subtle-bg)',
+                                color: 'var(--color-text-muted)',
+                                border: '1px solid var(--color-border)',
+                                opacity: 0.45,
+                                cursor: 'not-allowed'
+                              }}
+                              onClick={() => updateStatus(b, 'seated')}
+                            >
+                              Mark Seated
+                            </button>
+                            <button
+                              type="button"
+                              className="action-btn"
+                              style={{ background: 'var(--subtle-bg)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                              onClick={() => {
+                                setInspectTableModal(null);
+                                openAssignModal(b);
+                              }}
+                            >
+                              Change Tables
+                            </button>
+                            <button
+                              type="button"
+                              className="action-btn action-cancel"
+                              onClick={() => updateStatus(b, 'no-show')}
+                            >
+                              No-Show
+                            </button>
+                          </div>
+                        );
+                      })()}
+                      {b.status === 'seated' && (
                         <div style={{ display: 'flex', gap: '0.45rem', marginTop: '0.25rem', flexWrap: 'wrap' }}>
                           <button
                             type="button"
-                            className="action-btn action-seat"
-                            onClick={() => updateStatus(b, 'seated')}
-                          >
-                            Mark Seated
-                          </button>
-                          <button
-                            type="button"
                             className="action-btn"
-                            style={{ background: 'var(--subtle-bg)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
-                            onClick={() => {
-                              setInspectTableModal(null);
-                              openAssignModal(b);
+                            disabled={processingId === b.id}
+                            onClick={() => revertReservation(b)}
+                            style={{
+                              background: 'rgba(245, 158, 11, 0.14)',
+                              color: '#f59e0b',
+                              border: '1px solid rgba(245, 158, 11, 0.4)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                              fontWeight: 700
                             }}
                           >
-                            Change Tables
-                          </button>
-                          <button
-                            type="button"
-                            className="action-btn action-cancel"
-                            onClick={() => updateStatus(b, 'no-show')}
-                          >
-                            No-Show
+                            <RotateCcw size={12} /> Revert to Confirmed
                           </button>
                         </div>
                       )}
@@ -1728,13 +2036,235 @@ export default function ReservationWorkspace({ userFranchiseId }) {
               </div>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.25rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.6rem', marginTop: '0.35rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => openManualBookForTable(inspectTableModal.table, inspectTableModal.date)}
+                style={{ fontSize: '0.84rem' }}
+              >
+                + Book Table {inspectTableModal.table.label} Manually
+              </button>
               <button type="button" className="btn btn-outline" onClick={() => setInspectTableModal(null)}>
                 Close
               </button>
             </div>
           </div>
         )}
+      </AdminModal>
+
+      {/* MANUAL TABLE BOOKING & SLOT BLOCK MODAL (Portal) */}
+      <AdminModal
+        open={Boolean(manualBookModal)}
+        onClose={() => setManualBookModal(null)}
+        title={
+          manualBookModal
+            ? manualBookModal.combine && manualBookModal.table2
+              ? `Manual Booking — Combined T-${manualBookModal.table.label} + T-${manualBookModal.table2}`
+              : `Manual Booking — Table ${manualBookModal.table.label}`
+            : ''
+        }
+        subtitle={manualBookModal ? `${activeFranchise?.name || ''} • Hold table(s) for any custom duration & block online timeslots.` : ''}
+        maxWidth="490px"
+      >
+        {manualBookModal && (() => {
+          const otherTables = allBranchTables.filter((t) => t.label !== manualBookModal.table.label);
+          const secondTableObj = otherTables.find((t) => t.label === manualBookModal.table2);
+          return (
+            <form onSubmit={handleSaveManualTableBooking} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: '0.75rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Date</label>
+                  <input
+                    type="date"
+                    required
+                    className="form-control"
+                    value={manualBookModal.date}
+                    onChange={(e) => setManualBookModal({ ...manualBookModal, date: e.target.value })}
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Party Size</label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    className="form-control"
+                    value={manualBookModal.partySize}
+                    onChange={(e) => setManualBookModal({ ...manualBookModal, partySize: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">From Time</label>
+                  <input
+                    type="time"
+                    required
+                    className="form-control"
+                    value={manualBookModal.fromTime}
+                    onChange={(e) => setManualBookModal({ ...manualBookModal, fromTime: e.target.value })}
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">To Time</label>
+                  <input
+                    type="time"
+                    required
+                    className="form-control"
+                    value={manualBookModal.toTime}
+                    onChange={(e) => setManualBookModal({ ...manualBookModal, toTime: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              {otherTables.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', padding: '0.75rem 0.85rem', borderRadius: '10px', background: 'var(--subtle-bg)', border: '1px solid var(--color-border)' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.86rem', fontWeight: 600, cursor: 'pointer', color: '#f59e0b' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(manualBookModal.combine)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        const firstFree = checked
+                          ? otherTables.find((t) => !findTableConflict({
+                              tableLabel: t.label,
+                              date: manualBookModal.date,
+                              time: manualBookModal.fromTime,
+                              endTime: manualBookModal.toTime,
+                              franchiseId: activeFranchise?.id,
+                              reservations: branchReservations,
+                            }))
+                          : null;
+                        const nextT2 = checked ? (manualBookModal.table2 || firstFree?.label || '') : '';
+                        const nextT2Obj = otherTables.find((t) => t.label === nextT2);
+                        setManualBookModal({
+                          ...manualBookModal,
+                          combine: checked,
+                          table2: nextT2,
+                          partySize: checked && nextT2Obj
+                            ? (Number(manualBookModal.table.seats) || 4) + (Number(nextT2Obj.seats) || 4)
+                            : manualBookModal.partySize
+                        });
+                      }}
+                      style={{ accentColor: '#f59e0b' }}
+                    />
+                    <Link2 size={14} /> Combine with a 2nd table (Adjacent / Large Family)
+                  </label>
+
+                  {manualBookModal.combine && (
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label" style={{ fontSize: '0.78rem' }}>
+                        2nd Table to Book Together {secondTableObj ? `(${(Number(manualBookModal.table.seats) || 0) + (Number(secondTableObj.seats) || 0)} total seats)` : ''}
+                      </label>
+                      <select
+                        required
+                        className="form-control"
+                        value={manualBookModal.table2}
+                        onChange={(e) => setManualBookModal({ ...manualBookModal, table2: e.target.value })}
+                      >
+                        <option value="">-- Choose 2nd table --</option>
+                        {otherTables.map((t) => {
+                          const conflict2 = findTableConflict({
+                            tableLabel: t.label,
+                            date: manualBookModal.date,
+                            time: manualBookModal.fromTime,
+                            endTime: manualBookModal.toTime,
+                            franchiseId: activeFranchise?.id,
+                            reservations: branchReservations,
+                          });
+                          return (
+                            <option key={t.id} value={t.label} disabled={Boolean(conflict2)}>
+                              T-{t.label} ({t.seats} seats • {t.zoneName}) {conflict2 ? `— BOOKED ${formatBookingTimeRange(conflict2, true)} (${conflict2.name})` : ''}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Customer Name</label>
+                <input
+                  type="text"
+                  required
+                  className="form-control"
+                  placeholder="Guest full name"
+                  value={manualBookModal.name}
+                  onChange={(e) => setManualBookModal({ ...manualBookModal, name: e.target.value })}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '0.75rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Phone Number</label>
+                  <input
+                    type="tel"
+                    required
+                    className="form-control"
+                    placeholder="+1 (416) 123-4567"
+                    value={manualBookModal.phone}
+                    onChange={(e) => setManualBookModal({ ...manualBookModal, phone: e.target.value })}
+                    onBlur={(e) => setManualBookModal({ ...manualBookModal, phone: formatPhoneNumber(e.target.value) })}
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Email (Optional)</label>
+                  <input
+                    type="email"
+                    className="form-control"
+                    placeholder="guest@email.com"
+                    value={manualBookModal.email}
+                    onChange={(e) => setManualBookModal({ ...manualBookModal, email: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <label style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '0.6rem',
+                padding: '0.75rem 0.85rem',
+                borderRadius: '10px',
+                background: 'var(--subtle-bg)',
+                border: '1px solid var(--color-border)',
+                fontSize: '0.82rem',
+                lineHeight: 1.45,
+                cursor: 'pointer'
+              }}>
+                <input
+                  type="checkbox"
+                  checked={manualBookModal.blockCustomerSlots}
+                  onChange={(e) => setManualBookModal({ ...manualBookModal, blockCustomerSlots: e.target.checked })}
+                  style={{ marginTop: '0.18rem', accentColor: 'var(--color-primary)' }}
+                />
+                <span>
+                  <strong>Disable overlapping customer timeslots</strong> on the online booking page during this From–To time window.
+                </span>
+              </label>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', marginTop: '0.25rem' }}>
+                <button type="button" className="btn btn-outline" onClick={() => setManualBookModal(null)}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={processingId === 'manual_' + manualBookModal.table.label}
+                >
+                  {processingId === 'manual_' + manualBookModal.table.label
+                    ? 'Saving...'
+                    : manualBookModal.combine && manualBookModal.table2
+                    ? `Confirm Combined (T-${manualBookModal.table.label} + T-${manualBookModal.table2})`
+                    : 'Confirm Manual Booking'}
+                </button>
+              </div>
+            </form>
+          );
+        })()}
       </AdminModal>
     </div>
   );

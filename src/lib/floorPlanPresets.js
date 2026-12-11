@@ -288,6 +288,60 @@ export function timesOverlap90Min(timeA, timeB) {
 }
 
 /**
+ * Returns [startMins, endMins] for a reservation or manual booking.
+ * Uses custom `endTime` if set, otherwise defaults to a 90-minute block.
+ */
+export function getReservationRangeMinutes(res) {
+  const start = timeToMinutes(res?.time || '00:00');
+  if (res?.endTime && String(res.endTime).includes(':')) {
+    let end = timeToMinutes(res.endTime);
+    if (end <= start) end = start + 90;
+    return [start, end];
+  }
+  return [start, start + 90];
+}
+
+/**
+ * Formats a booking's time range: uses explicit `endTime` for manual bookings or 90m block otherwise.
+ */
+export function formatBookingTimeRange(res, compact = false) {
+  if (!res?.time) return '';
+  if (res.endTime && String(res.endTime).includes(':')) {
+    if (compact) {
+      const fmtCompact = (t) => {
+        const [hs, ms] = String(t).split(':');
+        const h = parseInt(hs, 10);
+        const ap = h >= 12 ? 'p' : 'a';
+        const h12 = h % 12 === 0 ? 12 : h % 12;
+        return `${h12}:${ms}${ap}`;
+      };
+      return `${fmtCompact(res.time)}–${fmtCompact(res.endTime)}`;
+    }
+    return `${formatTime12h(res.time)} – ${formatTime12h(res.endTime)}`;
+  }
+  return formatTimeRange90m(res.time, compact);
+}
+
+/**
+ * Checks whether two [start, end) minute intervals overlap.
+ */
+export function intervalsOverlap(startA, endA, startB, endB) {
+  return startA < endB && startB < endA;
+}
+
+/**
+ * Checks whether a customer 90-minute slot starting at `slotTime24` overlaps a booking
+ * (supports both standard 90m bookings and custom From-To manual bookings).
+ */
+export function slotsOverlapBooking(slotTime24, booking) {
+  if (!slotTime24 || !booking?.time) return false;
+  const slotStart = timeToMinutes(slotTime24);
+  const slotEnd = slotStart + 90;
+  const [bStart, bEnd] = getReservationRangeMinutes(booking);
+  return intervalsOverlap(slotStart, slotEnd, bStart, bEnd);
+}
+
+/**
  * Returns ALL confirmed/seated bookings assigned to a table label on a specific date, sorted by time.
  */
 export function getTableBookingsForDate({
@@ -314,23 +368,31 @@ export function getTableBookingsForDate({
 }
 
 /**
- * Finds the active conflicting reservation holding a specific table label at a target date & time.
+ * Finds the active conflicting reservation holding a specific table label at a target date & [time, endTime).
  */
 export function findTableConflict({
   tableLabel,
   date,
   time,
+  endTime = null,
   franchiseId,
   reservations = [],
   ignoreReservationId = null,
 }) {
   const normalizedTarget = String(tableLabel).trim().replace(/^T-/i, '').toLowerCase();
+  const [reqStart, reqEnd] = time
+    ? getReservationRangeMinutes({ time, endTime })
+    : [0, 24 * 60];
+
   for (const r of reservations) {
     if (!r || r.id === ignoreReservationId) continue;
     if (!['confirmed', 'seated'].includes((r.status || '').toLowerCase())) continue;
     if (franchiseId && franchiseId !== 'all' && r.franchiseId !== franchiseId) continue;
     if (date && r.date !== date) continue;
-    if (time && r.time && !timesOverlap90Min(time, r.time)) continue;
+    if (time && r.time) {
+      const [bStart, bEnd] = getReservationRangeMinutes(r);
+      if (!intervalsOverlap(reqStart, reqEnd, bStart, bEnd)) continue;
+    }
 
     const assigned = getReservationTableLabels(r);
     if (assigned.some((lbl) => lbl.toLowerCase() === normalizedTarget)) {

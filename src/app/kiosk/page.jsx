@@ -7,6 +7,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import { LogOut, ExternalLink } from 'lucide-react';
 import { getTorontoDateStr, formatTorontoClock } from '../../lib/timezone';
+import { resolveAdminBranchAccess } from '../../lib/adminAccess';
 
 function KioskContent() {
   const searchParams = useSearchParams();
@@ -35,9 +36,16 @@ function KioskContent() {
           const adminSnap = await getDoc(doc(db, 'admins', u.uid));
           if (adminSnap.exists()) {
             const data = adminSnap.data();
+            const access = resolveAdminBranchAccess({
+              role: data.role || 'staff',
+              franchiseId: data.franchiseId || '',
+              franchiseIds: data.franchiseIds
+            });
             setCurrentUser(Object.assign(u, {
               role: data.role || 'staff',
-              franchiseId: data.franchiseId || ''
+              franchiseId: data.franchiseId || '',
+              franchiseIds: access.allowedBranchIds,
+              branchAccess: access
             }));
           } else {
             await signOut(auth);
@@ -81,8 +89,13 @@ function KioskContent() {
     }
   };
 
+  const access = currentUser?.branchAccess || resolveAdminBranchAccess(currentUser || {});
   const isSuperAdmin = currentUser?.role === 'super_admin';
-  const isFranchiseOwner = !isSuperAdmin && Boolean(currentUser?.franchiseId && currentUser?.franchiseId !== 'all');
+  const canSwitchBranch = access.isMultiBranch;
+  const accessibleFranchises = React.useMemo(
+    () => access.filterAccessibleBranches(franchises),
+    [franchises, access.isGlobalAll, JSON.stringify(access.allowedBranchIds)]
+  );
 
   // Fetch franchises and set initial branch
   useEffect(() => {
@@ -104,40 +117,41 @@ function KioskContent() {
     };
   }, []);
 
-  // Enforce branch assignment based on role
+  // Enforce branch assignment based on role / multi-franchise access
   useEffect(() => {
     if (!currentUser) return;
 
-    if (isFranchiseOwner) {
-      // Franchise owner is strictly locked to their own franchise; no switching allowed
-      setSelectedBranch(currentUser.franchiseId);
+    if (!canSwitchBranch) {
+      // Single-branch owner/staff is strictly locked to their one branch
+      setSelectedBranch(access.primaryBranchId);
       return;
     }
 
-    if (isSuperAdmin) {
-      if (branchParam) {
-        const matched = franchises.find(f => 
-          f.id === branchParam || 
-          f.slug === branchParam || 
-          (f.name && f.name.toLowerCase() === branchParam.toLowerCase())
-        );
-        if (matched) {
-          setSelectedBranch(matched.id);
-        } else {
-          setSelectedBranch(branchParam);
-        }
-      } else if (!selectedBranch && franchises.length > 0) {
-        const saved = localStorage.getItem('kioskBranch');
-        if (saved && franchises.some(f => f.id === saved)) {
-          setSelectedBranch(saved);
-        }
+    if (branchParam) {
+      const matched = accessibleFranchises.find(f =>
+        f.id === branchParam ||
+        f.slug === branchParam ||
+        (f.name && f.name.toLowerCase() === branchParam.toLowerCase())
+      );
+      if (matched) {
+        setSelectedBranch(matched.id);
+        return;
       }
     }
-  }, [currentUser, isSuperAdmin, isFranchiseOwner, branchParam, franchises, selectedBranch]);
 
-  // Handle branch selection from dropdown (Super Admin only)
+    if ((!selectedBranch || !access.canAccessBranch(selectedBranch)) && accessibleFranchises.length > 0) {
+      const saved = localStorage.getItem('kioskBranch');
+      if (saved && accessibleFranchises.some(f => f.id === saved)) {
+        setSelectedBranch(saved);
+      } else {
+        setSelectedBranch(accessibleFranchises[0].id);
+      }
+    }
+  }, [currentUser, canSwitchBranch, branchParam, accessibleFranchises, selectedBranch]);
+
+  // Handle branch selection from dropdown (Super Admin or Multi-Franchise Manager)
   const handleSelectBranch = (branchId) => {
-    if (!isSuperAdmin || !branchId) return;
+    if (!canSwitchBranch || !branchId || !access.canAccessBranch(branchId)) return;
     localStorage.setItem('kioskBranch', branchId);
     setSelectedBranch(branchId);
 
@@ -246,7 +260,7 @@ function KioskContent() {
             <div className="waitlist-size">
               {party.partySize} Guests 
               {party.status === 'waiting' && waitingComponent}
-              {party.status === 'ready' && <span style={{color: 'var(--color-success)', fontWeight: 'bold', marginLeft: '1rem', fontSize: '1.05rem'}}>READY TO SEAT {timerText}</span>}
+              {party.status === 'ready' && <span style={{color: 'var(--color-success)', fontWeight: 'bold', marginLeft: '1rem', fontSize: '1.05rem'}}>READY TO BE SEATED {timerText}</span>}
               {party.status === 'no-show' && <span style={{color: 'var(--color-error)', fontWeight: 'bold', marginLeft: '1rem', fontSize: '1.05rem'}}>CUSTOMER NO-SHOW</span>}
             </div>
           </div>
@@ -350,7 +364,7 @@ function KioskContent() {
     );
   }
 
-  if (!isSuperAdmin && !currentUser.franchiseId) {
+  if (!canSwitchBranch && !access.primaryBranchId) {
     return (
       <div className="login-wrapper">
         <div className="login-card animate-fade-in" style={{ textAlign: 'center', maxWidth: '440px' }}>
@@ -366,7 +380,7 @@ function KioskContent() {
 
   return (
     <div className="kiosk-wrapper animate-fade-in">
-      {isSuperAdmin && !selectedBranch && (
+      {canSwitchBranch && !selectedBranch && (
         <div style={{position: 'fixed', top:0, left:0, right:0, bottom:0, background: 'var(--color-background)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', padding: '1.5rem', textAlign: 'center'}}>
            <img src="/logo.webp" alt="Logo" style={{height: '90px', marginBottom: '1.5rem'}} />
            <h2 className="title-primary" style={{marginBottom: '1rem'}}>Initialize Kiosk Terminal</h2>
@@ -378,7 +392,7 @@ function KioskContent() {
              defaultValue=""
            >
              <option value="">-- Select Branch --</option>
-             {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+             {accessibleFranchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
            </select>
         </div>
       )}
@@ -394,10 +408,10 @@ function KioskContent() {
           </div>
         </div>
         <div style={{display:'flex', gap:'1rem', alignItems:'center', flexWrap: 'wrap'}}>
-          {isSuperAdmin ? (
+          {canSwitchBranch ? (
             <div style={{display: 'flex', alignItems: 'center', gap: '0.5rem'}}>
               <span style={{background: 'rgba(211, 47, 47, 0.15)', border: '1px solid rgba(211, 47, 47, 0.3)', color: 'var(--color-primary)', padding: '0.25rem 0.5rem', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 700}}>
-                SUPER ADMIN
+                {isSuperAdmin ? 'SUPER ADMIN' : 'MULTI-BRANCH'}
               </span>
               <select 
                  value={selectedBranch || ""} 
@@ -406,7 +420,7 @@ function KioskContent() {
                  style={{width: 'auto', background: 'var(--color-surface)', border:'1px solid var(--color-border)', color:'var(--color-text)', padding:'0.4rem 0.75rem', borderRadius:'6px', fontSize:'0.85rem', outline:'none', cursor:'pointer'}}
               >
                  <option value="">-- Switch Franchise --</option>
-                 {franchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+                 {accessibleFranchises.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
               </select>
             </div>
           ) : (
@@ -685,11 +699,14 @@ function CustomerQueuePass({ partyId }) {
         {party.status === 'ready' && (
           <div className="customer-queue-hero ready">
             <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>🔔</div>
-            <div style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--color-success)', letterSpacing: '-0.02em', marginBottom: '0.5rem' }}>
-              YOUR TABLE IS READY!
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--color-success)', letterSpacing: '-0.02em', marginBottom: '0.5rem' }}>
+              YOUR TABLE IS READY TO BE SEATED!
             </div>
-            <p style={{ margin: '0 0 1rem', fontSize: '1.05rem', fontWeight: 600, color: 'var(--color-text)' }}>
+            <p style={{ margin: '0 0 0.65rem', fontSize: '1.02rem', fontWeight: 600, color: 'var(--color-text)' }}>
               Please head to the host stand right now to be seated.
+            </p>
+            <p style={{ margin: '0 0 1rem', fontSize: '0.86rem', fontWeight: 600, color: '#b45309' }}>
+              Your table will be held for 5 minutes, after which it will be allocated to the next guest in line.
             </p>
             <div style={{ background: 'rgba(52, 199, 89, 0.15)', border: '1px solid rgba(52, 199, 89, 0.3)', borderRadius: '8px', padding: '0.6rem 1.25rem', display: 'inline-block' }}>
               <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>Table held for next: </span>
