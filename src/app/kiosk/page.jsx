@@ -466,9 +466,13 @@ function KioskContent() {
   );
 }
 
-function CustomerQueuePass({ partyId }) {
+function CustomerQueuePass({ partyId, isDemo = false, demoBranchId = '' }) {
   const [party, setParty] = useState(null);
   const [franchise, setFranchise] = useState(null);
+  const [branchList, setBranchList] = useState([]);
+  const [selectedDemoBranchId, setSelectedDemoBranchId] = useState(demoBranchId || '');
+  const [demoStatus, setDemoStatus] = useState('waiting'); // 'waiting' | 'ready' | 'seated' | 'expired'
+  const [branchWaitlist, setBranchWaitlist] = useState([]);
   const [partiesAhead, setPartiesAhead] = useState(0);
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(Date.now());
@@ -478,47 +482,34 @@ function CustomerQueuePass({ partyId }) {
     return () => clearInterval(timer);
   }, []);
 
+  // Demo Mode: load franchises so Admin / Franchise Owner can preview any accessible branch
   useEffect(() => {
+    if (!isDemo) return;
+    const unsub = onSnapshot(collection(db, 'franchises'), (snap) => {
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(f => f.id !== 'hq');
+      setBranchList(list);
+      if (list.length > 0) {
+        const chosen = list.find(f => f.id === selectedDemoBranchId || f.id === demoBranchId) || list[0];
+        setSelectedDemoBranchId(chosen.id);
+        setFranchise(chosen);
+      }
+      setLoading(false);
+    });
+    return () => unsub();
+  }, [isDemo, demoBranchId]);
+
+  // Live Party Mode: subscribe to the specific party document
+  useEffect(() => {
+    if (isDemo) return;
     if (!partyId) {
       setLoading(false);
       return;
     }
 
     const partyRef = doc(db, 'waitlist', partyId);
-    const unsub = onSnapshot(partyRef, async (docSnap) => {
+    const unsub = onSnapshot(partyRef, (docSnap) => {
       if (docSnap.exists()) {
-        const data = { id: docSnap.id, ...docSnap.data() };
-        setParty(data);
-
-        // Fetch franchise if franchiseId is present
-        if (data.franchiseId) {
-          try {
-            const fSnap = await getDoc(doc(db, 'franchises', data.franchiseId));
-            if (fSnap.exists()) {
-              setFranchise({ id: fSnap.id, ...fSnap.data() });
-            }
-          } catch (e) {
-            console.error("Error fetching franchise for pass:", e);
-          }
-
-          // Count active parties ahead in the queue
-          try {
-            const qAhead = query(
-              collection(db, 'waitlist'),
-              where('franchiseId', 'in', [data.franchiseId, 'all', 'hq']),
-              where('bracket', '==', data.bracket || 'small'),
-              where('status', 'in', ['waiting', 'ready'])
-            );
-            const snap = await getDocs(qAhead);
-            const count = snap.docs.filter(d => {
-              const dData = d.data();
-              return d.id !== partyId && (dData.position || 0) < (data.position || 0) && dData.status === 'waiting';
-            }).length;
-            setPartiesAhead(count);
-          } catch (e) {
-            console.error("Error calculating queue ahead:", e);
-          }
-        }
+        setParty({ id: docSnap.id, ...docSnap.data() });
       } else {
         setParty(null);
       }
@@ -529,7 +520,111 @@ function CustomerQueuePass({ partyId }) {
     });
 
     return () => unsub();
-  }, [partyId]);
+  }, [partyId, isDemo]);
+
+  // Subscribe to the target franchise config (for configured brackets & branch name)
+  const targetFranchiseId = isDemo
+    ? (selectedDemoBranchId || demoBranchId || franchise?.id || '')
+    : (party?.franchiseId || '');
+
+  useEffect(() => {
+    if (!targetFranchiseId || targetFranchiseId === 'all' || targetFranchiseId === 'hq') return;
+    const unsubF = onSnapshot(doc(db, 'franchises', targetFranchiseId), (fSnap) => {
+      if (fSnap.exists()) {
+        setFranchise({ id: fSnap.id, ...fSnap.data() });
+      }
+    });
+    return () => unsubF();
+  }, [targetFranchiseId]);
+
+  // Subscribe in real-time to ALL waiting/ready guests across all brackets for this branch
+  useEffect(() => {
+    if (!targetFranchiseId) {
+      setBranchWaitlist([]);
+      return;
+    }
+    const qBranch = query(
+      collection(db, 'waitlist'),
+      where('franchiseId', 'in', [targetFranchiseId, 'all', 'hq']),
+      where('status', 'in', ['waiting', 'ready'])
+    );
+    const unsubQ = onSnapshot(qBranch, (snap) => {
+      const items = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
+      setBranchWaitlist(items);
+    }, (err) => {
+      console.error("Error subscribing to branch waitlist:", err);
+    });
+    return () => unsubQ();
+  }, [targetFranchiseId]);
+
+  // Configured kiosk brackets for the branch
+  const branchBrackets = React.useMemo(() => {
+    if (franchise?.kioskBrackets && franchise.kioskBrackets.length > 0) return franchise.kioskBrackets;
+    if (franchise?.partyBrackets && franchise.partyBrackets.length > 0) return franchise.partyBrackets;
+    return [
+      { id: 'small', name: 'Small Groups', minSize: 2, maxSize: 4 },
+      { id: 'large', name: 'Large Groups', minSize: 5, maxSize: 10 }
+    ];
+  }, [franchise]);
+
+  // In Demo Mode, synthesize a realistic preview pass & sample waiting parties across brackets when needed
+  const demoPrimaryBracketId = branchBrackets[0]?.id || 'small';
+  const effectiveParty = React.useMemo(() => {
+    if (!isDemo) return party;
+    return {
+      id: 'demo-guest-self',
+      name: 'Ayesha Khan (Sample)',
+      partySize: 4,
+      bracket: demoPrimaryBracketId,
+      position: 2,
+      estWaitTimeMins: 20,
+      status: demoStatus === 'expired' ? 'seated' : demoStatus,
+      franchiseId: targetFranchiseId || 'demo',
+      createdMs: now - 11 * 60 * 1000,
+      updatedMs: now - 65 * 1000
+    };
+  }, [isDemo, party, demoPrimaryBracketId, demoStatus, targetFranchiseId]);
+
+  const effectiveWaitlist = React.useMemo(() => {
+    if (!isDemo) return branchWaitlist;
+    if (branchWaitlist.length > 0) {
+      // Blend real live waitlist + preview self entry if not already in the list
+      return branchWaitlist;
+    }
+    const sampleItems = [];
+    branchBrackets.forEach((b, bIdx) => {
+      if (bIdx === 0) {
+        sampleItems.push(
+          { id: 'demo-g1', name: 'Hamza Tariq', partySize: Math.max(2, Number(b.minSize) || 2), bracket: b.id, position: 1, status: 'ready', estWaitTimeMins: 15 },
+          { id: 'demo-guest-self', name: 'Ayesha Khan (Sample)', partySize: 4, bracket: b.id, position: 2, status: demoStatus === 'ready' ? 'ready' : 'waiting', estWaitTimeMins: 20 },
+          { id: 'demo-g3', name: 'Omar Farooq', partySize: Math.min(Number(b.maxSize) || 4, 4), bracket: b.id, position: 3, status: 'waiting', estWaitTimeMins: 25 }
+        );
+      } else {
+        sampleItems.push(
+          { id: `demo-b${bIdx}-1`, name: 'Sana Siddiqui', partySize: Math.max(Number(b.minSize) || 5, 5), bracket: b.id, position: 1, status: 'waiting', estWaitTimeMins: 30 },
+          { id: `demo-b${bIdx}-2`, name: 'Bilal Ahmed', partySize: Math.min(Number(b.maxSize) || 8, 7), bracket: b.id, position: 2, status: 'waiting', estWaitTimeMins: 40 }
+        );
+      }
+    });
+    return sampleItems;
+  }, [isDemo, branchWaitlist, branchBrackets, demoStatus]);
+
+  // Keep partiesAhead updated live from effectiveWaitlist
+  useEffect(() => {
+    if (!effectiveParty) {
+      setPartiesAhead(0);
+      return;
+    }
+    const count = effectiveWaitlist.filter(item =>
+      item.id !== effectiveParty.id &&
+      (item.bracket || 'small') === (effectiveParty.bracket || 'small') &&
+      (Number(item.position) || 0) < (Number(effectiveParty.position) || 0) &&
+      item.status === 'waiting'
+    ).length;
+    setPartiesAhead(count);
+  }, [effectiveParty, effectiveWaitlist]);
 
   if (loading) {
     return (
@@ -545,11 +640,18 @@ function CustomerQueuePass({ partyId }) {
 
   // Dynamic expiration check
   const checkExpiration = () => {
-    if (!party) return { expired: true, message: 'Queue pass not found or already closed.' };
+    if (isDemo) {
+      if (demoStatus === 'expired') {
+        return { expired: true, message: 'Preview of how the automatic session-end expiration notice looks to guests.' };
+      }
+      return { expired: false };
+    }
 
-    const createdMs = party.timestamp?.toMillis 
-      ? party.timestamp.toMillis() 
-      : (typeof party.timestamp?.toDate === 'function' ? party.timestamp.toDate().getTime() : (party.createdMs || now));
+    if (!effectiveParty) return { expired: true, message: 'Queue pass not found or already closed.' };
+
+    const createdMs = effectiveParty.timestamp?.toMillis 
+      ? effectiveParty.timestamp.toMillis() 
+      : (typeof effectiveParty.timestamp?.toDate === 'function' ? effectiveParty.timestamp.toDate().getTime() : (effectiveParty.createdMs || now));
 
     // 1. Session date check: Walkin queues are valid only for today's Toronto session
     const isToday = getTorontoDateStr(createdMs) === getTorontoDateStr(now);
@@ -563,20 +665,20 @@ function CustomerQueuePass({ partyId }) {
     }
 
     // 3. Seated expiration: Once seated, pass expires after 45 minutes
-    if (party.status === 'seated') {
-      const seatedMs = party.statusUpdatedAt?.toMillis 
-        ? party.statusUpdatedAt.toMillis() 
-        : (typeof party.statusUpdatedAt?.toDate === 'function' ? party.statusUpdatedAt.toDate().getTime() : createdMs);
+    if (effectiveParty.status === 'seated') {
+      const seatedMs = effectiveParty.statusUpdatedAt?.toMillis 
+        ? effectiveParty.statusUpdatedAt.toMillis() 
+        : (typeof effectiveParty.statusUpdatedAt?.toDate === 'function' ? effectiveParty.statusUpdatedAt.toDate().getTime() : createdMs);
       if ((now - seatedMs) > 45 * 60 * 1000) {
         return { expired: true, message: 'Your dining visit has concluded and this pass has expired.' };
       }
     }
 
     // 4. Cancelled or No-show: Pass expires after 15 minutes
-    if (['cancelled', 'no-show'].includes(party.status)) {
-      const cancelledMs = party.statusUpdatedAt?.toMillis 
-        ? party.statusUpdatedAt.toMillis() 
-        : (typeof party.statusUpdatedAt?.toDate === 'function' ? party.statusUpdatedAt.toDate().getTime() : createdMs);
+    if (['cancelled', 'no-show'].includes(effectiveParty.status)) {
+      const cancelledMs = effectiveParty.statusUpdatedAt?.toMillis 
+        ? effectiveParty.statusUpdatedAt.toMillis() 
+        : (typeof effectiveParty.statusUpdatedAt?.toDate === 'function' ? effectiveParty.statusUpdatedAt.toDate().getTime() : createdMs);
       if ((now - cancelledMs) > 15 * 60 * 1000) {
         return { expired: true, message: 'This waitlist spot has been closed.' };
       }
@@ -586,10 +688,59 @@ function CustomerQueuePass({ partyId }) {
   };
 
   const expiration = checkExpiration();
+  const activePass = effectiveParty;
+
+  const DemoControlBar = isDemo ? (
+    <div className="customer-pass-demo-bar">
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+        <span className="badge badge-primary" style={{ fontSize: '0.74rem' }}>DEMO PREVIEW MODE</span>
+        <span style={{ fontSize: '0.84rem', color: 'var(--color-text-muted)' }}>
+          Customer SMS Queue Pass + All Brackets View
+        </span>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+        {branchList.length > 1 && (
+          <select
+            className="form-control"
+            value={selectedDemoBranchId}
+            onChange={e => {
+              const nextId = e.target.value;
+              setSelectedDemoBranchId(nextId);
+              const found = branchList.find(f => f.id === nextId);
+              if (found) setFranchise(found);
+            }}
+            style={{ width: 'auto', padding: '0.35rem 0.65rem', fontSize: '0.82rem' }}
+          >
+            {branchList.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </select>
+        )}
+        {[
+          { key: 'waiting', label: 'Waiting' },
+          { key: 'ready', label: 'Ready (5m Hold)' },
+          { key: 'seated', label: 'Seated' },
+          { key: 'expired', label: 'Expired' }
+        ].map(st => (
+          <button
+            key={st.key}
+            type="button"
+            className={`btn ${demoStatus === st.key ? 'btn-primary' : 'btn-outline'}`}
+            onClick={() => setDemoStatus(st.key)}
+            style={{ padding: '0.32rem 0.7rem', fontSize: '0.78rem', borderRadius: '8px' }}
+          >
+            {st.label}
+          </button>
+        ))}
+        <a href="/admin" className="btn btn-outline" style={{ padding: '0.32rem 0.7rem', fontSize: '0.78rem', borderRadius: '8px', textDecoration: 'none' }}>
+          ← Admin
+        </a>
+      </div>
+    </div>
+  ) : null;
 
   if (expiration.expired) {
     return (
       <div className="customer-pass-wrapper">
+        {DemoControlBar}
         <div className="customer-pass-card animate-fade-in" style={{ textAlign: 'center' }}>
           <img src="/logo.webp" alt="Logo" style={{ height: '70px', marginBottom: '1.5rem' }} />
 
@@ -626,7 +777,7 @@ function CustomerQueuePass({ partyId }) {
             textAlign: 'left'
           }}>
             <strong style={{ display: 'block', color: 'var(--color-text)', marginBottom: '0.4rem', fontSize: '0.95rem' }}>
-              Want to join today's waitlist?
+              Want to join today&apos;s waitlist?
             </strong>
             <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--color-text-muted)', lineHeight: 1.5 }}>
               Please visit our host stand in person at the restaurant, or reserve a guaranteed table online in advance.
@@ -649,19 +800,19 @@ function CustomerQueuePass({ partyId }) {
   }
 
   const branchName = franchise?.name || 'KarachiXpress';
-  const createdMs = party.timestamp?.toMillis 
-    ? party.timestamp.toMillis() 
-    : (typeof party.timestamp?.toDate === 'function' ? party.timestamp.toDate().getTime() : (party.createdMs || now));
+  const createdMs = activePass.timestamp?.toMillis 
+    ? activePass.timestamp.toMillis() 
+    : (typeof activePass.timestamp?.toDate === 'function' ? activePass.timestamp.toDate().getTime() : (activePass.createdMs || now));
   const elapsedSecs = Math.max(0, Math.floor((now - createdMs) / 1000));
   const elapsedMins = Math.floor(elapsedSecs / 60);
   const elapsedSecsRem = elapsedSecs % 60;
 
   // Ready countdown (5 minutes hold window from statusUpdatedAt)
   let readyRemainingText = null;
-  if (party.status === 'ready') {
-    const updatedMs = party.statusUpdatedAt?.toMillis 
-      ? party.statusUpdatedAt.toMillis() 
-      : (typeof party.statusUpdatedAt?.toDate === 'function' ? party.statusUpdatedAt.toDate().getTime() : now);
+  if (activePass.status === 'ready') {
+    const updatedMs = activePass.statusUpdatedAt?.toMillis 
+      ? activePass.statusUpdatedAt.toMillis() 
+      : (typeof activePass.statusUpdatedAt?.toDate === 'function' ? activePass.statusUpdatedAt.toDate().getTime() : (activePass.updatedMs || now));
     const elapsedReady = Math.floor((now - updatedMs) / 1000);
     const remaining = Math.max(0, 300 - elapsedReady);
     const remMins = Math.floor(remaining / 60).toString().padStart(2, '0');
@@ -671,6 +822,7 @@ function CustomerQueuePass({ partyId }) {
 
   return (
     <div className="customer-pass-wrapper">
+      {DemoControlBar}
       <div className="customer-pass-card animate-fade-in">
         {/* Pass Top Branding */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--color-border)', paddingBottom: '1rem', marginBottom: '1.5rem' }}>
@@ -689,14 +841,14 @@ function CustomerQueuePass({ partyId }) {
         {/* Guest Greeting */}
         <div style={{ textAlign: 'center', marginBottom: '1.25rem' }}>
           <div style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Walk-in Guest</div>
-          <h2 style={{ fontSize: '1.6rem', fontWeight: 700, color: 'var(--color-text)', margin: '0.25rem 0' }}>{party.name}</h2>
+          <h2 style={{ fontSize: '1.6rem', fontWeight: 700, color: 'var(--color-text)', margin: '0.25rem 0' }}>{activePass.name}</h2>
           <div style={{ fontSize: '0.95rem', color: 'var(--color-text-muted)' }}>
-            Party of <strong>{party.partySize} Guests</strong>
+            Party of <strong>{activePass.partySize} Guests</strong>
           </div>
         </div>
 
         {/* State-specific Hero Cards */}
-        {party.status === 'ready' && (
+        {activePass.status === 'ready' && (
           <div className="customer-queue-hero ready">
             <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>🔔</div>
             <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--color-success)', letterSpacing: '-0.02em', marginBottom: '0.5rem' }}>
@@ -715,13 +867,13 @@ function CustomerQueuePass({ partyId }) {
           </div>
         )}
 
-        {party.status === 'waiting' && (
+        {activePass.status === 'waiting' && (
           <div className="customer-queue-hero">
             <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '0.25rem' }}>
               Your Queue Position
             </div>
             <div className="customer-position-badge">
-              #{party.position}
+              #{activePass.position}
             </div>
             <div style={{ fontSize: '1.05rem', fontWeight: 600, color: partiesAhead === 0 ? 'var(--color-success)' : 'var(--color-text)', marginBottom: '1.25rem' }}>
               {partiesAhead <= 0 ? "🎉 You're next in line!" : `${partiesAhead} ${partiesAhead === 1 ? 'party' : 'parties'} ahead of you`}
@@ -730,7 +882,7 @@ function CustomerQueuePass({ partyId }) {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', borderTop: '1px solid var(--color-border)', paddingTop: '1rem', textAlign: 'left' }}>
               <div>
                 <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>Est. Total Wait</span>
-                <strong style={{ fontSize: '1.05rem', color: 'var(--color-text)' }}>~{party.estWaitTimeMins || 15} mins</strong>
+                <strong style={{ fontSize: '1.05rem', color: 'var(--color-text)' }}>~{activePass.estWaitTimeMins || 15} mins</strong>
               </div>
               <div>
                 <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>Time In Queue</span>
@@ -740,7 +892,7 @@ function CustomerQueuePass({ partyId }) {
           </div>
         )}
 
-        {party.status === 'seated' && (
+        {activePass.status === 'seated' && (
           <div className="customer-queue-hero" style={{ borderColor: '#0284c7', background: 'rgba(2, 132, 199, 0.08)' }}>
             <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>🍽️</div>
             <div style={{ fontSize: '1.4rem', fontWeight: 800, color: '#0284c7', marginBottom: '0.5rem' }}>
@@ -752,7 +904,7 @@ function CustomerQueuePass({ partyId }) {
           </div>
         )}
 
-        {['cancelled', 'no-show'].includes(party.status) && (
+        {['cancelled', 'no-show'].includes(activePass.status) && (
           <div className="customer-queue-hero" style={{ borderColor: 'var(--color-error)', background: 'rgba(255, 59, 48, 0.08)' }}>
             <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--color-error)', marginBottom: '0.5rem' }}>
               SPOT RELEASED
@@ -764,7 +916,7 @@ function CustomerQueuePass({ partyId }) {
         )}
 
         {/* Helpful Tips */}
-        {party.status === 'waiting' && (
+        {activePass.status === 'waiting' && (
           <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--color-border)', borderRadius: '10px', padding: '1rem', fontSize: '0.85rem', color: 'var(--color-text-muted)', lineHeight: 1.5, textAlign: 'center', marginBottom: '1.5rem' }}>
             💡 <strong>Please stay nearby.</strong> This pass updates automatically in real-time. We will also send you an immediate SMS the moment your table is ready.
           </div>
@@ -775,6 +927,83 @@ function CustomerQueuePass({ partyId }) {
           🔒 This live pass is private, dynamic, and automatically expires after your dining session concludes.
         </div>
       </div>
+
+      {/* Live Lineup Across ALL Brackets */}
+      <div className="customer-pass-board animate-fade-in">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700, color: 'var(--color-text)' }}>
+              Live Branch Lineup — All Party Brackets
+            </h3>
+            <p style={{ margin: '0.15rem 0 0', fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
+              {branchName} • {effectiveWaitlist.length} {effectiveWaitlist.length === 1 ? 'party' : 'parties'} currently in line
+            </p>
+          </div>
+          <span className="badge badge-success" style={{ fontSize: '0.74rem' }}>Live Sync</span>
+        </div>
+
+        <div className="customer-pass-brackets-grid">
+          {branchBrackets.map((b) => {
+            const bracketItems = effectiveWaitlist
+              .filter(item => (item.bracket || 'small') === b.id)
+              .sort((a, c) => (Number(a.position) || 0) - (Number(c.position) || 0));
+
+            return (
+              <div className="customer-pass-bracket-col" key={b.id}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--color-border)', paddingBottom: '0.6rem', marginBottom: '0.2rem' }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.96rem', color: 'var(--color-text)' }}>{b.name}</div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>{b.minSize}-{b.maxSize} Guests</div>
+                  </div>
+                  <span className="badge badge-warning" style={{ fontSize: '0.74rem' }}>
+                    {bracketItems.length} waiting
+                  </span>
+                </div>
+
+                {bracketItems.length === 0 ? (
+                  <div style={{ padding: '1.25rem 0.5rem', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '0.84rem', fontStyle: 'italic' }}>
+                    No parties currently waiting
+                  </div>
+                ) : (
+                  bracketItems.map((item) => {
+                    const isMe = item.id === activePass.id;
+                    const isReady = item.status === 'ready';
+                    return (
+                      <div
+                        key={item.id}
+                        className={`customer-pass-queue-row ${isMe ? 'is-me' : ''} ${isReady ? 'is-ready' : ''}`}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
+                          <span style={{ fontWeight: 800, fontSize: '1.05rem', color: isReady ? 'var(--color-success)' : 'var(--color-primary)', minWidth: '28px' }}>
+                            #{item.position}
+                          </span>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--color-text)', display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
+                              {isMe && (
+                                <span className="badge badge-primary" style={{ fontSize: '0.65rem', padding: '0.1rem 0.4rem' }}>YOU</span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
+                              {item.partySize} Guests
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`badge ${isReady ? 'badge-success' : 'badge-warning'}`}
+                          style={{ fontSize: '0.68rem', whiteSpace: 'nowrap' }}
+                        >
+                          {isReady ? 'READY' : `~${item.estWaitTimeMins || 15}m`}
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
@@ -782,9 +1011,11 @@ function CustomerQueuePass({ partyId }) {
 function KioskRouter() {
   const searchParams = useSearchParams();
   const partyId = searchParams.get('party') || searchParams.get('id');
+  const isDemo = searchParams.get('demo') === '1' || searchParams.get('demo') === 'true';
+  const branchParam = searchParams.get('branch') || searchParams.get('franchise') || '';
 
-  if (partyId) {
-    return <CustomerQueuePass partyId={partyId} />;
+  if (partyId || isDemo) {
+    return <CustomerQueuePass partyId={partyId} isDemo={isDemo && !partyId} demoBranchId={branchParam} />;
   }
 
   return <KioskContent />;

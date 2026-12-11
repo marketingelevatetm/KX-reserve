@@ -3,9 +3,13 @@ import React, { useState, useEffect } from 'react';
 import { 
   signInWithEmailAndPassword, 
   onAuthStateChanged, 
-  signOut 
+  signOut,
+  sendPasswordResetEmail,
+  updatePassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential
 } from 'firebase/auth';
-import { initializeApp } from 'firebase/app';
+import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth as getSecondaryAuth, createUserWithEmailAndPassword as createSecondaryUser } from 'firebase/auth';
 import { 
   collection, 
@@ -30,7 +34,7 @@ import { getTorontoDateStr, addDaysToTorontoDateStr, parseTorontoDateTimeMs, for
 import { getAllTablesFromFloorPlan } from '../../lib/floorPlanPresets';
 import { resolveAdminBranchAccess } from '../../lib/adminAccess';
 import { 
-  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon, Sun, Menu, X, Tv, ExternalLink, Map as MapIcon, ArrowUp, ArrowDown, GripVertical, ArrowUpDown
+  Users, CalendarDays, Settings, BarChart3, List, Layers, LogOut, Clock, Star, Building, CreditCard, TrendingUp, Coins, Hourglass, Activity, Moon, Sun, Menu, X, Tv, ExternalLink, Map as MapIcon, ArrowUp, ArrowDown, GripVertical, ArrowUpDown, KeyRound, Mail
 } from 'lucide-react';
 import ScheduleStudio from '../../components/admin/ScheduleStudio';
 import FloorPlanBuilder from '../../components/admin/FloorPlanBuilder';
@@ -76,8 +80,17 @@ export default function AdminDashboard() {
   const [password, setPassword] = useState('');
   const [activeTab, setActiveTab] = useState('reservations');
   const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isDark, setIsDark] = useState(true);
+
+  // Logged-in User Password / Security Modal State
+  const [showAccountModal, setShowAccountModal] = useState(false);
+  const [selfCurPw, setSelfCurPw] = useState('');
+  const [selfNewPw, setSelfNewPw] = useState('');
+  const [selfConfirmPw, setSelfConfirmPw] = useState('');
+  const [selfPwMsg, setSelfPwMsg] = useState({ type: '', text: '' });
+  const [savingSelfPw, setSavingSelfPw] = useState(false);
 
   useEffect(() => {
     const saved = localStorage.getItem('theme');
@@ -174,11 +187,66 @@ export default function AdminDashboard() {
   const handleLogin = async (e) => {
     e.preventDefault();
     setAuthError('');
+    setAuthNotice('');
     try {
       await signInWithEmailAndPassword(auth, email, password);
     } catch (err) {
       console.error(err);
       setAuthError(err.message.replace('Firebase:', ''));
+    }
+  };
+
+  const handleAdminForgotPassword = async () => {
+    setAuthError('');
+    setAuthNotice('');
+    if (!email || !email.includes('@')) {
+      return setAuthError('Please enter your email address first to receive a password reset link.');
+    }
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      setAuthNotice(`Password reset email sent to ${email.trim()}. Check your inbox.`);
+    } catch (err) {
+      console.error(err);
+      setAuthError(err.message.replace('Firebase:', ''));
+    }
+  };
+
+  const handleChangeOwnPassword = async (e) => {
+    e.preventDefault();
+    if (!user?.email || !auth.currentUser) return;
+    setSelfPwMsg({ type: '', text: '' });
+    if (selfNewPw.length < 6) {
+      return setSelfPwMsg({ type: 'error', text: 'New password must be at least 6 characters.' });
+    }
+    if (selfNewPw !== selfConfirmPw) {
+      return setSelfPwMsg({ type: 'error', text: 'New password and confirmation do not match.' });
+    }
+    setSavingSelfPw(true);
+    try {
+      const cred = EmailAuthProvider.credential(user.email, selfCurPw);
+      await reauthenticateWithCredential(auth.currentUser, cred);
+      await updatePassword(auth.currentUser, selfNewPw);
+      setSelfCurPw('');
+      setSelfNewPw('');
+      setSelfConfirmPw('');
+      setSelfPwMsg({ type: 'success', text: 'Your password has been updated successfully.' });
+    } catch (err) {
+      console.error(err);
+      setSelfPwMsg({ type: 'error', text: err.message.replace('Firebase:', '').trim() });
+    } finally {
+      setSavingSelfPw(false);
+    }
+  };
+
+  const handleSendOwnPasswordReset = async () => {
+    if (!user?.email) return;
+    setSelfPwMsg({ type: '', text: '' });
+    try {
+      await sendPasswordResetEmail(auth, user.email);
+      setSelfPwMsg({ type: 'success', text: `Password reset email sent to ${user.email}.` });
+    } catch (err) {
+      console.error(err);
+      setSelfPwMsg({ type: 'error', text: err.message.replace('Firebase:', '').trim() });
     }
   };
 
@@ -210,13 +278,23 @@ export default function AdminDashboard() {
         <div className="login-card animate-fade-in">
           <h2 className="title-primary" style={{textAlign: 'center', marginBottom: '2rem'}}>Staff Login</h2>
           {authError && <div style={{color: 'var(--color-error)', marginBottom:'1rem', fontSize:'0.85rem', textAlign:'center'}}>{authError}</div>}
+          {authNotice && <div style={{color: 'var(--color-success)', marginBottom:'1rem', fontSize:'0.85rem', textAlign:'center'}}>{authNotice}</div>}
           <form onSubmit={handleLogin}>
             <div className="form-group">
               <label className="form-label">Email Address</label>
               <input type="email" required className="form-control" value={email} onChange={e=>setEmail(e.target.value)} placeholder="admin@karachixpress.com"/>
             </div>
             <div className="form-group">
-              <label className="form-label">Password</label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+                <label className="form-label" style={{ marginBottom: 0 }}>Password</label>
+                <button
+                  type="button"
+                  onClick={handleAdminForgotPassword}
+                  style={{ background: 'none', border: 'none', color: 'var(--color-primary)', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                >
+                  Forgot Password?
+                </button>
+              </div>
               <input type="password" required className="form-control" value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••••"/>
             </div>
             <button type="submit" className="btn btn-primary" style={{width: '100%', marginTop: '1rem'}}>Sign In</button>
@@ -242,7 +320,7 @@ export default function AdminDashboard() {
       case 'reservations': return <ReservationsTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} />;
       case 'slots': return <SlotsTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} />;
       case 'reporting': return <ReportingTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} />;
-      case 'settings': return <SettingsTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} callbackBranchId={callbackBranchId} />;
+      case 'settings': return <SettingsTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} callbackBranchId={callbackBranchId} onOpenPasswordModal={() => { setSelfPwMsg({ type: '', text: '' }); setShowAccountModal(true); }} />;
       default: return null;
     }
   };
@@ -299,8 +377,10 @@ export default function AdminDashboard() {
           <span className="badge badge-warning" style={{marginTop: '0.5rem'}}>{user.role?.toUpperCase()}</span>
         </div>
         <nav className="admin-nav">
-          {user.role === 'super_admin' && (
-            <button className={`admin-nav-item ${activeTab==='franchises'?'active':''}`} onClick={()=>{setActiveTab('franchises'); setSidebarOpen(false);}}><Building size={20}/> Franchises & Staff</button>
+          {(user.role === 'super_admin' || user.role === 'franchise_owner') && (
+            <button className={`admin-nav-item ${activeTab==='franchises'?'active':''}`} onClick={()=>{setActiveTab('franchises'); setSidebarOpen(false);}}>
+              <Building size={20}/> {user.role === 'super_admin' ? 'Franchises & Staff' : 'Branch Staff'}
+            </button>
           )}
           <button className={`admin-nav-item ${activeTab==='ramadan'?'active':''}`} onClick={()=>{setActiveTab('ramadan'); setSidebarOpen(false);}} style={{color: '#f59e0b'}}><Moon size={20}/> 🌙 Ramadan Buffet</button>
           <button className={`admin-nav-item ${activeTab==='reservations'?'active':''}`} onClick={()=>{setActiveTab('reservations'); setSidebarOpen(false);}}><CalendarDays size={20}/> Reservations</button>
@@ -319,6 +399,18 @@ export default function AdminDashboard() {
             style={{ textDecoration: 'none', marginTop: '0.5rem', borderTop: '1px solid var(--color-border)', paddingTop: '0.85rem' }}
           >
             <Tv size={20}/> <span>Live Kiosk</span> <ExternalLink size={14} style={{ marginLeft: 'auto', opacity: 0.6 }} />
+          </a>
+
+          {/* Customer Pass Live Demo Link */}
+          <a 
+            href={!userAccess.isMultiBranch && userAccess.primaryBranchId ? `/queue?demo=1&branch=${userAccess.primaryBranchId}` : (userAccess.allowedBranchIds.length > 0 ? `/queue?demo=1&branch=${userAccess.allowedBranchIds[0]}` : '/queue?demo=1')} 
+            target="_blank" 
+            rel="noopener noreferrer" 
+            className="admin-nav-item"
+            onClick={()=>setSidebarOpen(false)}
+            style={{ textDecoration: 'none' }}
+          >
+            <Users size={20}/> <span>Customer Pass Demo</span> <ExternalLink size={14} style={{ marginLeft: 'auto', opacity: 0.6 }} />
           </a>
         </nav>
         <div style={{marginTop: 'auto', padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.5rem'}}>
@@ -340,12 +432,95 @@ export default function AdminDashboard() {
             <span style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--color-text)' }}>
               {user.email}
             </span>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => { setSelfPwMsg({ type: '', text: '' }); setShowAccountModal(true); }}
+              style={{ padding: '0.28rem 0.65rem', fontSize: '0.75rem', borderRadius: '999px', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+            >
+              <KeyRound size={12} /> My Password
+            </button>
           </div>
           <TorontoDigitalClock />
         </div>
         <div className="animate-fade-in" key={activeTab}>
           {renderContent()}
         </div>
+
+        <AdminModal
+          open={showAccountModal}
+          onClose={() => setShowAccountModal(false)}
+          title="My Account & Password"
+          subtitle={`Signed in as ${user.email} (${(user.role || 'staff').replace('_', ' ').toUpperCase()})`}
+          maxWidth="440px"
+        >
+          <form onSubmit={handleChangeOwnPassword} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            {selfPwMsg.text && (
+              <div style={{
+                color: selfPwMsg.type === 'success' ? 'var(--color-success)' : 'var(--color-error)',
+                background: selfPwMsg.type === 'success' ? 'rgba(43, 138, 62, 0.12)' : 'rgba(239, 68, 68, 0.1)',
+                border: `1px solid ${selfPwMsg.type === 'success' ? 'rgba(43, 138, 62, 0.35)' : 'rgba(239, 68, 68, 0.3)'}`,
+                borderRadius: '8px',
+                padding: '0.6rem 0.8rem',
+                fontSize: '0.84rem'
+              }}>
+                {selfPwMsg.text}
+              </div>
+            )}
+
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Current Password</label>
+              <input
+                type="password"
+                required
+                className="form-control"
+                value={selfCurPw}
+                onChange={e => setSelfCurPw(e.target.value)}
+                placeholder="Enter current password"
+              />
+            </div>
+
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">New Password</label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                className="form-control"
+                value={selfNewPw}
+                onChange={e => setSelfNewPw(e.target.value)}
+                placeholder="Minimum 6 characters"
+              />
+            </div>
+
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Confirm New Password</label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                className="form-control"
+                value={selfConfirmPw}
+                onChange={e => setSelfConfirmPw(e.target.value)}
+                placeholder="Re-enter new password"
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginTop: '0.25rem' }}>
+              <button type="submit" disabled={savingSelfPw} className="btn btn-primary" style={{ width: '100%' }}>
+                {savingSelfPw ? 'Updating Password...' : 'Update My Password'}
+              </button>
+              <button
+                type="button"
+                onClick={handleSendOwnPasswordReset}
+                className="btn btn-outline"
+                style={{ width: '100%', fontSize: '0.85rem' }}
+              >
+                <Mail size={14} /> Send Password Reset Email Instead
+              </button>
+            </div>
+          </form>
+        </AdminModal>
       </main>
     </div>
   );
@@ -801,6 +976,16 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
                       </>
                     )}
                     <button className="action-btn action-cancel" onClick={() => updateStatus(p, 'no-show')}>No Show</button>
+                    <a
+                      href={`/queue?party=${p.id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-outline"
+                      style={{ padding: '0.28rem 0.55rem', fontSize: '0.74rem', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                      title="Open this guest's live SMS queue pass"
+                    >
+                      Pass <ExternalLink size={11} />
+                    </a>
                   </td>
                 </tr>
               );
@@ -831,6 +1016,15 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
             style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', textDecoration: 'none', padding: '0.45rem 0.85rem', fontSize: '0.85rem' }}
           >
             <Tv size={16} /> Open Kiosk Display ↗
+          </a>
+          <a
+            href={!access.isMultiBranch && access.primaryBranchId ? `/queue?demo=1&branch=${access.primaryBranchId}` : (newParty.franchiseId ? `/queue?demo=1&branch=${newParty.franchiseId}` : '/queue?demo=1')}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-outline"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', textDecoration: 'none', padding: '0.45rem 0.85rem', fontSize: '0.85rem', borderColor: 'var(--color-primary)', color: 'var(--color-primary)' }}
+          >
+            <ExternalLink size={15} /> Customer Pass Demo ↗
           </a>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
@@ -1487,6 +1681,13 @@ function SlotsTab({ userFranchiseId, userFranchiseIds, userRole }) {
 }
 
 function FranchisesTab({ currentUser }) {
+  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isFranchiseAdmin = currentUser?.role === 'franchise_owner';
+  const ownerAccess = React.useMemo(
+    () => resolveAdminBranchAccess(currentUser || {}),
+    [currentUser?.role, currentUser?.franchiseId, JSON.stringify(currentUser?.franchiseIds || [])]
+  );
+
   const [franchises, setFranchises] = useState([]);
   const [staff, setStaff] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1494,13 +1695,40 @@ function FranchisesTab({ currentUser }) {
   const [showAddFranchise, setShowAddFranchise] = useState(false);
   const [newFranchise, setNewFranchise] = useState({ name: '', location: '', phone: '', email: '' });
   
+  const defaultStaffDraft = React.useCallback(() => ({
+    email: '',
+    password: '',
+    role: isSuperAdmin ? 'franchise_owner' : 'staff',
+    franchiseIds: isSuperAdmin ? [] : ownerAccess.allowedBranchIds,
+    globalAccess: false
+  }), [isSuperAdmin, JSON.stringify(ownerAccess.allowedBranchIds)]);
+
   const [showAddStaff, setShowAddStaff] = useState(false);
-  const [newStaff, setNewStaff] = useState({ email: '', password: '', role: 'franchise_owner', franchiseIds: [], globalAccess: false });
+  const [newStaff, setNewStaff] = useState(() => defaultStaffDraft());
 
   const assignableBranches = React.useMemo(
     () => franchises.filter(f => f.id !== 'hq'),
     [franchises]
   );
+
+  const ownerBranchNames = React.useMemo(() => {
+    if (isSuperAdmin) return 'Global / Selected';
+    const names = ownerAccess.allowedBranchIds
+      .map(id => franchises.find(f => f.id === id)?.name || id)
+      .filter(Boolean);
+    return names.length > 0 ? names.join(', ') : 'Assigned Branch';
+  }, [isSuperAdmin, franchises, JSON.stringify(ownerAccess.allowedBranchIds)]);
+
+  const visibleStaff = React.useMemo(() => {
+    if (isSuperAdmin) return staff;
+    if (!isFranchiseAdmin) return [];
+    return staff.filter(s => {
+      if (s.role !== 'staff') return false;
+      const sAccess = resolveAdminBranchAccess(s);
+      if (sAccess.isGlobalAll) return false;
+      return ownerAccess.allowedBranchIds.some(bid => sAccess.allowedBranchIds.includes(bid));
+    });
+  }, [staff, isSuperAdmin, isFranchiseAdmin, JSON.stringify(ownerAccess.allowedBranchIds)]);
 
   const toggleStaffBranch = (branchId) => {
     setNewStaff(prev => {
@@ -1567,23 +1795,34 @@ function FranchisesTab({ currentUser }) {
 
   const handleSaveStaff = async (e) => {
     e.preventDefault();
-    const isGlobal = newStaff.role === 'super_admin' || newStaff.globalAccess;
-    const cleanBranchIds = isGlobal ? ['all'] : (newStaff.franchiseIds || []).filter(id => id && id !== 'all');
+    const effectiveRole = isSuperAdmin ? newStaff.role : 'staff';
+    const isGlobal = isSuperAdmin && (effectiveRole === 'super_admin' || newStaff.globalAccess);
+    const cleanBranchIds = isSuperAdmin
+      ? (isGlobal ? ['all'] : (newStaff.franchiseIds || []).filter(id => id && id !== 'all'))
+      : ownerAccess.allowedBranchIds.filter(id => id && id !== 'all');
+
     if (!newStaff.email || (!isGlobal && cleanBranchIds.length === 0)) {
-      return alert('Please enter an email and select at least one branch (or Global access).');
+      return alert(
+        isSuperAdmin
+          ? 'Please enter an email and select at least one branch (or Global access).'
+          : 'Your Franchise Admin account has no branch assigned. Contact a Super Admin first.'
+      );
     }
 
     const primaryBranchId = isGlobal ? 'all' : cleanBranchIds[0];
 
     // Update existing staff role / multi-branch permissions
     if (newStaff.id) {
+      if (!isSuperAdmin && newStaff.role !== 'staff') {
+        return alert('Franchise Admins can only manage Branch Staff accounts.');
+      }
       try {
         await updateDoc(doc(db, 'admins', newStaff.id), {
-          role: newStaff.role,
+          role: effectiveRole,
           franchiseId: primaryBranchId,
           franchiseIds: cleanBranchIds
         });
-        setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseIds: [], globalAccess: false });
+        setNewStaff(defaultStaffDraft());
         setShowAddStaff(false);
         alert('Staff permissions updated successfully.');
       } catch (err) {
@@ -1595,30 +1834,57 @@ function FranchisesTab({ currentUser }) {
 
     // Create new staff
     if (!newStaff.password) return alert('Password is required for new staff accounts.');
+    if (newStaff.password.length < 6) return alert('Temporary password must be at least 6 characters.');
+    let secondaryApp = null;
     try {
-      // Create a secondary app to avoid logging out the super_admin
-      const secondaryApp = initializeApp(firebaseConfig, "SecondaryApp" + Math.random());
+      // Create a secondary app to avoid logging out the currently signed-in admin
+      secondaryApp = initializeApp(firebaseConfig, "SecondaryApp_" + Date.now());
       const secondaryAuth = getSecondaryAuth(secondaryApp);
 
-      const userCred = await createSecondaryUser(secondaryAuth, newStaff.email, newStaff.password);
+      const userCred = await createSecondaryUser(secondaryAuth, newStaff.email.trim(), newStaff.password);
 
       await setDoc(doc(db, 'admins', userCred.user.uid), {
-        email: newStaff.email,
-        role: newStaff.role,
+        email: newStaff.email.trim(),
+        role: effectiveRole,
         franchiseId: primaryBranchId,
         franchiseIds: cleanBranchIds,
+        createdBy: currentUser?.uid || '',
         createdAt: serverTimestamp()
       });
 
-      // Cleanup auth instance
       await secondaryAuth.signOut();
 
-      setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseIds: [], globalAccess: false });
+      setNewStaff(defaultStaffDraft());
       setShowAddStaff(false);
-      alert('Staff created successfully.');
+      alert(`${effectiveRole === 'staff' ? 'Branch Staff' : 'Account'} created successfully.`);
     } catch (err) {
       console.error(err);
       alert('Failed to add staff: ' + err.message);
+    } finally {
+      if (secondaryApp) {
+        try { await deleteApp(secondaryApp); } catch {}
+      }
+    }
+  };
+
+  const handleSendStaffPasswordReset = async (staffMember) => {
+    if (!staffMember?.email) return;
+    if (!isSuperAdmin) {
+      const sAccess = resolveAdminBranchAccess(staffMember);
+      const inOwnBranch = staffMember.role === 'staff' && ownerAccess.allowedBranchIds.some(bid => sAccess.allowedBranchIds.includes(bid));
+      if (!inOwnBranch) {
+        return alert('You can only reset passwords for staff assigned to your branch.');
+      }
+    }
+    if (!window.confirm(`Send a password reset email to "${staffMember.email}"?`)) {
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(auth, staffMember.email);
+      alert(`Password reset link sent to ${staffMember.email}. They can set their new password from the link.`);
+    } catch (err) {
+      console.error(err);
+      alert('Failed to send reset email: ' + err.message);
     }
   };
 
@@ -1626,13 +1892,16 @@ function FranchisesTab({ currentUser }) {
     if (currentUser && staffMember.id === currentUser.uid) {
       return alert("You cannot delete your own currently logged-in admin account.");
     }
+    if (!isSuperAdmin && staffMember.role !== 'staff') {
+      return alert("Franchise Admins can only delete Branch Staff accounts.");
+    }
     if (!window.confirm(`Are you sure you want to remove staff account "${staffMember.email}"?`)) {
       return;
     }
     try {
       await deleteDoc(doc(db, 'admins', staffMember.id));
       if (newStaff.id === staffMember.id) {
-        setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseIds: [], globalAccess: false });
+        setNewStaff(defaultStaffDraft());
         setShowAddStaff(false);
       }
       alert(`Staff account "${staffMember.email}" has been removed.`);
@@ -1648,37 +1917,46 @@ function FranchisesTab({ currentUser }) {
     <div className="animate-fade-in">
       <div className="dashboard-header">
         <div style={{display:'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap'}}>
-          <h2 className="dashboard-title">System Franchises & Staff</h2>
+          <h2 className="dashboard-title">
+            {isSuperAdmin ? 'System Franchises & Staff' : 'Branch Staff Management'}
+          </h2>
+          {!isSuperAdmin && (
+            <span className="badge badge-warning" style={{ fontSize: '0.8rem' }}>
+              {ownerBranchNames}
+            </span>
+          )}
         </div>
         <div style={{display:'flex', gap:'0.75rem', flexWrap: 'wrap'}}>
           <button 
             className={`btn ${showAddStaff ? 'btn-primary' : 'btn-outline'}`} 
             onClick={() => {
-              if (showAddStaff && newStaff.id) {
-                setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseIds: [], globalAccess: false });
+              if (!showAddStaff || newStaff.id) {
+                setNewStaff(defaultStaffDraft());
               }
               setShowAddStaff(!showAddStaff);
               if (!showAddStaff) setShowAddFranchise(false);
             }}
             style={{display: 'inline-flex', alignItems: 'center', gap: '0.4rem'}}
           >
-            {showAddStaff ? <X size={16} /> : '+'} Add Staff
+            {showAddStaff ? <X size={16} /> : '+'} {isSuperAdmin ? 'Add Staff' : 'Add Branch Staff'}
           </button>
-          <button 
-            className={`btn ${showAddFranchise ? 'btn-primary' : 'btn-outline'}`} 
-            onClick={() => {
-              setNewFranchise({name: '', location: '', phone: '', email: ''});
-              setShowAddFranchise(!showAddFranchise);
-              if (!showAddFranchise) setShowAddStaff(false);
-            }}
-            style={{display: 'inline-flex', alignItems: 'center', gap: '0.4rem'}}
-          >
-            {showAddFranchise ? <X size={16} /> : '+'} Add Franchise
-          </button>
+          {isSuperAdmin && (
+            <button 
+              className={`btn ${showAddFranchise ? 'btn-primary' : 'btn-outline'}`} 
+              onClick={() => {
+                setNewFranchise({name: '', location: '', phone: '', email: ''});
+                setShowAddFranchise(!showAddFranchise);
+                if (!showAddFranchise) setShowAddStaff(false);
+              }}
+              style={{display: 'inline-flex', alignItems: 'center', gap: '0.4rem'}}
+            >
+              {showAddFranchise ? <X size={16} /> : '+'} Add Franchise
+            </button>
+          )}
         </div>
       </div>
 
-      {showAddFranchise && (
+      {isSuperAdmin && showAddFranchise && (
         <form onSubmit={handleSaveFranchise} className="add-panel" style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: '1rem', alignItems: 'end'}}>
           <div style={{ gridColumn: '1 / -1', marginBottom: '0.25rem' }}>
             <strong style={{ color: 'var(--color-primary)', fontSize: '1rem' }}>
@@ -1753,96 +2031,117 @@ function FranchisesTab({ currentUser }) {
               <input type="password" required className="form-control" placeholder="••••••••" value={newStaff.password} onChange={e=>setNewStaff({...newStaff, password: e.target.value})}/>
             </div>
           )}
-          <div className="form-group" style={{marginBottom: 0}}>
-            <label className="form-label">Role</label>
-            <select
-              className="form-control"
-              value={newStaff.role}
-              onChange={e => {
-                const nextRole = e.target.value;
-                setNewStaff(prev => ({
-                  ...prev,
-                  role: nextRole,
-                  globalAccess: nextRole === 'super_admin' ? true : prev.globalAccess
-                }));
-              }}
-            >
-              <option value="staff">Branch Staff</option>
-              <option value="franchise_owner">Franchise Owner / Multi-Branch Admin</option>
-              <option value="super_admin">Super Admin</option>
-            </select>
-          </div>
-          <div className="form-group" style={{ gridColumn: '1 / -1', marginBottom: 0 }}>
-            <label className="form-label">Assign Branch Access (Select One or Multiple)</label>
-            <div style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: '0.6rem',
-              padding: '0.75rem 0.9rem',
-              borderRadius: '10px',
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-border)'
-            }}>
-              <label style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.45rem',
-                padding: '0.35rem 0.7rem',
-                borderRadius: '999px',
-                border: (newStaff.role === 'super_admin' || newStaff.globalAccess) ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
-                background: (newStaff.role === 'super_admin' || newStaff.globalAccess) ? 'rgba(255, 65, 6, 0.14)' : 'var(--subtle-bg)',
-                cursor: 'pointer',
-                fontSize: '0.84rem',
-                fontWeight: 600
-              }}>
-                <input
-                  type="checkbox"
-                  checked={newStaff.role === 'super_admin' || newStaff.globalAccess}
-                  onChange={e => setNewStaff(prev => ({ ...prev, globalAccess: e.target.checked, franchiseIds: e.target.checked ? [] : prev.franchiseIds }))}
-                  style={{ accentColor: 'var(--color-primary)' }}
-                />
-                <span>Global (All Branches)</span>
-              </label>
-
-              {!(newStaff.role === 'super_admin' || newStaff.globalAccess) && assignableBranches.map(f => {
-                const checked = (newStaff.franchiseIds || []).includes(f.id);
-                return (
-                  <label
-                    key={f.id}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.45rem',
-                      padding: '0.35rem 0.7rem',
-                      borderRadius: '999px',
-                      border: checked ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
-                      background: checked ? 'rgba(255, 65, 6, 0.14)' : 'var(--subtle-bg)',
-                      cursor: 'pointer',
-                      fontSize: '0.84rem',
-                      fontWeight: 600
-                    }}
-                  >
+          {isSuperAdmin ? (
+            <>
+              <div className="form-group" style={{marginBottom: 0}}>
+                <label className="form-label">Role</label>
+                <select
+                  className="form-control"
+                  value={newStaff.role}
+                  onChange={e => {
+                    const nextRole = e.target.value;
+                    setNewStaff(prev => ({
+                      ...prev,
+                      role: nextRole,
+                      globalAccess: nextRole === 'super_admin' ? true : prev.globalAccess
+                    }));
+                  }}
+                >
+                  <option value="staff">Branch Staff</option>
+                  <option value="franchise_owner">Franchise Owner / Multi-Branch Admin</option>
+                  <option value="super_admin">Super Admin</option>
+                </select>
+              </div>
+              <div className="form-group" style={{ gridColumn: '1 / -1', marginBottom: 0 }}>
+                <label className="form-label">Assign Branch Access (Select One or Multiple)</label>
+                <div style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '0.6rem',
+                  padding: '0.75rem 0.9rem',
+                  borderRadius: '10px',
+                  background: 'var(--color-surface)',
+                  border: '1px solid var(--color-border)'
+                }}>
+                  <label style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    padding: '0.35rem 0.7rem',
+                    borderRadius: '999px',
+                    border: (newStaff.role === 'super_admin' || newStaff.globalAccess) ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
+                    background: (newStaff.role === 'super_admin' || newStaff.globalAccess) ? 'rgba(255, 65, 6, 0.14)' : 'var(--subtle-bg)',
+                    cursor: 'pointer',
+                    fontSize: '0.84rem',
+                    fontWeight: 600
+                  }}>
                     <input
                       type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleStaffBranch(f.id)}
+                      checked={newStaff.role === 'super_admin' || newStaff.globalAccess}
+                      onChange={e => setNewStaff(prev => ({ ...prev, globalAccess: e.target.checked, franchiseIds: e.target.checked ? [] : prev.franchiseIds }))}
                       style={{ accentColor: 'var(--color-primary)' }}
                     />
-                    <span>{f.name}</span>
+                    <span>Global (All Branches)</span>
                   </label>
-                );
-              })}
+
+                  {!(newStaff.role === 'super_admin' || newStaff.globalAccess) && assignableBranches.map(f => {
+                    const checked = (newStaff.franchiseIds || []).includes(f.id);
+                    return (
+                      <label
+                        key={f.id}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.45rem',
+                          padding: '0.35rem 0.7rem',
+                          borderRadius: '999px',
+                          border: checked ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
+                          background: checked ? 'rgba(255, 65, 6, 0.14)' : 'var(--subtle-bg)',
+                          cursor: 'pointer',
+                          fontSize: '0.84rem',
+                          fontWeight: 600
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleStaffBranch(f.id)}
+                          style={{ accentColor: 'var(--color-primary)' }}
+                        />
+                        <span>{f.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: '0.65rem', alignItems: 'center', padding: '0.65rem 0.85rem', borderRadius: '8px', background: 'var(--color-surface)', border: '1px solid var(--color-border)', fontSize: '0.84rem' }}>
+              <span className="badge badge-warning">Role: Branch Staff</span>
+              <span style={{ color: 'var(--color-text-muted)' }}>
+                Auto-assigned to: <strong style={{ color: 'var(--color-text)' }}>{ownerBranchNames}</strong>
+              </span>
             </div>
-          </div>
+          )}
           <div style={{display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center'}}>
             <button type="submit" className="btn btn-primary" style={{flex: '1 1 120px'}}>
               {newStaff.id ? 'Update Staff' : 'Create Auth'}
             </button>
+            {newStaff.id && (
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => handleSendStaffPasswordReset(newStaff)}
+                style={{ flex: '1 1 140px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.35rem' }}
+              >
+                <Mail size={14} /> Send Reset Email
+              </button>
+            )}
             <button 
               type="button" 
               className="btn btn-outline" 
               onClick={() => {
-                setNewStaff({ email: '', password: '', role: 'franchise_owner', franchiseIds: [], globalAccess: false });
+                setNewStaff(defaultStaffDraft());
                 setShowAddStaff(false);
               }}
               style={{flex: '1 1 80px'}}
@@ -1853,8 +2152,9 @@ function FranchisesTab({ currentUser }) {
         </form>
       )}
 
-      <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(min(100%, 460px), 1fr))', gap:'2rem'}}>
-        {/* Branches List */}
+      <div style={{display:'grid', gridTemplateColumns: isSuperAdmin ? 'repeat(auto-fit, minmax(min(100%, 460px), 1fr))' : '1fr', gap:'2rem'}}>
+        {/* Branches List (Super Admin Only) */}
+        {isSuperAdmin && (
         <div>
            <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem'}}>
              <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>Active Branches ({franchises.length})</h3>
@@ -1902,6 +2202,15 @@ function FranchisesTab({ currentUser }) {
                          >
                            <Tv size={12} /> Kiosk ↗
                          </a>
+                         <a 
+                           href={`/queue?demo=1&branch=${f.id}`} 
+                           target="_blank" 
+                           rel="noopener noreferrer" 
+                           className="action-btn"
+                           style={{background: 'var(--subtle-bg)', color: 'var(--color-primary)', border: '1px solid rgba(255, 65, 6, 0.35)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.3rem'}}
+                         >
+                           Pass Demo ↗
+                         </a>
                        </div>
                      </td>
                    </tr>
@@ -1915,11 +2224,14 @@ function FranchisesTab({ currentUser }) {
              </table>
            </div>
         </div>
+        )}
 
         {/* Staff List */}
         <div>
            <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem'}}>
-             <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>System Access Directory ({staff.length})</h3>
+             <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>
+               {isSuperAdmin ? `System Access Directory (${visibleStaff.length})` : `Your Branch Staff (${visibleStaff.length})`}
+             </h3>
            </div>
            <div className="data-table-container">
              <table className="data-table" style={{whiteSpace: 'nowrap'}}>
@@ -1932,7 +2244,7 @@ function FranchisesTab({ currentUser }) {
                  </tr>
                </thead>
                <tbody>
-                 {staff.map(s => {
+                 {visibleStaff.map(s => {
                    const memberAccess = resolveAdminBranchAccess(s);
                    const branchBadges = memberAccess.isGlobalAll
                      ? []
@@ -1956,24 +2268,35 @@ function FranchisesTab({ currentUser }) {
                        </td>
                        <td>
                          <div style={{display: 'flex', gap: '0.4rem', alignItems: 'center'}}>
-                           <button 
-                             className="action-btn action-seat" 
-                             style={{background: 'var(--color-primary)'}} 
-                             onClick={() => {
-                               setNewStaff({
-                                 id: s.id,
-                                 email: s.email,
-                                 role: s.role || 'staff',
-                                 franchiseIds: memberAccess.allowedBranchIds,
-                                 globalAccess: memberAccess.isGlobalAll,
-                                 password: ''
-                               });
-                               setShowAddStaff(true);
-                               setShowAddFranchise(false);
-                               window.scrollTo({ top: 0, behavior: 'smooth' });
-                             }}
+                           {isSuperAdmin && (
+                             <button 
+                               className="action-btn action-seat" 
+                               style={{background: 'var(--color-primary)'}} 
+                               onClick={() => {
+                                 setNewStaff({
+                                   id: s.id,
+                                   email: s.email,
+                                   role: s.role || 'staff',
+                                   franchiseIds: memberAccess.allowedBranchIds,
+                                   globalAccess: memberAccess.isGlobalAll,
+                                   password: ''
+                                 });
+                                 setShowAddStaff(true);
+                                 setShowAddFranchise(false);
+                                 window.scrollTo({ top: 0, behavior: 'smooth' });
+                               }}
+                             >
+                               Edit
+                             </button>
+                           )}
+                           <button
+                             type="button"
+                             className="action-btn"
+                             style={{ background: 'var(--subtle-bg)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                             onClick={() => handleSendStaffPasswordReset(s)}
+                             title={`Send password reset email to ${s.email}`}
                            >
-                             Edit
+                             Reset Pass
                            </button>
                            <button 
                              className="action-btn action-cancel" 
@@ -1986,7 +2309,7 @@ function FranchisesTab({ currentUser }) {
                      </tr>
                    );
                  })}
-                 {staff.length === 0 && (
+                 {visibleStaff.length === 0 && (
                    <tr>
                      <td colSpan="4" style={{textAlign: 'center', color: 'var(--color-text-muted)', padding: '2rem'}}>No staff accounts created yet.</td>
                    </tr>
@@ -2000,7 +2323,7 @@ function FranchisesTab({ currentUser }) {
   );
 }
 
-function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBranchId }) {
+function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBranchId, onOpenPasswordModal }) {
   const access = React.useMemo(
     () => resolveAdminBranchAccess({ role: userRole, franchiseId: userFranchiseId, franchiseIds: userFranchiseIds }),
     [userRole, userFranchiseId, JSON.stringify(userFranchiseIds)]
@@ -2319,9 +2642,16 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
 
   return (
     <div className="animate-fade-in">
-      <div className="dashboard-header">
-        <h1 className="dashboard-title">System Settings</h1>
-        <p style={{color: 'var(--color-text-muted)'}}>Manage Franchise Party Brackets and Pricing Engine.</p>
+      <div className="dashboard-header" style={{ flexWrap: 'wrap', gap: '1rem' }}>
+        <div>
+          <h1 className="dashboard-title">System Settings</h1>
+          <p style={{color: 'var(--color-text-muted)'}}>Manage Franchise Party Brackets, Notifications, Stripe &amp; Account Security.</p>
+        </div>
+        {onOpenPasswordModal && (
+          <button type="button" className="btn btn-outline" onClick={onOpenPasswordModal} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+            <KeyRound size={16} /> Change My Password
+          </button>
+        )}
       </div>
 
       <div className="data-table-container relative" style={{padding: '2rem'}}>

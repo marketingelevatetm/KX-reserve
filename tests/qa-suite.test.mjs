@@ -510,3 +510,37 @@ test('Manual Table Booking From-To Duration & Customer Slot Blocking', () => {
   assert.ok(rwSrc.includes('const tablesToBook = combine && table2 ? [table.label, table2] : [table.label];'), 'Manual booking must store & conflict-check both combined tables');
   assert.ok(homeSrc.includes('slotsOverlapBooking(s.time, r)'), 'Customer page must check slotsOverlapBooking against manual/active bookings');
 });
+
+test('Customer Account Settings, Phone Update & Password Reset', () => {
+  const resSrc = fs.readFileSync(new URL('../src/app/reservations/page.jsx', import.meta.url), 'utf8');
+  const homeSrc = fs.readFileSync(new URL('../src/app/page.jsx', import.meta.url), 'utf8');
+
+  assert.ok(homeSrc.includes('sendPasswordResetEmail'), 'Home Sign In must support Forgot Password email reset');
+  assert.ok(resSrc.includes('sendPasswordResetEmail'), 'Reservations portal must support Forgot Password & reset email');
+  assert.ok(resSrc.includes('handleSaveCustomerProfile'), 'Reservations portal must allow customer to update phone & name');
+  assert.ok(resSrc.includes('handleChangeCustomerPassword'), 'Reservations portal must allow customer to change password');
+  assert.ok(resSrc.includes('reauthenticateWithCredential') && resSrc.includes('updatePassword'), 'Customer password update must reauthenticate and update Firebase password');
+  assert.ok(resSrc.includes("portalTab === 'settings'"), 'Customer portal must render Account Settings tab even with no bookings');
+});
+
+test('Admin Password Management & Franchise Admin Branch Staff Creation', () => {
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+
+  assert.ok(adminSrc.includes('handleAdminForgotPassword'), 'Admin login must support Forgot Password reset');
+  assert.ok(adminSrc.includes('handleChangeOwnPassword'), 'Super Admin, Franchise Admin & Staff must be able to change their own password');
+  assert.ok(adminSrc.includes('handleSendStaffPasswordReset'), 'Directory must allow sending password reset email for everyone');
+  assert.ok(adminSrc.includes("user.role === 'super_admin' || user.role === 'franchise_owner'"), 'Franchise Admin must have access to manage their branch staff');
+  assert.ok(adminSrc.includes("const effectiveRole = isSuperAdmin ? newStaff.role : 'staff';"), 'Franchise Admin staff creation must lock role to staff');
+  assert.ok(adminSrc.includes('Auto-assigned to:'), 'Franchise Admin must see auto-assigned branch instead of branch selector');
+});
+
+test('Customer Queue Pass All Brackets Lineup & Admin/Franchise Demo Link', () => {
+  const kioskSrc = fs.readFileSync(new URL('../src/app/kiosk/page.jsx', import.meta.url), 'utf8');
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+
+  assert.ok(kioskSrc.includes('Live Branch Lineup — All Party Brackets'), 'Customer pass must render all party brackets lineup');
+  assert.ok(kioskSrc.includes('branchBrackets.map'), 'Customer pass must iterate across all configured branch brackets');
+  assert.ok(kioskSrc.includes('isDemo') && kioskSrc.includes('DEMO PREVIEW MODE'), 'Customer pass must support interactive demo mode without SMS');
+  assert.ok(adminSrc.includes('/queue?demo=1'), 'Admin and Franchise dashboard must link directly to Customer Pass Demo');
+  assert.ok(adminSrc.includes('href={`/queue?party=${p.id}`}'), 'Waitlist table rows must link directly to individual guest queue pass');
+});

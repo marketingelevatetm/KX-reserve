@@ -10,6 +10,7 @@ import { slotsOverlapBooking } from '../lib/floorPlanPresets';
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  sendPasswordResetEmail,
   onAuthStateChanged,
   signOut
 } from 'firebase/auth';
@@ -29,7 +30,9 @@ export default function Home() {
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState('');
+  const [authPhone, setAuthPhone] = useState('');
   const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
   const [policiesAccepted, setPoliciesAccepted] = useState(false);
 
   // Stripe Integration States
@@ -218,19 +221,40 @@ export default function Home() {
   const handleAuth = async (e) => {
     e.preventDefault();
     setAuthError('');
+    setAuthNotice('');
     try {
       if (isLogin) {
         await signInWithEmailAndPassword(auth, authEmail, authPassword);
       } else {
+        const cleanPhone = authPhone ? formatPhoneNumber(authPhone) : '';
         const userCred = await createUserWithEmailAndPassword(auth, authEmail, authPassword);
         if (userCred.user) {
           await setDoc(doc(db, 'users', userCred.user.uid), {
             name: authName || authEmail.split('@')[0],
             email: authEmail,
+            phone: cleanPhone,
             createdAt: serverTimestamp()
           });
+          if (cleanPhone) {
+            setFormData(prev => ({ ...prev, phone: cleanPhone }));
+          }
         }
       }
+    } catch (err) {
+      console.error(err);
+      setAuthError(err.message.replace('Firebase:', ''));
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    setAuthError('');
+    setAuthNotice('');
+    if (!authEmail || !authEmail.includes('@')) {
+      return setAuthError('Please enter your email address first so we can send a password reset link.');
+    }
+    try {
+      await sendPasswordResetEmail(auth, authEmail.trim());
+      setAuthNotice(`Password reset link sent to ${authEmail.trim()}. Please check your inbox and spam folder.`);
     } catch (err) {
       console.error(err);
       setAuthError(err.message.replace('Firebase:', ''));
@@ -551,7 +575,7 @@ export default function Home() {
                     role="tab"
                     aria-selected={isLogin}
                     className={`auth-tab ${isLogin ? 'active' : ''}`}
-                    onClick={() => { setIsLogin(true); setAuthError(''); }}
+                    onClick={() => { setIsLogin(true); setAuthError(''); setAuthNotice(''); }}
                   >
                     Sign In
                   </button>
@@ -560,7 +584,7 @@ export default function Home() {
                     role="tab"
                     aria-selected={!isLogin}
                     className={`auth-tab ${!isLogin ? 'active' : ''}`}
-                    onClick={() => { setIsLogin(false); setAuthError(''); }}
+                    onClick={() => { setIsLogin(false); setAuthError(''); setAuthNotice(''); }}
                   >
                     Create Account
                   </button>
@@ -581,19 +605,58 @@ export default function Home() {
                   </div>
                 )}
 
+                {authNotice && (
+                  <div style={{
+                    color: 'var(--color-success)',
+                    background: 'rgba(43, 138, 62, 0.12)',
+                    border: '1px solid rgba(43, 138, 62, 0.35)',
+                    borderRadius: '10px',
+                    padding: '0.65rem 0.85rem',
+                    marginBottom: '1rem',
+                    fontSize: '0.84rem',
+                    textAlign: 'center'
+                  }}>
+                    {authNotice}
+                  </div>
+                )}
+
                 <form onSubmit={handleAuth}>
                   {!isLogin && (
-                    <div className="form-group">
-                      <label className="form-label">Full Name</label>
-                      <input type="text" required className="form-control" placeholder="e.g. Ayesha Khan" value={authName} onChange={e => setAuthName(e.target.value)} />
-                    </div>
+                    <>
+                      <div className="form-group">
+                        <label className="form-label">Full Name</label>
+                        <input type="text" required className="form-control" placeholder="e.g. Ayesha Khan" value={authName} onChange={e => setAuthName(e.target.value)} />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Phone Number (SMS Updates)</label>
+                        <input
+                          type="tel"
+                          className="form-control"
+                          placeholder="+1 (416) 555-0199"
+                          value={authPhone}
+                          onChange={e => setAuthPhone(e.target.value)}
+                          onBlur={e => setAuthPhone(formatPhoneNumber(e.target.value))}
+                        />
+                      </div>
+                    </>
                   )}
                   <div className="form-group">
                     <label className="form-label">Email Address</label>
                     <input type="email" required className="form-control" placeholder="guest@example.com" value={authEmail} onChange={e => setAuthEmail(e.target.value)} />
                   </div>
                   <div className="form-group">
-                    <label className="form-label">Password</label>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+                      <label className="form-label" style={{ marginBottom: 0 }}>Password</label>
+                      {isLogin && (
+                        <button
+                          type="button"
+                          onClick={handleForgotPassword}
+                          style={{ background: 'none', border: 'none', color: 'var(--color-primary)', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                        >
+                          Forgot Password?
+                        </button>
+                      )}
+                    </div>
                     <input type="password" required className="form-control" placeholder="••••••••" value={authPassword} onChange={e => setAuthPassword(e.target.value)} />
                   </div>
                   <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '0.5rem', borderRadius: '12px', padding: '0.9rem 1.25rem' }}>

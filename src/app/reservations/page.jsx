@@ -4,10 +4,20 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { db, auth } from '../../firebase';
 import { collection, query, where, onSnapshot, updateDoc, doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { onAuthStateChanged, signOut, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
+import {
+  onAuthStateChanged,
+  signOut,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  updatePassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential
+} from 'firebase/auth';
 import { triggerReservationNotifications } from '../../lib/notifications';
+import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { parseTorontoDateTimeMs } from '../../lib/timezone';
-import { Users, LogOut, Clock, CalendarDays, MapPin, ShieldCheck, ChevronRight, Sparkles } from 'lucide-react';
+import { Users, LogOut, Clock, CalendarDays, MapPin, ShieldCheck, ChevronRight, Sparkles, Settings, KeyRound, Phone, Mail, Check } from 'lucide-react';
 
 export default function ReservationsPage() {
   const router = useRouter();
@@ -19,14 +29,28 @@ export default function ReservationsPage() {
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState('');
+  const [authPhone, setAuthPhone] = useState('');
   const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
+
+  // Customer Account Settings states
+  const [profileName, setProfileName] = useState('');
+  const [profilePhone, setProfilePhone] = useState('');
+  const [profileMsg, setProfileMsg] = useState({ type: '', text: '' });
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordMsg, setPasswordMsg] = useState({ type: '', text: '' });
+  const [changingPassword, setChangingPassword] = useState(false);
 
   // Data states
   const [franchises, setFranchises] = useState([]);
   const [activeWaitlist, setActiveWaitlist] = useState(null);
   const [userReservations, setUserReservations] = useState([]);
   const [userHistory, setUserHistory] = useState([]);
-  const [showHistoryTab, setShowHistoryTab] = useState(false);
+  const [portalTab, setPortalTab] = useState('active'); // 'active' | 'history' | 'settings'
 
   useEffect(() => {
     const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
@@ -48,8 +72,23 @@ export default function ReservationsPage() {
       setActiveWaitlist(null);
       setUserReservations([]);
       setUserHistory([]);
+      setProfileName('');
+      setProfilePhone('');
       return;
     }
+
+    getDoc(doc(db, 'users', user.uid))
+      .then((userSnap) => {
+        if (userSnap.exists()) {
+          const data = userSnap.data();
+          setProfileName(data.name || user.displayName || user.email?.split('@')[0] || '');
+          setProfilePhone(data.phone || '');
+        } else {
+          setProfileName(user.displayName || user.email?.split('@')[0] || '');
+          setProfilePhone('');
+        }
+      })
+      .catch((err) => console.warn('Could not load customer profile:', err));
 
     const q1 = query(collection(db, 'waitlist'), where('email', '==', user.email));
     const unsub1 = onSnapshot(q1, (snap) => {
@@ -127,15 +166,18 @@ export default function ReservationsPage() {
   const handleAuth = async (e) => {
     e.preventDefault();
     setAuthError('');
+    setAuthNotice('');
     try {
       if (isLogin) {
         await signInWithEmailAndPassword(auth, authEmail, authPassword);
       } else {
+        const cleanPhone = authPhone ? formatPhoneNumber(authPhone) : '';
         const userCred = await createUserWithEmailAndPassword(auth, authEmail, authPassword);
         if (userCred.user) {
           await setDoc(doc(db, 'users', userCred.user.uid), {
             name: authName || authEmail.split('@')[0],
             email: authEmail,
+            phone: cleanPhone,
             createdAt: serverTimestamp()
           });
         }
@@ -143,6 +185,83 @@ export default function ReservationsPage() {
     } catch (err) {
       console.error(err);
       setAuthError(err.message.replace('Firebase:', ''));
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    setAuthError('');
+    setAuthNotice('');
+    if (!authEmail || !authEmail.includes('@')) {
+      return setAuthError('Please enter your email address first so we can send a password reset link.');
+    }
+    try {
+      await sendPasswordResetEmail(auth, authEmail.trim());
+      setAuthNotice(`Password reset email sent to ${authEmail.trim()}. Please check your inbox.`);
+    } catch (err) {
+      console.error(err);
+      setAuthError(err.message.replace('Firebase:', ''));
+    }
+  };
+
+  const handleSaveCustomerProfile = async (e) => {
+    e.preventDefault();
+    if (!user) return;
+    setProfileMsg({ type: '', text: '' });
+    setSavingProfile(true);
+    try {
+      const formattedPhone = profilePhone ? formatPhoneNumber(profilePhone) : '';
+      await setDoc(doc(db, 'users', user.uid), {
+        name: profileName.trim() || user.email?.split('@')[0] || '',
+        email: user.email || '',
+        phone: formattedPhone,
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+      setProfilePhone(formattedPhone);
+      setProfileMsg({ type: 'success', text: 'Profile and phone number updated successfully.' });
+    } catch (err) {
+      console.error(err);
+      setProfileMsg({ type: 'error', text: err.message || 'Failed to update profile.' });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleChangeCustomerPassword = async (e) => {
+    e.preventDefault();
+    if (!user || !user.email) return;
+    setPasswordMsg({ type: '', text: '' });
+    if (newPassword.length < 6) {
+      return setPasswordMsg({ type: 'error', text: 'New password must be at least 6 characters.' });
+    }
+    if (newPassword !== confirmPassword) {
+      return setPasswordMsg({ type: 'error', text: 'New password and confirmation do not match.' });
+    }
+    setChangingPassword(true);
+    try {
+      const credential = EmailAuthProvider.credential(user.email, currentPassword);
+      await reauthenticateWithCredential(auth.currentUser, credential);
+      await updatePassword(auth.currentUser, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordMsg({ type: 'success', text: 'Password updated successfully.' });
+    } catch (err) {
+      console.error(err);
+      setPasswordMsg({ type: 'error', text: err.message.replace('Firebase:', '').trim() });
+    } finally {
+      setChangingPassword(false);
+    }
+  };
+
+  const handleSendSelfResetEmail = async () => {
+    if (!user?.email) return;
+    setPasswordMsg({ type: '', text: '' });
+    try {
+      await sendPasswordResetEmail(auth, user.email);
+      setPasswordMsg({ type: 'success', text: `Password reset email sent to ${user.email}.` });
+    } catch (err) {
+      console.error(err);
+      setPasswordMsg({ type: 'error', text: err.message.replace('Firebase:', '').trim() });
     }
   };
 
@@ -234,7 +353,7 @@ export default function ReservationsPage() {
                     role="tab"
                     aria-selected={isLogin}
                     className={`auth-tab ${isLogin ? 'active' : ''}`}
-                    onClick={() => { setIsLogin(true); setAuthError(''); }}
+                    onClick={() => { setIsLogin(true); setAuthError(''); setAuthNotice(''); }}
                   >
                     Sign In
                   </button>
@@ -243,7 +362,7 @@ export default function ReservationsPage() {
                     role="tab"
                     aria-selected={!isLogin}
                     className={`auth-tab ${!isLogin ? 'active' : ''}`}
-                    onClick={() => { setIsLogin(false); setAuthError(''); }}
+                    onClick={() => { setIsLogin(false); setAuthError(''); setAuthNotice(''); }}
                   >
                     Create Account
                   </button>
@@ -264,19 +383,58 @@ export default function ReservationsPage() {
                   </div>
                 )}
 
+                {authNotice && (
+                  <div style={{
+                    color: 'var(--color-success)',
+                    background: 'rgba(43, 138, 62, 0.12)',
+                    border: '1px solid rgba(43, 138, 62, 0.35)',
+                    borderRadius: '10px',
+                    padding: '0.65rem 0.85rem',
+                    marginBottom: '1rem',
+                    fontSize: '0.84rem',
+                    textAlign: 'center'
+                  }}>
+                    {authNotice}
+                  </div>
+                )}
+
                 <form onSubmit={handleAuth}>
                   {!isLogin && (
-                    <div className="form-group">
-                      <label className="form-label">Full Name</label>
-                      <input type="text" required className="form-control" placeholder="e.g. Ayesha Khan" value={authName} onChange={e => setAuthName(e.target.value)} />
-                    </div>
+                    <>
+                      <div className="form-group">
+                        <label className="form-label">Full Name</label>
+                        <input type="text" required className="form-control" placeholder="e.g. Ayesha Khan" value={authName} onChange={e => setAuthName(e.target.value)} />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Phone Number (SMS Updates)</label>
+                        <input
+                          type="tel"
+                          className="form-control"
+                          placeholder="+1 (416) 555-0199"
+                          value={authPhone}
+                          onChange={e => setAuthPhone(e.target.value)}
+                          onBlur={e => setAuthPhone(formatPhoneNumber(e.target.value))}
+                        />
+                      </div>
+                    </>
                   )}
                   <div className="form-group">
                     <label className="form-label">Email Address</label>
                     <input type="email" required className="form-control" placeholder="guest@example.com" value={authEmail} onChange={e => setAuthEmail(e.target.value)} />
                   </div>
                   <div className="form-group">
-                    <label className="form-label">Password</label>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+                      <label className="form-label" style={{ marginBottom: 0 }}>Password</label>
+                      {isLogin && (
+                        <button
+                          type="button"
+                          onClick={handleForgotPassword}
+                          style={{ background: 'none', border: 'none', color: 'var(--color-primary)', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                        >
+                          Forgot Password?
+                        </button>
+                      )}
+                    </div>
                     <input type="password" required className="form-control" placeholder="••••••••" value={authPassword} onChange={e => setAuthPassword(e.target.value)} />
                   </div>
                   <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '0.5rem', borderRadius: '12px', padding: '0.9rem 1.25rem' }}>
@@ -361,61 +519,77 @@ export default function ReservationsPage() {
 
             <div className="concierge-bezel">
               <div className="concierge-card">
-                {noBookings ? (
-                  <div style={{ textAlign: 'center', padding: '1.5rem 0.5rem' }}>
-                    <div style={{
-                      width: '56px',
-                      height: '56px',
-                      borderRadius: '16px',
-                      background: 'rgba(255, 65, 6, 0.12)',
-                      border: '1px solid rgba(255, 65, 6, 0.28)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      marginBottom: '1rem'
-                    }}>
-                      <CalendarDays size={26} color="var(--color-primary)" />
-                    </div>
-                    <h3 className="reserve-step-heading">No Bookings Yet</h3>
-                    <p className="reserve-step-caption" style={{ maxWidth: '360px', margin: '0.35rem auto 1.5rem' }}>
-                      You have no active reservation requests, waitlist spots, or past visits logged under this account.
-                    </p>
-                    <Link href="/" className="btn btn-primary" style={{ display: 'inline-flex', width: '100%', textDecoration: 'none', borderRadius: '12px' }}>
-                      <span>Book a Table Now</span>
-                      <ChevronRight size={17} />
-                    </Link>
-                  </div>
-                ) : (
-                  <div>
-                    <div style={{ marginBottom: '1.1rem' }}>
-                      <h3 className="reserve-step-heading">My Reservations</h3>
+                <div>
+                  <div style={{ marginBottom: '1.1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                    <div>
+                      <h3 className="reserve-step-heading" style={{ marginBottom: '0.2rem' }}>
+                        {portalTab === 'settings' ? 'Account Settings' : 'My Reservations'}
+                      </h3>
                       <p className="reserve-step-caption" style={{ marginBottom: 0 }}>
-                        Manage active seating requests or review past visits.
+                        {portalTab === 'settings'
+                          ? `Manage phone number and password for ${user.email}`
+                          : 'Manage active seating requests or review past visits.'}
                       </p>
                     </div>
+                  </div>
 
-                    <div className="auth-tabs" role="tablist">
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={!showHistoryTab}
-                        className={`auth-tab ${!showHistoryTab ? 'active' : ''}`}
-                        onClick={() => setShowHistoryTab(false)}
-                      >
-                        Active ({userReservations.length})
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={showHistoryTab}
-                        className={`auth-tab ${showHistoryTab ? 'active' : ''}`}
-                        onClick={() => setShowHistoryTab(true)}
-                      >
-                        History ({userHistory.length})
-                      </button>
-                    </div>
+                  <div className="auth-tabs" role="tablist">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={portalTab === 'active'}
+                      className={`auth-tab ${portalTab === 'active' ? 'active' : ''}`}
+                      onClick={() => setPortalTab('active')}
+                    >
+                      Active ({userReservations.length})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={portalTab === 'history'}
+                      className={`auth-tab ${portalTab === 'history' ? 'active' : ''}`}
+                      onClick={() => setPortalTab('history')}
+                    >
+                      History ({userHistory.length})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={portalTab === 'settings'}
+                      className={`auth-tab ${portalTab === 'settings' ? 'active' : ''}`}
+                      onClick={() => setPortalTab('settings')}
+                      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.35rem' }}
+                    >
+                      <Settings size={14} /> Settings
+                    </button>
+                  </div>
 
-                    {!showHistoryTab ? (
+                  {portalTab === 'active' && (
+                    noBookings ? (
+                      <div style={{ textAlign: 'center', padding: '1.5rem 0.5rem' }}>
+                        <div style={{
+                          width: '56px',
+                          height: '56px',
+                          borderRadius: '16px',
+                          background: 'rgba(255, 65, 6, 0.12)',
+                          border: '1px solid rgba(255, 65, 6, 0.28)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          marginBottom: '1rem'
+                        }}>
+                          <CalendarDays size={26} color="var(--color-primary)" />
+                        </div>
+                        <h3 className="reserve-step-heading">No Bookings Yet</h3>
+                        <p className="reserve-step-caption" style={{ maxWidth: '360px', margin: '0.35rem auto 1.5rem' }}>
+                          You have no active reservation requests, waitlist spots, or past visits logged under this account.
+                        </p>
+                        <Link href="/" className="btn btn-primary" style={{ display: 'inline-flex', width: '100%', textDecoration: 'none', borderRadius: '12px' }}>
+                          <span>Book a Table Now</span>
+                          <ChevronRight size={17} />
+                        </Link>
+                      </div>
+                    ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                         {userReservations.map(r => (
                           <div
@@ -483,53 +657,204 @@ export default function ReservationsPage() {
                           </div>
                         )}
                       </div>
-                    ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', maxHeight: '390px', overflowY: 'auto', paddingRight: '0.2rem' }}>
-                        {userHistory.map(r => (
-                          <div
-                            key={r.id}
-                            className="reservation-item-card"
-                            style={{
-                              borderLeftColor: r.type === 'ramadan' ? '#f59e0b' : r.status === 'seated' ? 'var(--color-success)' : 'var(--color-text-muted)'
-                            }}
-                          >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.45rem' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                                <strong style={{ fontFamily: 'monospace', fontSize: '0.92rem' }}>{r.bookingRef}</strong>
-                                {r.type === 'ramadan' && (
-                                  <span className="badge" style={{ background: 'rgba(245, 158, 11, 0.16)', color: '#f59e0b', fontWeight: 700 }}>
-                                    🌙 RAMADAN BUFFET
-                                  </span>
-                                )}
-                              </div>
-                              <span className={`badge ${r.status === 'seated' ? 'badge-success' : r.status === 'cancelled' || r.status === 'declined' ? 'badge-error' : 'badge-warning'}`}>
-                                {r.status.toUpperCase()}
-                              </span>
-                            </div>
+                    )
+                  )}
 
-                            <div style={{ fontSize: '0.88rem', lineHeight: 1.5 }}>
-                              <div>{r.date} at {formatTime12h(r.time)} • {r.partySize} Guests</div>
+                  {portalTab === 'history' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', maxHeight: '390px', overflowY: 'auto', paddingRight: '0.2rem' }}>
+                      {userHistory.map(r => (
+                        <div
+                          key={r.id}
+                          className="reservation-item-card"
+                          style={{
+                            borderLeftColor: r.type === 'ramadan' ? '#f59e0b' : r.status === 'seated' ? 'var(--color-success)' : 'var(--color-text-muted)'
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.45rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                              <strong style={{ fontFamily: 'monospace', fontSize: '0.92rem' }}>{r.bookingRef}</strong>
                               {r.type === 'ramadan' && (
-                                <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
-                                  ({r.adultsCount || 0} Adults, {r.kidsCount || 0} Kids, {r.infantsCount || 0} Infants) — Total ${(r.totalAmount || 0).toFixed(2)}
-                                </div>
+                                <span className="badge" style={{ background: 'rgba(245, 158, 11, 0.16)', color: '#f59e0b', fontWeight: 700 }}>
+                                  🌙 RAMADAN BUFFET
+                                </span>
                               )}
-                              <div style={{ color: 'var(--color-primary)', fontWeight: 600, marginTop: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.84rem' }}>
-                                <MapPin size={13} />
-                                <span>{franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</span>
+                            </div>
+                            <span className={`badge ${r.status === 'seated' ? 'badge-success' : r.status === 'cancelled' || r.status === 'declined' ? 'badge-error' : 'badge-warning'}`}>
+                              {r.status.toUpperCase()}
+                            </span>
+                          </div>
+
+                          <div style={{ fontSize: '0.88rem', lineHeight: 1.5 }}>
+                            <div>{r.date} at {formatTime12h(r.time)} • {r.partySize} Guests</div>
+                            {r.type === 'ramadan' && (
+                              <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
+                                ({r.adultsCount || 0} Adults, {r.kidsCount || 0} Kids, {r.infantsCount || 0} Infants) — Total ${(r.totalAmount || 0).toFixed(2)}
                               </div>
+                            )}
+                            <div style={{ color: 'var(--color-primary)', fontWeight: 600, marginTop: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.84rem' }}>
+                              <MapPin size={13} />
+                              <span>{franchises.find(f => f.id === r.franchiseId)?.name || (r.franchiseId === 'hq' ? 'All Branches' : 'HQ')}</span>
                             </div>
                           </div>
-                        ))}
-                        {userHistory.length === 0 && (
-                          <div style={{ textAlign: 'center', padding: '1.75rem', color: 'var(--color-text-muted)', fontSize: '0.9rem' }}>
-                            No past history.
+                        </div>
+                      ))}
+                      {userHistory.length === 0 && (
+                        <div style={{ textAlign: 'center', padding: '1.75rem', color: 'var(--color-text-muted)', fontSize: '0.9rem' }}>
+                          No past history.
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {portalTab === 'settings' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+                      {/* Profile & Phone Number Section */}
+                      <form
+                        onSubmit={handleSaveCustomerProfile}
+                        style={{
+                          padding: '1.15rem',
+                          borderRadius: '12px',
+                          background: 'var(--subtle-bg)',
+                          border: '1px solid var(--color-border)'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.85rem' }}>
+                          <Phone size={16} color="var(--color-primary)" />
+                          <strong style={{ fontSize: '0.98rem' }}>Profile &amp; Contact Phone</strong>
+                        </div>
+
+                        {profileMsg.text && (
+                          <div style={{
+                            color: profileMsg.type === 'success' ? 'var(--color-success)' : 'var(--color-error)',
+                            background: profileMsg.type === 'success' ? 'rgba(43, 138, 62, 0.12)' : 'rgba(239, 68, 68, 0.1)',
+                            border: `1px solid ${profileMsg.type === 'success' ? 'rgba(43, 138, 62, 0.35)' : 'rgba(239, 68, 68, 0.3)'}`,
+                            borderRadius: '8px',
+                            padding: '0.55rem 0.75rem',
+                            marginBottom: '0.85rem',
+                            fontSize: '0.82rem'
+                          }}>
+                            {profileMsg.text}
                           </div>
                         )}
-                      </div>
-                    )}
-                  </div>
-                )}
+
+                        <div className="form-group">
+                          <label className="form-label">Account Email</label>
+                          <input type="email" className="form-control" value={user.email || ''} disabled style={{ opacity: 0.7, cursor: 'not-allowed' }} />
+                        </div>
+
+                        <div className="form-group">
+                          <label className="form-label">Full Name</label>
+                          <input
+                            type="text"
+                            required
+                            className="form-control"
+                            value={profileName}
+                            onChange={e => setProfileName(e.target.value)}
+                            placeholder="Your full name"
+                          />
+                        </div>
+
+                        <div className="form-group">
+                          <label className="form-label">Phone Number</label>
+                          <input
+                            type="tel"
+                            className="form-control"
+                            value={profilePhone}
+                            onChange={e => setProfilePhone(e.target.value)}
+                            onBlur={e => setProfilePhone(formatPhoneNumber(e.target.value))}
+                            placeholder="+1 (416) 555-0199"
+                          />
+                        </div>
+
+                        <button type="submit" disabled={savingProfile} className="btn btn-primary" style={{ width: '100%', borderRadius: '10px' }}>
+                          <Check size={16} /> {savingProfile ? 'Saving...' : 'Save Contact Details'}
+                        </button>
+                      </form>
+
+                      {/* Password Change & Email Reset Section */}
+                      <form
+                        onSubmit={handleChangeCustomerPassword}
+                        style={{
+                          padding: '1.15rem',
+                          borderRadius: '12px',
+                          background: 'var(--subtle-bg)',
+                          border: '1px solid var(--color-border)'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.85rem' }}>
+                          <KeyRound size={16} color="var(--color-primary)" />
+                          <strong style={{ fontSize: '0.98rem' }}>Change Password</strong>
+                        </div>
+
+                        {passwordMsg.text && (
+                          <div style={{
+                            color: passwordMsg.type === 'success' ? 'var(--color-success)' : 'var(--color-error)',
+                            background: passwordMsg.type === 'success' ? 'rgba(43, 138, 62, 0.12)' : 'rgba(239, 68, 68, 0.1)',
+                            border: `1px solid ${passwordMsg.type === 'success' ? 'rgba(43, 138, 62, 0.35)' : 'rgba(239, 68, 68, 0.3)'}`,
+                            borderRadius: '8px',
+                            padding: '0.55rem 0.75rem',
+                            marginBottom: '0.85rem',
+                            fontSize: '0.82rem'
+                          }}>
+                            {passwordMsg.text}
+                          </div>
+                        )}
+
+                        <div className="form-group">
+                          <label className="form-label">Current Password</label>
+                          <input
+                            type="password"
+                            required
+                            className="form-control"
+                            value={currentPassword}
+                            onChange={e => setCurrentPassword(e.target.value)}
+                            placeholder="••••••••"
+                          />
+                        </div>
+
+                        <div className="form-group">
+                          <label className="form-label">New Password</label>
+                          <input
+                            type="password"
+                            required
+                            minLength={6}
+                            className="form-control"
+                            value={newPassword}
+                            onChange={e => setNewPassword(e.target.value)}
+                            placeholder="Minimum 6 characters"
+                          />
+                        </div>
+
+                        <div className="form-group">
+                          <label className="form-label">Confirm New Password</label>
+                          <input
+                            type="password"
+                            required
+                            minLength={6}
+                            className="form-control"
+                            value={confirmPassword}
+                            onChange={e => setConfirmPassword(e.target.value)}
+                            placeholder="Re-enter new password"
+                          />
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                          <button type="submit" disabled={changingPassword} className="btn btn-primary" style={{ width: '100%', borderRadius: '10px' }}>
+                            {changingPassword ? 'Updating Password...' : 'Update Password'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleSendSelfResetEmail}
+                            className="btn btn-outline"
+                            style={{ width: '100%', borderRadius: '10px', fontSize: '0.85rem' }}
+                          >
+                            <Mail size={15} /> Send Password Reset Email Instead
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
