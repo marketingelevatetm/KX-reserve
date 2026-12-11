@@ -4483,6 +4483,7 @@ function RamadanTab({ userFranchiseId, userFranchiseIds, userRole, isSuperAdmin 
 
   const [savingConfig, setSavingConfig] = useState(false);
   const [newBracket, setNewBracket] = useState({ name: '', minAge: 0, maxAge: 18, weekdayPrice: 10, weekendPrice: 12 });
+  const [dragRamadanIdx, setDragRamadanIdx] = useState(null);
   const [customWeekendDate, setCustomWeekendDate] = useState('');
 
   useEffect(() => {
@@ -4563,14 +4564,25 @@ function RamadanTab({ userFranchiseId, userFranchiseIds, userRole, isSuperAdmin 
     if (!targetConfigDocId) return alert('Select a franchise first.');
     setSavingConfig(true);
     try {
+      const normalizedBrackets = (ramadanConfig.ageBrackets || []).map((b, i) => ({
+        ...b,
+        id: b.id || (`rb_${Date.now()}_${i}`),
+        name: String(b.name || '').trim() || `Group ${i + 1}`,
+        minAge: Number(b.minAge) || 0,
+        maxAge: Number(b.maxAge) || 0,
+        weekdayPrice: Number(b.weekdayPrice) || 0,
+        weekendPrice: Number(b.weekendPrice ?? b.weekdayPrice) || 0
+      }));
       const payload = {
         ...ramadanConfig,
+        ageBrackets: normalizedBrackets,
         updatedAt: serverTimestamp()
       };
       if (targetConfigDocId === 'global') {
         delete payload.useGlobal;
       }
       await setDoc(doc(db, 'ramadanConfig', targetConfigDocId), payload, { merge: true });
+      setRamadanConfig(prev => ({ ...prev, ageBrackets: normalizedBrackets }));
       alert(
         targetConfigDocId === 'global'
           ? 'Global Ramadan Buffet configuration saved!'
@@ -4582,6 +4594,30 @@ function RamadanTab({ userFranchiseId, userFranchiseIds, userRole, isSuperAdmin 
     } finally {
       setSavingConfig(false);
     }
+  };
+
+  const handleUpdateAgeBracket = (index, key, val) => {
+    setRamadanConfig(prev => {
+      const list = [...(prev.ageBrackets || [])];
+      if (!list[index]) return prev;
+      list[index] = {
+        ...list[index],
+        [key]: key === 'name' ? val : (val === '' ? '' : Number(val))
+      };
+      return { ...prev, ageBrackets: list };
+    });
+  };
+
+  const moveRamadanBracket = (fromIndex, toIndex) => {
+    setRamadanConfig(prev => {
+      const list = [...(prev.ageBrackets || [])];
+      if (fromIndex === toIndex || toIndex < 0 || toIndex >= list.length || fromIndex < 0 || fromIndex >= list.length) {
+        return prev;
+      }
+      const [moved] = list.splice(fromIndex, 1);
+      list.splice(toIndex, 0, moved);
+      return { ...prev, ageBrackets: list };
+    });
   };
 
   const handleAddAgeBracket = () => {
@@ -5081,44 +5117,153 @@ function RamadanTab({ userFranchiseId, userFranchiseIds, userRole, isSuperAdmin 
 
           {/* DYNAMIC AGE BRACKETS MANAGER (USER REQUESTED FEATURE) */}
           <div style={{ background: 'var(--glass-bg)', padding: '1.75rem', borderRadius: 'var(--radius-xl)', border: '1px solid var(--glass-border)', boxShadow: 'var(--shadow-md)' }}>
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--color-primary)', marginBottom: '0.5rem' }}>
-              👶 Dynamic Age Brackets & Pricing
-            </h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.5rem' }}>
+              <h3 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--color-primary)', margin: 0 }}>
+                👶 Dynamic Age Brackets & Pricing
+              </h3>
+              {(ramadanConfig.ageBrackets || []).length > 1 && (
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  style={{ fontSize: '0.82rem' }}
+                  onClick={() =>
+                    setRamadanConfig(prev => ({
+                      ...prev,
+                      ageBrackets: [...(prev.ageBrackets || [])].sort((a, b) => (Number(b.minAge) || 0) - (Number(a.minAge) || 0))
+                    }))
+                  }
+                >
+                  <ArrowUpDown size={14} /> Sort Older → Younger
+                </button>
+              )}
+            </div>
             <p style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
-              Configure custom age ranges and pricing. In the frontend, brackets are displayed as: <strong>NAME: Age X to Y</strong>.
+              Edit bracket names, age ranges, weekday/weekend rates, and drag or use arrows to change the order shown on the Ramadan booking page (displayed as <strong>NAME: Age X to Y</strong>). Click <strong>Save</strong> below when finished.
             </p>
 
-            {/* List of existing Age Brackets */}
+            {/* Editable & Reorderable List of existing Age Brackets */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.5rem' }}>
               {(ramadanConfig.ageBrackets || []).map((b, idx) => (
-                <div key={b.id || idx} style={{ background: 'var(--color-surface)', padding: '1.25rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--color-border)', display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr 1fr auto', gap: '1rem', alignItems: 'center' }}>
+                <div
+                  key={b.id || idx}
+                  draggable
+                  onDragStart={() => setDragRamadanIdx(idx)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => {
+                    if (dragRamadanIdx !== null && dragRamadanIdx !== idx) {
+                      moveRamadanBracket(dragRamadanIdx, idx);
+                    }
+                    setDragRamadanIdx(null);
+                  }}
+                  onDragEnd={() => setDragRamadanIdx(null)}
+                  style={{
+                    background: 'var(--color-surface)',
+                    padding: '1.15rem',
+                    borderRadius: 'var(--radius-lg)',
+                    border: dragRamadanIdx === idx ? '1.5px dashed #f59e0b' : '1px solid var(--color-border)',
+                    opacity: dragRamadanIdx === idx ? 0.65 : 1,
+                    display: 'grid',
+                    gridTemplateColumns: 'auto repeat(auto-fit, minmax(115px, 1fr))',
+                    gap: '0.85rem',
+                    alignItems: 'end'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', alignSelf: 'center', paddingTop: '0.35rem' }}>
+                    <span title="Drag to reorder" style={{ cursor: 'grab', color: 'var(--color-text-muted)', display: 'inline-flex', alignItems: 'center' }}>
+                      <GripVertical size={16} />
+                    </span>
+                    <span className="badge badge-warning" style={{ fontSize: '0.72rem' }}>#{idx + 1}</span>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      disabled={idx === 0}
+                      onClick={() => moveRamadanBracket(idx, idx - 1)}
+                      title="Move up"
+                      aria-label={`Move ${b.name} up`}
+                      style={{ padding: '0.28rem 0.4rem', opacity: idx === 0 ? 0.35 : 1 }}
+                    >
+                      <ArrowUp size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      disabled={idx === (ramadanConfig.ageBrackets || []).length - 1}
+                      onClick={() => moveRamadanBracket(idx, idx + 1)}
+                      title="Move down"
+                      aria-label={`Move ${b.name} down`}
+                      style={{ padding: '0.28rem 0.4rem', opacity: idx === (ramadanConfig.ageBrackets || []).length - 1 ? 0.35 : 1 }}
+                    >
+                      <ArrowDown size={13} />
+                    </button>
+                  </div>
+
                   <div>
-                    {/* DISPLAY FORMAT REQUESTED: NAME: Age min to max */}
-                    <strong style={{ fontSize: '1.05rem', color: 'var(--color-text)' }}>
-                      {b.name.toUpperCase()}: <span style={{ color: 'var(--color-primary)' }}>Age {b.minAge} to {b.maxAge}</span>
-                    </strong>
+                    <label className="form-label" style={{ fontSize: '0.78rem' }}>Bracket Name</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={b.name}
+                      onChange={e => handleUpdateAgeBracket(idx, 'name', e.target.value)}
+                    />
                   </div>
                   <div>
-                    <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', display: 'block' }}>Weekday Rate</span>
-                    <strong style={{ color: 'var(--color-text)' }}>${(b.weekdayPrice || 0).toFixed(2)}</strong>
+                    <label className="form-label" style={{ fontSize: '0.78rem' }}>From Age</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="form-control"
+                      value={b.minAge}
+                      onChange={e => handleUpdateAgeBracket(idx, 'minAge', e.target.value)}
+                    />
                   </div>
                   <div>
-                    <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', display: 'block' }}>Weekend Rate</span>
-                    <strong style={{ color: '#f59e0b' }}>${(b.weekendPrice ?? b.weekdayPrice ?? 0).toFixed(2)}</strong>
+                    <label className="form-label" style={{ fontSize: '0.78rem' }}>To Age</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="form-control"
+                      value={b.maxAge}
+                      onChange={e => handleUpdateAgeBracket(idx, 'maxAge', e.target.value)}
+                    />
                   </div>
                   <div>
-                    <button type="button" className="action-btn action-cancel" onClick={() => handleRemoveAgeBracket(b.id)}>
+                    <label className="form-label" style={{ fontSize: '0.78rem' }}>Weekday Rate ($)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      className="form-control"
+                      value={b.weekdayPrice}
+                      onChange={e => handleUpdateAgeBracket(idx, 'weekdayPrice', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label" style={{ fontSize: '0.78rem' }}>Weekend Rate ($)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      className="form-control"
+                      value={b.weekendPrice ?? b.weekdayPrice ?? 0}
+                      onChange={e => handleUpdateAgeBracket(idx, 'weekendPrice', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <button type="button" className="btn btn-outline" style={{ width: '100%', borderColor: 'var(--color-error)', color: 'var(--color-error)' }} onClick={() => handleRemoveAgeBracket(b.id)}>
                       Remove
                     </button>
                   </div>
                 </div>
               ))}
+              {(ramadanConfig.ageBrackets || []).length === 0 && (
+                <p style={{ color: 'var(--color-text-muted)' }}>No Ramadan age brackets configured yet. Add one below.</p>
+              )}
             </div>
 
             {/* Add New Age Bracket Form */}
             <div style={{ background: 'var(--color-surface-hover)', padding: '1.25rem', borderRadius: 'var(--radius-lg)', border: '1px dashed var(--color-border)' }}>
               <h4 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '1rem', color: 'var(--color-text)' }}>Add New Age Bracket</h4>
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr auto', gap: '0.85rem', alignItems: 'flex-end' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.85rem', alignItems: 'flex-end' }}>
                 <div>
                   <label className="form-label" style={{ fontSize: '0.8rem' }}>Bracket Name</label>
                   <input type="text" className="form-control" placeholder="e.g. Seniors / Teens" value={newBracket.name} onChange={e => setNewBracket({ ...newBracket, name: e.target.value })} />
@@ -5133,14 +5278,14 @@ function RamadanTab({ userFranchiseId, userFranchiseIds, userRole, isSuperAdmin 
                 </div>
                 <div>
                   <label className="form-label" style={{ fontSize: '0.8rem' }}>Weekday ($)</label>
-                  <input type="number" min="0" className="form-control" value={newBracket.weekdayPrice} onChange={e => setNewBracket({ ...newBracket, weekdayPrice: e.target.value })} />
+                  <input type="number" min="0" step="0.01" className="form-control" value={newBracket.weekdayPrice} onChange={e => setNewBracket({ ...newBracket, weekdayPrice: e.target.value })} />
                 </div>
                 <div>
                   <label className="form-label" style={{ fontSize: '0.8rem' }}>Weekend ($)</label>
-                  <input type="number" min="0" className="form-control" value={newBracket.weekendPrice} onChange={e => setNewBracket({ ...newBracket, weekendPrice: e.target.value })} />
+                  <input type="number" min="0" step="0.01" className="form-control" value={newBracket.weekendPrice} onChange={e => setNewBracket({ ...newBracket, weekendPrice: e.target.value })} />
                 </div>
                 <div>
-                  <button type="button" className="btn btn-outline" style={{ borderColor: 'var(--color-primary)', color: 'var(--color-primary)' }} onClick={handleAddAgeBracket}>
+                  <button type="button" className="btn btn-outline" style={{ width: '100%', borderColor: 'var(--color-primary)', color: 'var(--color-primary)' }} onClick={handleAddAgeBracket}>
                     + Add
                   </button>
                 </div>

@@ -587,3 +587,13 @@ test('Table Capacity Warning: Single & Combined Table Seat Math Without Blocking
   assert.ok(rwSrc.includes('disabled={processingId === assignModal.res.id}'), 'Capacity warning must NOT disable the assign button');
   assert.ok(adminSrc.includes('evaluateTableCapacity'), 'Ramadan table assignment modals must also evaluate table seat capacity');
 });
+
+test('Ramadan Age Brackets & Pricing: Inline Edit & Reorder Support', () => {
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+
+  assert.ok(adminSrc.includes('handleUpdateAgeBracket'), 'RamadanTab must expose handleUpdateAgeBracket for editing bracket pricing/age ranges');
+  assert.ok(adminSrc.includes('moveRamadanBracket'), 'RamadanTab must expose moveRamadanBracket to reorder age brackets');
+  assert.ok(adminSrc.includes("handleUpdateAgeBracket(idx, 'weekdayPrice'"), 'Weekday rate must be inline editable on existing Ramadan brackets');
+  assert.ok(adminSrc.includes("handleUpdateAgeBracket(idx, 'weekendPrice'"), 'Weekend rate must be inline editable on existing Ramadan brackets');
+  assert.ok(adminSrc.includes('setDragRamadanIdx'), 'Ramadan brackets must support drag-and-drop reordering in addition to arrow buttons');
+});
