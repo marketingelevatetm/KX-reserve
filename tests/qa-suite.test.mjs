@@ -447,9 +447,9 @@ test('Walk-in Ready-to-be-Seated Notice (5m Hold) & Branch-Only Order Placed Tog
   const kioskSrc = fs.readFileSync(new URL('../src/app/kiosk/page.jsx', import.meta.url), 'utf8');
   const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
 
-  assert.match(notifSrc, /ready to be seated/i);
+  assert.match(notifSrc, /ready to be seated|is now ready/i);
   assert.match(notifSrc, /5 min|5 minutes/i);
-  assert.match(notifSrc, /next guest in line/i);
+  assert.match(notifSrc, /avoid losing your table/i);
   assert.ok(notifSrc.includes('Position ${position}') && !notifSrc.includes('Pos: #${position}'), 'Waitlist notifications must spell out Position without Pos: #');
   assert.ok(notifSrc.includes('KarachiXpress (${branchName})'), 'All waitlist SMS templates must mention the branch name');
   assert.ok(kioskSrc.includes('READY TO BE SEATED'));
@@ -537,6 +537,8 @@ test('Admin Password Management & Franchise Admin Branch Staff Creation', () => 
   assert.ok(adminSrc.includes("user.role === 'super_admin' || user.role === 'franchise_owner'"), 'Franchise Admin must have access to manage their branch staff');
   assert.ok(adminSrc.includes("const effectiveRole = isSuperAdmin ? newStaff.role : 'staff';"), 'Franchise Admin staff creation must lock role to staff');
   assert.ok(adminSrc.includes('Auto-assigned to:'), 'Franchise Admin must see auto-assigned branch instead of branch selector');
+  assert.ok(adminSrc.includes("const isGlobal = isSuperAdmin && effectiveRole === 'super_admin';"), 'Global access must be restricted to Super Admin only (not Franchise Admin or Staff)');
+  assert.ok(adminSrc.includes("if (effectiveRole === 'staff' && cleanBranchIds.length > 1)"), 'Staff accounts must be restricted to 1 branch only');
 });
 
 test('Customer Queue Pass All Brackets Lineup & Admin/Franchise Demo Link', () => {

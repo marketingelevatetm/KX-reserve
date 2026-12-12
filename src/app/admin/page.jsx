@@ -1738,6 +1738,10 @@ function FranchisesTab({ currentUser }) {
 
   const toggleStaffBranch = (branchId) => {
     setNewStaff(prev => {
+      if (prev.role === 'staff') {
+        // Branch staff can only ever have 1 branch assigned
+        return { ...prev, franchiseIds: [branchId], globalAccess: false };
+      }
       const exists = prev.franchiseIds.includes(branchId);
       const next = exists ? prev.franchiseIds.filter(id => id !== branchId) : [...prev.franchiseIds, branchId];
       return { ...prev, franchiseIds: next, globalAccess: false };
@@ -1802,15 +1806,20 @@ function FranchisesTab({ currentUser }) {
   const handleSaveStaff = async (e) => {
     e.preventDefault();
     const effectiveRole = isSuperAdmin ? newStaff.role : 'staff';
-    const isGlobal = isSuperAdmin && (effectiveRole === 'super_admin' || newStaff.globalAccess);
-    const cleanBranchIds = isSuperAdmin
+    const isGlobal = isSuperAdmin && effectiveRole === 'super_admin';
+    let cleanBranchIds = isSuperAdmin
       ? (isGlobal ? ['all'] : (newStaff.franchiseIds || []).filter(id => id && id !== 'all'))
       : ownerAccess.allowedBranchIds.filter(id => id && id !== 'all');
+
+    // Enforce single-branch-only restriction for Branch Staff
+    if (effectiveRole === 'staff' && cleanBranchIds.length > 1) {
+      cleanBranchIds = cleanBranchIds.slice(0, 1);
+    }
 
     if (!newStaff.email || (!isGlobal && cleanBranchIds.length === 0)) {
       return alert(
         isSuperAdmin
-          ? 'Please enter an email and select at least one branch (or Global access).'
+          ? (effectiveRole === 'staff' ? 'Please enter an email and select 1 branch.' : 'Please enter an email and select at least one branch.')
           : 'Your Franchise Admin account has no branch assigned. Contact a Super Admin first.'
       );
     }
@@ -2046,80 +2055,74 @@ function FranchisesTab({ currentUser }) {
                   value={newStaff.role}
                   onChange={e => {
                     const nextRole = e.target.value;
-                    setNewStaff(prev => ({
-                      ...prev,
-                      role: nextRole,
-                      globalAccess: nextRole === 'super_admin' ? true : prev.globalAccess
-                    }));
+                    setNewStaff(prev => {
+                      const cleanPrev = (prev.franchiseIds || []).filter(id => id && id !== 'all');
+                      return {
+                        ...prev,
+                        role: nextRole,
+                        globalAccess: nextRole === 'super_admin',
+                        franchiseIds: nextRole === 'staff' ? cleanPrev.slice(0, 1) : (nextRole === 'super_admin' ? [] : cleanPrev)
+                      };
+                    });
                   }}
                 >
-                  <option value="staff">Branch Staff</option>
+                  <option value="staff">Branch Staff (1 Branch Only)</option>
                   <option value="franchise_owner">Franchise Owner / Multi-Branch Admin</option>
-                  <option value="super_admin">Super Admin</option>
+                  <option value="super_admin">Super Admin (Global)</option>
                 </select>
               </div>
-              <div className="form-group" style={{ gridColumn: '1 / -1', marginBottom: 0 }}>
-                <label className="form-label">Assign Branch Access (Select One or Multiple)</label>
-                <div style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: '0.6rem',
-                  padding: '0.75rem 0.9rem',
-                  borderRadius: '10px',
-                  background: 'var(--color-surface)',
-                  border: '1px solid var(--color-border)'
-                }}>
-                  <label style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.45rem',
-                    padding: '0.35rem 0.7rem',
-                    borderRadius: '999px',
-                    border: (newStaff.role === 'super_admin' || newStaff.globalAccess) ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
-                    background: (newStaff.role === 'super_admin' || newStaff.globalAccess) ? 'rgba(255, 65, 6, 0.14)' : 'var(--subtle-bg)',
-                    cursor: 'pointer',
-                    fontSize: '0.84rem',
-                    fontWeight: 600
-                  }}>
-                    <input
-                      type="checkbox"
-                      checked={newStaff.role === 'super_admin' || newStaff.globalAccess}
-                      onChange={e => setNewStaff(prev => ({ ...prev, globalAccess: e.target.checked, franchiseIds: e.target.checked ? [] : prev.franchiseIds }))}
-                      style={{ accentColor: 'var(--color-primary)' }}
-                    />
-                    <span>Global (All Branches)</span>
-                  </label>
-
-                  {!(newStaff.role === 'super_admin' || newStaff.globalAccess) && assignableBranches.map(f => {
-                    const checked = (newStaff.franchiseIds || []).includes(f.id);
-                    return (
-                      <label
-                        key={f.id}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.45rem',
-                          padding: '0.35rem 0.7rem',
-                          borderRadius: '999px',
-                          border: checked ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
-                          background: checked ? 'rgba(255, 65, 6, 0.14)' : 'var(--subtle-bg)',
-                          cursor: 'pointer',
-                          fontSize: '0.84rem',
-                          fontWeight: 600
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleStaffBranch(f.id)}
-                          style={{ accentColor: 'var(--color-primary)' }}
-                        />
-                        <span>{f.name}</span>
-                      </label>
-                    );
-                  })}
+              {newStaff.role === 'super_admin' ? (
+                <div style={{ gridColumn: '1 / -1', padding: '0.65rem 0.9rem', borderRadius: '10px', background: 'rgba(255, 65, 6, 0.1)', border: '1px solid rgba(255, 65, 6, 0.3)', fontSize: '0.84rem', fontWeight: 600 }}>
+                  🌐 Super Admin automatically has Global access across all franchise locations.
                 </div>
-              </div>
+              ) : (
+                <div className="form-group" style={{ gridColumn: '1 / -1', marginBottom: 0 }}>
+                  <label className="form-label">
+                    {newStaff.role === 'staff'
+                      ? 'Assign Branch (Select 1 Branch Only)'
+                      : 'Assign Branch Access (Select One or Multiple)'}
+                  </label>
+                  <div style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '0.6rem',
+                    padding: '0.75rem 0.9rem',
+                    borderRadius: '10px',
+                    background: 'var(--color-surface)',
+                    border: '1px solid var(--color-border)'
+                  }}>
+                    {assignableBranches.map(f => {
+                      const checked = (newStaff.franchiseIds || []).includes(f.id);
+                      return (
+                        <label
+                          key={f.id}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.45rem',
+                            padding: '0.35rem 0.7rem',
+                            borderRadius: '999px',
+                            border: checked ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
+                            background: checked ? 'rgba(255, 65, 6, 0.14)' : 'var(--subtle-bg)',
+                            cursor: 'pointer',
+                            fontSize: '0.84rem',
+                            fontWeight: 600
+                          }}
+                        >
+                          <input
+                            type={newStaff.role === 'staff' ? 'radio' : 'checkbox'}
+                            name={newStaff.role === 'staff' ? 'staffSingleBranch' : undefined}
+                            checked={checked}
+                            onChange={() => toggleStaffBranch(f.id)}
+                            style={{ accentColor: 'var(--color-primary)' }}
+                          />
+                          <span>{f.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </>
           ) : (
             <div style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: '0.65rem', alignItems: 'center', padding: '0.65rem 0.85rem', borderRadius: '8px', background: 'var(--color-surface)', border: '1px solid var(--color-border)', fontSize: '0.84rem' }}>
