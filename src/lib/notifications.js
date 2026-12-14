@@ -1,6 +1,6 @@
 import { db } from '../firebase';
 import { collection, addDoc, getDoc, doc, query, where, getDocs } from 'firebase/firestore';
-import { buildCustomerEmail, buildStaffAlertEmail } from './emailTemplates';
+import { buildCustomerEmail, buildStaffAlertEmail, buildThankYouReviewEmail } from './emailTemplates';
 import { formatPhoneNumber } from './phoneUtils';
 import { formatTorontoDate } from './timezone';
 
@@ -459,4 +459,57 @@ ${franchiseData?.phone || ''}`;
 
     await Promise.allSettled(tasks);
   })().catch(err => console.error("[Waitlist Notifications] Error in background dispatch:", err));
+};
+
+export const triggerThankYouReviewNotifications = async ({ guest, franchise }) => {
+  // Fire post-billing thank-you + branch Google 5-star review link in background (NON-BLOCKING)
+  (async () => {
+    if (!guest) return;
+    const branchName = franchise?.name || guest.franchiseName || 'KarachiXpress';
+    const customerName = guest.name || 'Guest';
+    const formattedPhone = formatPhoneNumber(guest.phone);
+    const email = guest.email;
+    const reviewUrl = String(franchise?.reviewLink || franchise?.googleReviewLink || '').trim();
+
+    const tasks = [];
+
+    if (email) {
+      const emailPayload = buildThankYouReviewEmail({
+        guestName: customerName,
+        partySize: guest.partySize,
+        franchise,
+        reviewLink: reviewUrl
+      });
+      tasks.push(
+        sendNotification({
+          type: 'email',
+          recipientId: guest.userId || guest.id,
+          role: 'customer',
+          subject: emailPayload.subject,
+          message: emailPayload.text,
+          html: emailPayload.html,
+          email
+        })
+      );
+    }
+
+    if (formattedPhone) {
+      const smsBody = reviewUrl
+        ? `KarachiXpress (${branchName}): Thank you for choosing ${branchName}, ${customerName}! We hope you loved dining with us. Kindly share a 5-star Google review here: ${reviewUrl}`
+        : `KarachiXpress (${branchName}): Thank you for choosing ${branchName}, ${customerName}! We truly appreciate your visit and look forward to serving you again soon!`;
+
+      tasks.push(
+        sendNotification({
+          type: 'sms',
+          recipientId: guest.userId || guest.id,
+          role: 'customer',
+          subject: `Thank You from ${branchName}`,
+          message: smsBody,
+          phone: formattedPhone
+        })
+      );
+    }
+
+    await Promise.allSettled(tasks);
+  })().catch(err => console.error("[ThankYou Review Notifications] Error in background dispatch:", err));
 };

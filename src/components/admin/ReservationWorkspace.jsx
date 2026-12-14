@@ -13,10 +13,11 @@ import {
   serverTimestamp
 } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { triggerReservationNotifications } from '../../lib/notifications';
+import { triggerReservationNotifications, triggerThankYouReviewNotifications } from '../../lib/notifications';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { resolveAdminBranchAccess } from '../../lib/adminAccess';
-import { getTorontoDateStr, addDaysToTorontoDateStr, getTorontoYearMonth, formatTorontoDate } from '../../lib/timezone';
+import { getTorontoDateStr, addDaysToTorontoDateStr, getTorontoYearMonth, formatTorontoDate, getTorontoTimeHHMM, addMinutesToHHMM } from '../../lib/timezone';
+import { saveTableReservationBlock } from '../../lib/tableReservations';
 import {
   getAllTablesFromFloorPlan,
   getReservationTableLabels,
@@ -60,6 +61,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
   );
 
   const [reservations, setReservations] = useState([]);
+  const [seatedWalkins, setSeatedWalkins] = useState([]);
   const [returningIds, setReturningIds] = useState(new Set());
   const [franchises, setFranchises] = useState([]);
   const [selectedBranchId, setSelectedBranchId] = useState(
@@ -116,7 +118,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       }
     });
 
-    const q = query(collection(db, 'reservations'), orderBy('timestamp', 'desc'));
+    const q = query(collection(db, 'reservations'));
     const unsubRes = onSnapshot(q, (snap) => {
       const arr = [];
       snap.forEach((docSnap) => {
@@ -124,8 +126,29 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
         if (!access.canAccessBranch(d.franchiseId)) return;
         arr.push(d);
       });
+      const getSortMs = (item) => {
+        if (item?.timestamp?.toMillis) return item.timestamp.toMillis();
+        if (typeof item?.timestamp === 'number') return item.timestamp;
+        if (item?.createdAt?.toMillis) return item.createdAt.toMillis();
+        return 0;
+      };
+      arr.sort((a, b) => getSortMs(b) - getSortMs(a));
       setReservations(arr);
     });
+
+    const unsubWalkins = onSnapshot(
+      query(collection(db, 'waitlist'), where('status', '==', 'seated')),
+      (snap) => {
+        const wArr = [];
+        snap.forEach((docSnap) => {
+          const d = { id: docSnap.id, ...docSnap.data() };
+          if (!access.canAccessBranch(d.franchiseId)) return;
+          if (d.tableCleared) return;
+          wArr.push(d);
+        });
+        setSeatedWalkins(wArr);
+      }
+    );
 
     const fetchReturning = async () => {
       try {
@@ -147,6 +170,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     return () => {
       unsubF();
       unsubRes();
+      unsubWalkins();
     };
   }, [access.primaryBranchId, access.isMultiBranch, JSON.stringify(access.allowedBranchIds)]);
 
@@ -173,14 +197,67 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     setCombineFirstTable(null);
   }, [activeFranchise?.id, hasFloorPlan]);
 
-  // Filter reservations strictly for the active accessible branch
+  // Filter reservations strictly for the active accessible branch + merge any legacy seated walk-ins
   const branchReservations = useMemo(() => {
     const targetFid = access.isMultiBranch ? selectedBranchId : access.primaryBranchId;
-    return reservations.filter((r) => {
+    const filteredRes = reservations.filter((r) => {
       if (!access.canAccessBranch(r.franchiseId)) return false;
       return !targetFid || targetFid === 'all' || r.franchiseId === targetFid;
     });
-  }, [reservations, selectedBranchId, access]);
+
+    const linkedIds = new Set(reservations.map((r) => r.id));
+    const linkedWaitIds = new Set(reservations.map((r) => r.waitlistId).filter(Boolean));
+    const virtualWalkins = [];
+
+    seatedWalkins.forEach((w) => {
+      if (w.tableCleared) return;
+      if (!access.canAccessBranch(w.franchiseId)) return;
+      if (targetFid && targetFid !== 'all' && w.franchiseId !== targetFid) return;
+      if (linkedWaitIds.has(w.id)) return;
+      if (w.linkedReservationId && linkedIds.has(w.linkedReservationId)) return;
+
+      const seatedAtMs = w.seatedAt?.toMillis
+        ? w.seatedAt.toMillis()
+        : (w.statusUpdatedAt?.toMillis ? w.statusUpdatedAt.toMillis() : (w.timestamp?.toMillis ? w.timestamp.toMillis() : Date.now()));
+      const wDate = getTorontoDateStr(seatedAtMs);
+      const wTime = getTorontoTimeHHMM(seatedAtMs);
+      const tblArr = getReservationTableLabels(w);
+      virtualWalkins.push({
+        id: w.linkedReservationId || `walkin_${w.id}`,
+        _isVirtualWalkin: true,
+        waitlistId: w.id,
+        bookingRef: `WK-${String(w.id).slice(0, 6).toUpperCase()}`,
+        name: w.name || 'Walk-in Guest',
+        phone: w.phone || '',
+        email: w.email || '',
+        partySize: Number(w.partySize) || 2,
+        bracket: w.bracket || 'small',
+        franchiseId: w.franchiseId,
+        date: wDate,
+        time: wTime,
+        endTime: addMinutesToHHMM(wTime, 90),
+        table: tblArr.join(' + '),
+        tables: tblArr,
+        isCombined: tblArr.length > 1,
+        isManual: true,
+        isWalkinBlock: true,
+        source: 'walkin',
+        status: 'seated',
+        timestamp: seatedAtMs,
+      });
+    });
+
+    if (virtualWalkins.length === 0) return filteredRes;
+    const merged = [...virtualWalkins, ...filteredRes];
+    const getSortMs = (item) => {
+      if (item?.timestamp?.toMillis) return item.timestamp.toMillis();
+      if (typeof item?.timestamp === 'number') return item.timestamp;
+      if (item?.createdAt?.toMillis) return item.createdAt.toMillis();
+      return 0;
+    };
+    merged.sort((a, b) => getSortMs(b) - getSortMs(a));
+    return merged;
+  }, [reservations, seatedWalkins, selectedBranchId, access]);
 
   // Aggregate telemetry per date across active branch (for badges + calendar popup)
   const bookingsByDate = useMemo(() => {
@@ -189,11 +266,12 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       if (!r.date) return;
       const st = (r.status || 'pending').toLowerCase();
       if (['declined', 'cancelled'].includes(st)) return;
-      if (!map[r.date]) map[r.date] = { total: 0, pending: 0, confirmed: 0, seated: 0 };
+      if (!map[r.date]) map[r.date] = { total: 0, pending: 0, confirmed: 0, seated: 0, completed: 0 };
       map[r.date].total += 1;
       if (st === 'pending') map[r.date].pending += 1;
       else if (st === 'confirmed') map[r.date].confirmed += 1;
       else if (st === 'seated') map[r.date].seated += 1;
+      else if (st === 'completed') map[r.date].completed += 1;
     });
     return map;
   }, [branchReservations]);
@@ -251,12 +329,25 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       const st = (r.status || 'pending').toLowerCase();
       if (railFilter === 'active') {
         if (st === 'pending') return true;
-        if (st === 'confirmed' && getReservationTableLabels(r).length === 0) return true;
+        if ((st === 'confirmed' || st === 'seated') && getReservationTableLabels(r).length === 0) return true;
         return false;
       }
-      return !['declined', 'cancelled'].includes(st);
+      if (railFilter === 'walkins') {
+        return Boolean(r.isWalkinBlock) && st === 'seated';
+      }
+      return !['declined', 'cancelled', 'completed'].includes(st);
     });
   }, [visibleReservations, railFilter]);
+
+  const walkinTicketsCount = useMemo(
+    () => visibleReservations.filter((r) => r.isWalkinBlock && r.status === 'seated').length,
+    [visibleReservations]
+  );
+
+  const allActiveTicketsCount = useMemo(
+    () => visibleReservations.filter((r) => !['declined', 'cancelled', 'completed'].includes((r.status || 'pending').toLowerCase())).length,
+    [visibleReservations]
+  );
 
   // Active ticket either dragged or clicked
   const activeTicket = useMemo(() => {
@@ -268,6 +359,12 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
 
   const evalDate = activeTicket?.date || (dateFilter !== 'all' ? dateFilter : todayStr);
   const evalTime = activeTicket?.time || (timeFilter !== 'all' ? timeFilter : '');
+
+  // All guests currently occupying tables on evalDate for 1-click quick billing clear
+  const seatedNowOnDate = useMemo(
+    () => branchReservations.filter((r) => r.date === evalDate && r.status === 'seated'),
+    [branchReservations, evalDate]
+  );
 
   // Calendar Grid cells for Calendar Popup
   const calendarDays = useMemo(() => {
@@ -295,6 +392,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
         tableLabel: tbl,
         date: res.date,
         time: res.time,
+        endTime: res.endTime || '',
         franchiseId: res.franchiseId,
         reservations: branchReservations,
         ignoreReservationId: res.id,
@@ -330,27 +428,72 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       const formattedLabel = cleanTables.join(' + ');
       const nextStatus = res.status === 'pending' ? 'confirmed' : res.status;
 
-      await updateDoc(doc(db, 'reservations', res.id), {
-        status: nextStatus,
-        table: formattedLabel,
-        tables: cleanTables,
-        isCombined: cleanTables.length > 1,
-        paymentStatus: nextPayStatus,
-      });
-
-      try {
-        const updatedDoc = {
-          ...res,
+      if (res._isVirtualWalkin) {
+        const fObj = franchises.find((f) => f.id === res.franchiseId) || activeFranchise || { id: res.franchiseId, name: 'KarachiXpress' };
+        const created = await saveTableReservationBlock({
+          db,
+          franchise: fObj,
+          reservations: branchReservations,
+          name: res.name,
+          phone: res.phone,
+          email: res.email,
+          partySize: res.partySize,
+          date: res.date,
+          fromTime: res.time,
+          toTime: res.endTime || addMinutesToHHMM(res.time, 90),
+          tablesToBook: cleanTables,
+          bracketId: res.bracket || 'small',
+          source: 'walkin',
+          status: 'seated',
+          blockCustomerSlots: false,
+          waitlistId: res.waitlistId
+        });
+        if (res.waitlistId) {
+          await updateDoc(doc(db, 'waitlist', res.waitlistId), {
+            table: formattedLabel,
+            tables: cleanTables,
+            linkedReservationId: created.id,
+            tableCleared: false,
+          });
+        }
+      } else {
+        await updateDoc(doc(db, 'reservations', res.id), {
           status: nextStatus,
           table: formattedLabel,
           tables: cleanTables,
           isCombined: cleanTables.length > 1,
           paymentStatus: nextPayStatus,
-        };
-        const fDoc = franchises.find((f) => f.id === res.franchiseId) || activeFranchise;
-        triggerReservationNotifications(updatedDoc, fDoc);
-      } catch (e) {
-        console.warn('Notification warning:', e);
+        });
+
+        if (res.waitlistId) {
+          try {
+            await updateDoc(doc(db, 'waitlist', res.waitlistId), {
+              table: formattedLabel,
+              tables: cleanTables,
+              linkedReservationId: res.id,
+              tableCleared: false,
+            });
+          } catch (waitErr) {
+            console.warn('Walk-in table sync warning:', waitErr);
+          }
+        }
+      }
+
+      if (!res.isWalkinBlock) {
+        try {
+          const updatedDoc = {
+            ...res,
+            status: nextStatus,
+            table: formattedLabel,
+            tables: cleanTables,
+            isCombined: cleanTables.length > 1,
+            paymentStatus: nextPayStatus,
+          };
+          const fDoc = franchises.find((f) => f.id === res.franchiseId) || activeFranchise;
+          triggerReservationNotifications(updatedDoc, fDoc);
+        } catch (e) {
+          console.warn('Notification warning:', e);
+        }
       }
 
       setAssignModal(null);
@@ -410,13 +553,29 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
         payload.isCombined = false;
       }
 
-      await updateDoc(doc(db, 'reservations', res.id), payload);
+      if (!res._isVirtualWalkin) {
+        await updateDoc(doc(db, 'reservations', res.id), payload);
+      }
+      if (res.waitlistId && ['declined', 'cancelled', 'no-show'].includes(status)) {
+        try {
+          await updateDoc(doc(db, 'waitlist', res.waitlistId), {
+            status: status === 'no-show' ? 'no-show' : 'cancelled',
+            table: '',
+            tables: [],
+            statusUpdatedAt: serverTimestamp(),
+          });
+        } catch (waitErr) {
+          console.warn('Walk-in status sync warning:', waitErr);
+        }
+      }
 
-      try {
-        const fDoc = franchises.find((f) => f.id === res.franchiseId) || activeFranchise;
-        triggerReservationNotifications({ ...res, ...payload }, fDoc);
-      } catch (e) {
-        console.warn(e);
+      if (!res.isWalkinBlock) {
+        try {
+          const fDoc = franchises.find((f) => f.id === res.franchiseId) || activeFranchise;
+          triggerReservationNotifications({ ...res, ...payload }, fDoc);
+        } catch (e) {
+          console.warn(e);
+        }
       }
 
       if (inspectTableModal) {
@@ -440,12 +599,77 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     }
   };
 
-  // Manager Revert action: safely restores accidental Seated / No-Show / Declined / Cancelled states
+  // Done Billing / Early Clear: marks seated guest/walk-in as 'completed', frees their table(s) immediately,
+  // and dispatches the Thank You + Branch Google Review Link via Email & SMS once per visit.
+  const clearAndMakeTableAvailable = async (res) => {
+    if (!res || processingId === res.id) return;
+    setProcessingId(res.id);
+    try {
+      const assignedLabels = getReservationTableLabels(res);
+      const shouldSendReview = !res.reviewNotificationSent;
+
+      if (!res._isVirtualWalkin) {
+        await updateDoc(doc(db, 'reservations', res.id), {
+          status: 'completed',
+          completedAt: serverTimestamp(),
+          clearedEarly: true,
+          reviewNotificationSent: true,
+          previousStatus: res.status || 'seated',
+          previousTable: res.table || '',
+          previousTables: assignedLabels,
+          previousIsCombined: Boolean(res.isCombined),
+        });
+      }
+
+      if (res.waitlistId) {
+        try {
+          await updateDoc(doc(db, 'waitlist', res.waitlistId), {
+            tableCleared: true,
+            tableClearedAt: serverTimestamp(),
+            reviewNotificationSent: true,
+          });
+        } catch (waitErr) {
+          console.warn('Walk-in tableCleared sync skipped:', waitErr);
+        }
+      }
+
+      if (shouldSendReview && (res.email || res.phone)) {
+        const fDoc = franchises.find((f) => f.id === res.franchiseId) || activeFranchise;
+        triggerThankYouReviewNotifications({ guest: res, franchise: fDoc });
+      }
+
+      if (inspectTableModal) {
+        setInspectTableModal((prev) =>
+          prev ? { ...prev, bookings: prev.bookings.filter((b) => b.id !== res.id) } : null
+        );
+      }
+
+      const tblText = formatAssignedTables(assignedLabels);
+      const sentNote = shouldSendReview && (res.email || res.phone) ? ' Thank-you & review link sent!' : '';
+      showToast(
+        tblText
+          ? `${tblText} cleared & now available.${sentNote}`
+          : `${res.name} marked completed & cleared.${sentNote}`
+      );
+    } catch (err) {
+      console.error(err);
+      alert('Failed to clear table: ' + err.message);
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  // Manager Revert action: safely restores accidental Seated / Completed / No-Show / Declined / Cancelled states
   const revertReservation = async (res) => {
     if (!res) return;
     const currentStatus = (res.status || '').toLowerCase();
+    const isWalkinReturnToQueue = Boolean(res.isWalkinBlock && currentStatus === 'seated');
     let targetStatus = 'confirmed';
-    if (currentStatus === 'seated') {
+    if (isWalkinReturnToQueue) {
+      targetStatus = 'cancelled';
+    } else if (currentStatus === 'completed') {
+      targetStatus = 'seated';
+    } else if (currentStatus === 'seated') {
       targetStatus = 'confirmed';
     } else if (['no-show', 'declined', 'cancelled'].includes(currentStatus)) {
       targetStatus = res.previousStatus === 'pending' ? 'pending' : 'confirmed';
@@ -453,7 +677,10 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       return;
     }
 
-    if (!window.confirm(`Revert ${res.name}'s reservation from "${currentStatus.toUpperCase()}" back to "${targetStatus.toUpperCase()}"?`)) {
+    const confirmLabel = isWalkinReturnToQueue
+      ? `Revert walk-in ${res.name} back to Waiting Queue and release their table?`
+      : `Revert ${res.name}'s reservation from "${currentStatus.toUpperCase()}" back to "${targetStatus.toUpperCase()}"?`;
+    if (!window.confirm(confirmLabel)) {
       return;
     }
 
@@ -462,17 +689,22 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       const payload = { status: targetStatus };
 
       // Check if previous tables can be safely restored without creating a 90m conflict
-      const prevTables = Array.isArray(res.previousTables) && res.previousTables.length > 0
-        ? res.previousTables
-        : (res.previousTable ? [res.previousTable] : []);
+      const existingTables = getReservationTableLabels(res);
+      const prevTables = existingTables.length > 0
+        ? existingTables
+        : (Array.isArray(res.previousTables) && res.previousTables.length > 0
+            ? res.previousTables
+            : (res.previousTable ? [res.previousTable] : []));
 
-      if (targetStatus === 'confirmed' && prevTables.length > 0 && (!res.tables || res.tables.length === 0)) {
+      let conflictNotice = '';
+      if ((targetStatus === 'confirmed' || targetStatus === 'seated') && prevTables.length > 0) {
         let hasConflict = false;
         for (const tbl of prevTables) {
           const conflict = findTableConflict({
             tableLabel: tbl,
             date: res.date,
             time: res.time,
+            endTime: res.endTime || '',
             franchiseId: res.franchiseId,
             reservations: branchReservations,
             ignoreReservationId: res.id,
@@ -486,10 +718,46 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
           payload.table = prevTables.join(' + ');
           payload.tables = prevTables;
           payload.isCombined = prevTables.length > 1;
+        } else if (currentStatus === 'completed') {
+          payload.table = '';
+          payload.tables = [];
+          payload.isCombined = false;
+          conflictNotice = ' (previous table already taken — please assign another)';
         }
       }
 
-      await updateDoc(doc(db, 'reservations', res.id), payload);
+      if (isWalkinReturnToQueue) {
+        payload.table = '';
+        payload.tables = [];
+        payload.isCombined = false;
+      }
+
+      if (!res._isVirtualWalkin) {
+        await updateDoc(doc(db, 'reservations', res.id), payload);
+      }
+
+      if (isWalkinReturnToQueue && res.waitlistId) {
+        try {
+          await updateDoc(doc(db, 'waitlist', res.waitlistId), {
+            status: 'waiting',
+            statusUpdatedAt: null,
+            table: '',
+            tables: [],
+            linkedReservationId: '',
+            tableCleared: false,
+          });
+        } catch (waitErr) {
+          console.warn('Walk-in queue revert skipped:', waitErr);
+        }
+      } else if (currentStatus === 'completed' && res.waitlistId) {
+        try {
+          await updateDoc(doc(db, 'waitlist', res.waitlistId), {
+            tableCleared: false,
+          });
+        } catch (waitErr) {
+          console.warn('Walk-in tableCleared revert skipped:', waitErr);
+        }
+      }
 
       if (inspectTableModal) {
         setInspectTableModal((prev) =>
@@ -501,7 +769,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
             : null
         );
       }
-      showToast(`Reverted ${res.name} back to ${targetStatus.toUpperCase()}.`);
+      showToast(`Reverted ${res.name} back to ${targetStatus.toUpperCase()}${conflictNotice}.`);
     } catch (err) {
       console.error(err);
       alert('Failed to revert status: ' + err.message);
@@ -579,56 +847,23 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
 
     const tablesToBook = combine && table2 ? [table.label, table2] : [table.label];
 
-    for (const tblLabel of tablesToBook) {
-      const conflict = findTableConflict({
-        tableLabel: tblLabel,
-        date,
-        time: fromTime,
-        endTime: toTime,
-        franchiseId: activeFranchise.id,
-        reservations: branchReservations,
-      });
-
-      if (conflict) {
-        return alert(
-          `Conflict: Table ${tblLabel} is already booked on ${date} by ${conflict.name} (${formatBookingTimeRange(conflict)}).`
-        );
-      }
-    }
-
-    const pSize = Math.max(1, parseInt(partySize, 10) || 1);
-    const branchBrackets = activeFranchise.partyBrackets || [];
-    const matchedBracket = branchBrackets.find(
-      (b) => pSize >= Number(b.minSize) && pSize <= Number(b.maxSize)
-    ) || branchBrackets[0] || null;
-
     setProcessingId('manual_' + table.label);
     try {
-      const formattedPhone = formatPhoneNumber(phone.trim());
-      const bookingRef = 'MAN-' + Math.random().toString(36).substring(2, 8).toUpperCase();
-      await addDoc(collection(db, 'reservations'), {
-        bookingRef,
-        franchiseId: activeFranchise.id,
-        franchiseName: activeFranchise.name || '',
-        userId: 'admin_manual',
+      await saveTableReservationBlock({
+        db,
+        franchise: activeFranchise,
+        reservations: branchReservations,
         name: name.trim(),
-        phone: formattedPhone,
+        phone: phone.trim(),
         email: email.trim(),
-        partySize: pSize,
-        bracket: matchedBracket ? matchedBracket.id : 'small',
+        partySize,
         date,
-        time: fromTime,
-        endTime: toTime,
-        table: tablesToBook.join(' + '),
-        tables: tablesToBook,
-        isCombined: tablesToBook.length > 1,
-        isManual: true,
+        fromTime,
+        toTime,
+        tablesToBook,
         source: 'manual',
-        blockCustomerSlots: Boolean(blockCustomerSlots),
         status: 'confirmed',
-        paymentStatus: 'manual_admin',
-        createdAt: serverTimestamp(),
-        timestamp: Date.now()
+        blockCustomerSlots: Boolean(blockCustomerSlots)
       });
 
       setManualBookModal(null);
@@ -639,7 +874,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       );
     } catch (err) {
       console.error('Manual booking failed:', err);
-      alert('Failed to create manual booking: ' + err.message);
+      alert(err.message || 'Failed to create manual booking.');
     } finally {
       setProcessingId(null);
     }
@@ -698,6 +933,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       tableLabel: tableEl.label,
       date: ticket.date,
       time: ticket.time,
+      endTime: ticket.endTime || '',
       franchiseId: ticket.franchiseId,
       reservations: branchReservations,
       ignoreReservationId: ticket.id,
@@ -768,6 +1004,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       case 'pending': return <span className="badge badge-warning">Pending</span>;
       case 'confirmed': return <span className="badge badge-primary">Confirmed</span>;
       case 'seated': return <span className="badge badge-success">Seated</span>;
+      case 'completed': return <span className="badge badge-success">Cleared / Done</span>;
       default: return <span className="badge badge-error">{status}</span>;
     }
   };
@@ -1025,7 +1262,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
             <button
               type="button"
               className={`btn ${railFilter === 'active' ? 'btn-primary' : 'btn-outline'}`}
@@ -1036,11 +1273,25 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
             </button>
             <button
               type="button"
+              className={`btn ${railFilter === 'walkins' ? 'btn-primary' : 'btn-outline'}`}
+              style={{
+                padding: '0.22rem 0.6rem',
+                fontSize: '0.74rem',
+                background: railFilter === 'walkins' ? '#0284c7' : undefined,
+                borderColor: railFilter === 'walkins' ? '#0284c7' : 'rgba(2, 132, 199, 0.45)',
+                color: railFilter === 'walkins' ? '#fff' : '#0284c7'
+              }}
+              onClick={() => setRailFilter('walkins')}
+            >
+              🚶 Walk-ins ({walkinTicketsCount})
+            </button>
+            <button
+              type="button"
               className={`btn ${railFilter === 'all' ? 'btn-primary' : 'btn-outline'}`}
               style={{ padding: '0.22rem 0.6rem', fontSize: '0.74rem' }}
               onClick={() => setRailFilter('all')}
             >
-              All Active
+              All Active ({allActiveTicketsCount})
             </button>
           </div>
         </div>
@@ -1055,8 +1306,9 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
               const isSelected = selectedTicket?.id === r.id;
               const returning = returningIds.has(r.userId);
               const assignedTbls = getReservationTableLabels(r);
-              const accent =
-                r.status === 'pending'
+              const accent = r.isWalkinBlock
+                ? '#0284c7'
+                : r.status === 'pending'
                   ? '#ff9500'
                   : r.status === 'seated'
                   ? '#34c759'
@@ -1096,6 +1348,11 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.72rem' }}>
                     <span style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--color-text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
                       <GripVertical size={12} /> {r.bookingRef}
+                      {r.isWalkinBlock && (
+                        <span style={{ fontFamily: 'inherit', fontSize: '0.6rem', background: 'rgba(2, 132, 199, 0.16)', color: '#0284c7', padding: '1px 5px', borderRadius: '4px', fontWeight: 800 }}>
+                          WALK-IN
+                        </span>
+                      )}
                     </span>
                     <strong style={{ color: 'var(--color-primary)' }}>{formatBookingTimeRange(r, true)}</strong>
                   </div>
@@ -1166,16 +1423,36 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                       );
                     })()}
                     {r.status === 'seated' && (
-                      <button
-                        type="button"
-                        className="btn btn-outline"
-                        disabled={processingId === r.id}
-                        title="Revert Seated back to Confirmed"
-                        style={{ padding: '0.26rem 0.45rem', fontSize: '0.72rem', color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.45)' }}
-                        onClick={() => revertReservation(r)}
-                      >
-                        <RotateCcw size={11} /> Revert
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={processingId === r.id}
+                          title="Guest done billing — clear and make table available"
+                          style={{
+                            flex: 1,
+                            padding: '0.26rem 0.45rem',
+                            fontSize: '0.72rem',
+                            background: 'rgba(52, 199, 89, 0.16)',
+                            color: '#15803d',
+                            border: '1px solid rgba(52, 199, 89, 0.45)',
+                            fontWeight: 700
+                          }}
+                          onClick={() => clearAndMakeTableAvailable(r)}
+                        >
+                          ✓ Clear Table
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          disabled={processingId === r.id}
+                          title="Revert Seated back to Confirmed"
+                          style={{ padding: '0.26rem 0.45rem', fontSize: '0.72rem', color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.45)' }}
+                          onClick={() => revertReservation(r)}
+                        >
+                          <RotateCcw size={11} /> Revert
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -1234,7 +1511,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                 </button>
               )}
 
-              <div style={{ display: 'flex', gap: '0.65rem', fontSize: '0.74rem', color: 'var(--color-text-muted)' }}>
+              <div style={{ display: 'flex', gap: '0.65rem', fontSize: '0.74rem', color: 'var(--color-text-muted)', flexWrap: 'wrap' }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                   <span style={{ width: 9, height: 9, borderRadius: 3, border: '1.5px solid var(--subtle-border)' }} /> Free
                 </span>
@@ -1245,6 +1522,9 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   <span style={{ width: 9, height: 9, borderRadius: 3, background: '#34c759' }} /> Seated
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  <span style={{ width: 9, height: 9, borderRadius: 3, background: '#0284c7' }} /> Walk-in Blocked
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                   <span style={{ width: 9, height: 9, borderRadius: 3, background: '#f59e0b' }} /> Multi / Combined
                 </span>
               </div>
@@ -1253,8 +1533,66 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
 
           <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', background: 'var(--subtle-card-bg)', padding: '0.45rem 0.75rem', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <AlertCircle size={14} color="var(--color-primary)" />
-            Click any table to see all bookings & time blocks on it. When dragging/selecting a ticket, only overlapping 90-minute windows lock a table.
+            Click any table to see all bookings & time blocks on it, or tap Clear Table below as soon as a seated party finishes billing.
           </div>
+
+          {/* 1-Tap Quick Clear Bar for Seated Tables */}
+          {seatedNowOnDate.length > 0 && (
+            <div style={{
+              background: 'rgba(52, 199, 89, 0.08)',
+              border: '1px solid rgba(52, 199, 89, 0.35)',
+              borderRadius: '12px',
+              padding: '0.6rem 0.8rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.45rem'
+            }}>
+              <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#15803d', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}>
+                <span>Seated Now ({seatedNowOnDate.length}) — Tap to Free Table After Billing</span>
+                <span style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)', fontWeight: 500 }}>Immediately opens table for next booking or walk-in</span>
+              </div>
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                {seatedNowOnDate.map((sr) => {
+                  const tblTxt = formatAssignedTables(sr) || 'Unassigned';
+                  return (
+                    <button
+                      key={sr.id}
+                      type="button"
+                      disabled={processingId === sr.id}
+                      onClick={() => clearAndMakeTableAvailable(sr)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.45rem',
+                        padding: '0.4rem 0.7rem',
+                        borderRadius: '9999px',
+                        border: `1.5px solid ${sr.isWalkinBlock ? 'rgba(2, 132, 199, 0.45)' : 'rgba(52, 199, 89, 0.45)'}`,
+                        background: 'var(--color-surface)',
+                        color: 'var(--color-text)',
+                        cursor: 'pointer',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        boxShadow: 'var(--shadow-sm)'
+                      }}
+                    >
+                      <span style={{ fontWeight: 800, color: sr.isWalkinBlock ? '#0284c7' : '#15803d' }}>{tblTxt}</span>
+                      <span>{sr.name.split(' ')[0]} ({sr.partySize}p)</span>
+                      <span style={{
+                        background: '#34c759',
+                        color: '#fff',
+                        padding: '2px 8px',
+                        borderRadius: '9999px',
+                        fontSize: '0.7rem',
+                        fontWeight: 800
+                      }}>
+                        ✓ Clear Table
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Interactive Dining Room Floor Canvas */}
           <div
@@ -1340,6 +1678,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
 
               const isCombined = Boolean(displayBooking && getReservationTableLabels(displayBooking).length > 1);
               const isSeated = displayBooking?.status === 'seated';
+              const isWalkinBlock = Boolean(displayBooking?.isWalkinBlock);
               const isPickedFirst = combineMode && combineFirstTable === el.label;
 
               let bg = isWall ? '#3a3a3c' : 'rgba(134,134,139,0.12)';
@@ -1350,8 +1689,8 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   bg = 'rgba(245, 158, 11, 0.25)';
                   border = '2.5px solid #f59e0b';
                 } else if (overlapConflict) {
-                  bg = isSeated ? 'rgba(52, 199, 89, 0.22)' : 'rgba(255, 65, 6, 0.22)';
-                  border = isCombined ? '2.5px solid #f59e0b' : isSeated ? '2px solid #34c759' : '2px solid var(--color-primary)';
+                  bg = isWalkinBlock ? 'rgba(2, 132, 199, 0.22)' : isSeated ? 'rgba(52, 199, 89, 0.22)' : 'rgba(255, 65, 6, 0.22)';
+                  border = isCombined ? '2.5px solid #f59e0b' : isWalkinBlock ? '2px solid #0284c7' : isSeated ? '2px solid #34c759' : '2px solid var(--color-primary)';
                 } else if (evalTime && activeTicket) {
                   bg = 'var(--glass-bg)';
                   border = '2px dashed rgba(52, 199, 89, 0.75)';
@@ -1359,8 +1698,8 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   bg = 'rgba(245, 158, 11, 0.16)';
                   border = '2px solid #f59e0b';
                 } else if (singleBooking) {
-                  bg = isSeated ? 'rgba(52, 199, 89, 0.2)' : 'rgba(255, 65, 6, 0.2)';
-                  border = isCombined ? '2.5px solid #f59e0b' : isSeated ? '2px solid #34c759' : '2px solid var(--color-primary)';
+                  bg = isWalkinBlock ? 'rgba(2, 132, 199, 0.2)' : isSeated ? 'rgba(52, 199, 89, 0.2)' : 'rgba(255, 65, 6, 0.2)';
+                  border = isCombined ? '2.5px solid #f59e0b' : isWalkinBlock ? '2px solid #0284c7' : isSeated ? '2px solid #34c759' : '2px solid var(--color-primary)';
                 } else {
                   bg = 'var(--glass-bg)';
                   border = '1.5px solid var(--subtle-border)';
@@ -1421,8 +1760,8 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
 
                     {isTable && overlapConflict ? (
                       <>
-                        <div style={{ fontSize: '0.58rem', fontWeight: 700, color: isCombined ? '#f59e0b' : isSeated ? '#34c759' : 'var(--color-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {isCombined ? '🔗 ' : ''}{overlapConflict.name.split(' ')[0]} ({overlapConflict.partySize})
+                        <div style={{ fontSize: '0.58rem', fontWeight: 700, color: isCombined ? '#f59e0b' : isWalkinBlock ? '#0284c7' : isSeated ? '#34c759' : 'var(--color-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {isCombined ? '🔗 ' : isWalkinBlock ? '🚶 ' : ''}{overlapConflict.name.split(' ')[0]} ({overlapConflict.partySize})
                         </div>
                         <div style={{ fontSize: '0.54rem', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
                           {formatBookingTimeRange(overlapConflict, true)}
@@ -1450,8 +1789,8 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                       </>
                     ) : isTable && singleBooking ? (
                       <>
-                        <div style={{ fontSize: '0.58rem', fontWeight: 700, color: isCombined ? '#f59e0b' : isSeated ? '#34c759' : 'var(--color-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {isCombined ? '🔗 ' : ''}{singleBooking.name.split(' ')[0]} ({singleBooking.partySize})
+                        <div style={{ fontSize: '0.58rem', fontWeight: 700, color: isCombined ? '#f59e0b' : isWalkinBlock ? '#0284c7' : isSeated ? '#34c759' : 'var(--color-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {isCombined ? '🔗 ' : isWalkinBlock ? '🚶 ' : ''}{singleBooking.name.split(' ')[0]} ({singleBooking.partySize})
                         </div>
                         <div style={{ fontSize: '0.54rem', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
                           {formatBookingTimeRange(singleBooking, true)}
@@ -1494,7 +1833,12 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                       <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
                         <span>{r.name}</span>
                         {returning && <Star size={14} color="#ff9500" fill="#ff9500" title="Returning Guest" />}
-                        {r.isManual && <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>MANUAL</span>}
+                        {r.isWalkinBlock && (
+                          <span className="badge" style={{ background: 'rgba(2, 132, 199, 0.16)', color: '#0284c7', fontSize: '0.68rem', fontWeight: 700 }}>
+                            WALK-IN
+                          </span>
+                        )}
+                        {r.isManual && !r.isWalkinBlock && <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>MANUAL</span>}
                       </div>
                       <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
                         {r.email || r.phone}
@@ -1556,7 +1900,24 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                           </>
                         );
                       })()}
-                      {['seated', 'no-show', 'declined', 'cancelled'].includes(r.status) && (
+                      {r.status === 'seated' && (
+                        <button
+                          type="button"
+                          className="action-btn action-seat"
+                          disabled={processingId === r.id}
+                          onClick={() => clearAndMakeTableAvailable(r)}
+                          title="Guest done billing — clear and make table available"
+                          style={{
+                            background: 'rgba(52, 199, 89, 0.16)',
+                            color: '#15803d',
+                            border: '1px solid rgba(52, 199, 89, 0.45)',
+                            fontWeight: 700
+                          }}
+                        >
+                          ✓ Clear Table
+                        </button>
+                      )}
+                      {['seated', 'completed', 'no-show', 'declined', 'cancelled'].includes(r.status) && (
                         <button
                           type="button"
                           className="action-btn"
@@ -1983,7 +2344,12 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                           ⏰ {formatBookingTimeRange(b)}
                         </strong>
                         <div style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
-                          {b.isManual && <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>MANUAL</span>}
+                          {b.isWalkinBlock && (
+                            <span className="badge" style={{ background: 'rgba(2, 132, 199, 0.16)', color: '#0284c7', fontSize: '0.68rem', fontWeight: 700 }}>
+                              WALK-IN
+                            </span>
+                          )}
+                          {b.isManual && !b.isWalkinBlock && <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>MANUAL</span>}
                           {renderBadge(b.status)}
                         </div>
                       </div>
@@ -2042,6 +2408,20 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                       })()}
                       {b.status === 'seated' && (
                         <div style={{ display: 'flex', gap: '0.45rem', marginTop: '0.25rem', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="action-btn action-seat"
+                            disabled={processingId === b.id}
+                            onClick={() => clearAndMakeTableAvailable(b)}
+                            style={{
+                              background: 'rgba(52, 199, 89, 0.18)',
+                              color: '#15803d',
+                              border: '1.5px solid rgba(52, 199, 89, 0.5)',
+                              fontWeight: 800
+                            }}
+                          >
+                            ✓ Done Billing — Make Table Available
+                          </button>
                           <button
                             type="button"
                             className="action-btn"

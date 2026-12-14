@@ -133,3 +133,23 @@ export function getTorontoHour(dateInput = Date.now()) {
   const ms = dateInput instanceof Date ? dateInput.getTime() : Number(dateInput);
   return extractTorontoParts(Number.isFinite(ms) ? ms : Date.now()).hour;
 }
+
+/**
+ * Returns 24h HH:MM wall-clock time strictly in America/Toronto.
+ */
+export function getTorontoTimeHHMM(dateInput = Date.now()) {
+  const ms = dateInput instanceof Date ? dateInput.getTime() : Number(dateInput);
+  const p = extractTorontoParts(Number.isFinite(ms) ? ms : Date.now());
+  return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+}
+
+/**
+ * Adds duration minutes to an HH:MM time string, clamping at 23:59 on the same calendar day
+ * so late-evening blocks never wrap past midnight and invert range checks.
+ */
+export function addMinutesToHHMM(timeStr = '00:00', durationMins = 90) {
+  const [h, m] = String(timeStr || '00:00').split(':').map(Number);
+  const startTotal = (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+  const clamped = Math.min(23 * 60 + 59, Math.max(startTotal, startTotal + (Number(durationMins) || 90)));
+  return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+}

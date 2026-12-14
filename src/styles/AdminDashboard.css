@@ -534,7 +534,21 @@
 }
 
 .bracket-cols-kiosk {
-  grid-template-columns: 98px minmax(150px, 1.6fr) 82px 82px 36px;
+  grid-template-columns: 98px minmax(150px, 1.6fr) 78px 78px auto 36px;
+}
+
+.bracket-sublanes-wrap {
+  margin: 0.25rem 0 0.45rem 1.35rem;
+  padding: 0.4rem 0 0.2rem 0.75rem;
+  border-left: 2px solid var(--color-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.bracket-cols-kiosk-lane {
+  grid-template-columns: 74px minmax(130px, 1.5fr) 72px 72px 36px;
+  background: var(--subtle-bg);
 }
 
 .bracket-cols-ramadan {
@@ -595,11 +609,17 @@
 
   .bracket-cols-res,
   .bracket-cols-kiosk,
+  .bracket-cols-kiosk-lane,
   .bracket-cols-ramadan,
   .bracket-cols-ramadan-add {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.5rem;
     padding: 0.65rem;
+  }
+
+  .bracket-sublanes-wrap {
+    margin-left: 0.5rem;
+    padding-left: 0.55rem;
   }
 
   .bracket-order-cell {

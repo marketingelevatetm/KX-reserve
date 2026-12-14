@@ -667,3 +667,64 @@ Please log in to the KX Admin Terminal to review and assign a table.`;
   return { subject, text, html };
 }
 
+/**
+ * Build Post-Billing Thank You + Google 5-Star Review Email
+ * Sent when staff marks a Walk-in or Reservation as Done Billing / Cleared.
+ */
+export function buildThankYouReviewEmail({ guestName, partySize, franchise, reviewLink }) {
+  const branchName = franchise?.name || 'KarachiXpress';
+  const branchLocation = franchise?.location || '';
+  const branchPhone = franchise?.phone || '';
+  const name = guestName || 'Guest';
+  const cleanReviewUrl = String(reviewLink || franchise?.reviewLink || franchise?.googleReviewLink || '').trim();
+
+  const subject = `Thank You for Dining at ${branchName} — KarachiXpress`;
+
+  const reviewTextBlock = cleanReviewUrl
+    ? `\nIf you enjoyed your experience today, we would truly appreciate it if you could take a quick moment to share a 5-star Google review for ${branchName}:\n${cleanReviewUrl}\n`
+    : '';
+
+  const text = `Dear ${name},
+
+Thank you for choosing KarachiXpress (${branchName})! We truly appreciate your visit${partySize ? ` with your party of ${partySize}` : ''} and hope you enjoyed a wonderful dining experience with us.
+${reviewTextBlock}
+We look forward to welcoming you again soon!
+
+---
+${branchName}
+${branchLocation}
+${branchPhone}`;
+
+  const reviewHtmlBlock = cleanReviewUrl ? `
+    <div style="background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 18px 20px; margin: 22px 0; text-align: center;">
+      <p style="margin: 0 0 6px; font-size: 16px; color: #b45309; font-weight: 700;">⭐⭐⭐⭐⭐</p>
+      <p style="margin: 0 0 14px; font-size: 14px; color: #374151; line-height: 1.5;">
+        Loved your meal at <strong>${escapeHtml(branchName)}</strong>? Your 5-star Google review means the world to our team!
+      </p>
+      <a href="${escapeHtml(cleanReviewUrl)}" target="_blank" style="display: inline-block; background-color: #D32F2F; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 26px; border-radius: 8px; box-shadow: 0 2px 8px rgba(211,47,47,0.3);">
+        Leave a 5-Star Google Review &rarr;
+      </a>
+    </div>
+  ` : '';
+
+  const contentHtml = `
+    <p style="margin: 0 0 14px; font-size: 15px; font-weight: 600; color: #111827;">Dear ${escapeHtml(name)},</p>
+    <p style="margin: 0 0 14px;">
+      Thank you for choosing <strong>KarachiXpress (${escapeHtml(branchName)})</strong>! We truly appreciate your visit${partySize ? ` for ${escapeHtml(partySize)} guests` : ''} and hope you had a memorable meal and hospitality experience with us today.
+    </p>
+    ${reviewHtmlBlock}
+    <p style="margin: 0;">We look forward to welcoming you back again soon!</p>
+  `;
+
+  const html = wrapHtmlEmail({
+    title: subject,
+    badgeText: 'THANK YOU FOR VISITING',
+    badgeColor: '#15803d',
+    badgeBg: '#dcfce7',
+    contentHtml,
+    footerData: { name: branchName, location: branchLocation, phone: branchPhone }
+  });
+
+  return { subject, text, html };
+}
+

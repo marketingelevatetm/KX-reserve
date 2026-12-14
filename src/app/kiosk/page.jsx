@@ -8,6 +8,7 @@ import { Suspense } from 'react';
 import { LogOut, ExternalLink } from 'lucide-react';
 import { getTorontoDateStr, formatTorontoClock } from '../../lib/timezone';
 import { resolveAdminBranchAccess } from '../../lib/adminAccess';
+import { getBracketEffectiveLanes, flattenWalkinLanes, resolvePartyLaneId } from '../../lib/waitlistLanes';
 
 function KioskContent() {
   const searchParams = useSearchParams();
@@ -23,7 +24,7 @@ function KioskContent() {
 
   const [franchises, setFranchises] = useState([]);
   const [selectedBranch, setSelectedBranch] = useState(branchParam || '');
-  const [waitlist, setWaitlist] = useState({ small: [], large: [] });
+  const [rawWaitlist, setRawWaitlist] = useState([]);
   const [currentTime, setCurrentTime] = useState('');
   const [now, setNow] = useState(Date.now());
   const [activeBrackets, setActiveBrackets] = useState([]);
@@ -184,7 +185,7 @@ function KioskContent() {
     let q = query(collection(db, 'waitlist'), where('franchiseId', 'in', [selectedBranch, 'hq', 'all', '']));
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      const grouped = {};
+      const items = [];
       snapshot.forEach(doc => {
         const data = { id: doc.id, ...doc.data() };
         const createdMs = data.timestamp ? (typeof data.timestamp.toDate === 'function' ? data.timestamp.toDate().getTime() : Date.now()) : Date.now();
@@ -193,20 +194,27 @@ function KioskContent() {
         data.updatedMs = updatedMs;
 
         if (['waiting', 'ready', 'no-show'].includes(data.status)) {
-          const bId = data.bracket || 'small';
-          if (!grouped[bId]) grouped[bId] = [];
-          grouped[bId].push(data);
+          items.push(data);
         }
       });
-      
-      for(let key in grouped) {
-         grouped[key].sort((a,b) => a.position - b.position);
-      }
-      setWaitlist(grouped);
+      setRawWaitlist(items);
     });
 
     return () => { unsubBrackets(); unsubscribe(); };
   }, [selectedBranch]);
+
+  const waitlist = React.useMemo(() => {
+    const grouped = {};
+    rawWaitlist.forEach(data => {
+      const laneId = resolvePartyLaneId(data, activeBrackets);
+      if (!grouped[laneId]) grouped[laneId] = [];
+      grouped[laneId].push(data);
+    });
+    for (let key in grouped) {
+      grouped[key].sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
+    }
+    return grouped;
+  }, [rawWaitlist, activeBrackets]);
 
   const currentBranchName = franchises.find(f => f.id === selectedBranch)?.name || 'KarachiXpress';
 
@@ -453,14 +461,41 @@ function KioskContent() {
       </div>
 
       <main className="kiosk-main" style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, 340px), 1fr))`, gap: '1.5rem', marginTop: '1.5rem' }}>
-        {activeBrackets.map(b => (
-          <div className="kiosk-column" key={b.id}>
-            <h2 className="kiosk-column-title">{b.name} ({b.minSize}-{b.maxSize})</h2>
-            <div className="waitlist-list">
-              {renderList(waitlist[b.id] || [])}
+        {activeBrackets.map(b => {
+          const subLanes = getBracketEffectiveLanes(b);
+          return (
+            <div className="kiosk-column" key={b.id}>
+              <h2 className="kiosk-column-title">{b.name} ({b.minSize}-{b.maxSize})</h2>
+              {subLanes.length === 1 && !subLanes[0].isSubLane ? (
+                <div className="waitlist-list">
+                  {renderList(waitlist[subLanes[0].id] || [])}
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                  {subLanes.map(lane => (
+                    <div key={lane.id}>
+                      <div style={{
+                        fontSize: '0.9rem',
+                        fontWeight: 700,
+                        color: 'var(--color-primary)',
+                        padding: '0.25rem 0.5rem',
+                        marginBottom: '0.4rem',
+                        borderLeft: '3px solid var(--color-primary)',
+                        background: 'var(--subtle-bg)',
+                        borderRadius: '0 6px 6px 0'
+                      }}>
+                        {lane.name} ({lane.minSize}–{lane.maxSize} Guests)
+                      </div>
+                      <div className="waitlist-list">
+                        {renderList(waitlist[lane.id] || [])}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </main>
     </div>
   );
@@ -569,14 +604,15 @@ function CustomerQueuePass({ partyId, isDemo = false, demoBranchId = '' }) {
     ];
   }, [franchise]);
 
-  // In Demo Mode, synthesize a realistic preview pass & sample waiting parties across brackets when needed
-  const demoPrimaryBracketId = branchBrackets[0]?.id || 'small';
+  // In Demo Mode, synthesize a realistic preview pass & sample waiting parties across brackets & sub-lanes
+  const flatBranchLanes = React.useMemo(() => flattenWalkinLanes(branchBrackets), [branchBrackets]);
+  const demoPrimaryBracketId = flatBranchLanes[0]?.id || 'small';
   const effectiveParty = React.useMemo(() => {
     if (!isDemo) return party;
     return {
       id: 'demo-guest-self',
       name: 'Ayesha Khan (Sample)',
-      partySize: 4,
+      partySize: Math.max(2, Number(flatBranchLanes[0]?.minSize) || 2),
       bracket: demoPrimaryBracketId,
       position: 2,
       estWaitTimeMins: 20,
@@ -585,46 +621,46 @@ function CustomerQueuePass({ partyId, isDemo = false, demoBranchId = '' }) {
       createdMs: now - 11 * 60 * 1000,
       updatedMs: now - 65 * 1000
     };
-  }, [isDemo, party, demoPrimaryBracketId, demoStatus, targetFranchiseId]);
+  }, [isDemo, party, demoPrimaryBracketId, demoStatus, targetFranchiseId, flatBranchLanes]);
 
   const effectiveWaitlist = React.useMemo(() => {
     if (!isDemo) return branchWaitlist;
     if (branchWaitlist.length > 0) {
-      // Blend real live waitlist + preview self entry if not already in the list
       return branchWaitlist;
     }
     const sampleItems = [];
-    branchBrackets.forEach((b, bIdx) => {
-      if (bIdx === 0) {
+    flatBranchLanes.forEach((lane, lIdx) => {
+      if (lIdx === 0) {
         sampleItems.push(
-          { id: 'demo-g1', name: 'Hamza Tariq', partySize: Math.max(2, Number(b.minSize) || 2), bracket: b.id, position: 1, status: 'ready', estWaitTimeMins: 15 },
-          { id: 'demo-guest-self', name: 'Ayesha Khan (Sample)', partySize: 4, bracket: b.id, position: 2, status: demoStatus === 'ready' ? 'ready' : 'waiting', estWaitTimeMins: 20 },
-          { id: 'demo-g3', name: 'Omar Farooq', partySize: Math.min(Number(b.maxSize) || 4, 4), bracket: b.id, position: 3, status: 'waiting', estWaitTimeMins: 25 }
+          { id: 'demo-g1', name: 'Hamza Tariq', partySize: Number(lane.minSize) || 2, bracket: lane.id, position: 1, status: 'ready', estWaitTimeMins: 15 },
+          { id: 'demo-guest-self', name: 'Ayesha Khan (Sample)', partySize: Number(lane.maxSize) || 4, bracket: lane.id, position: 2, status: demoStatus === 'ready' ? 'ready' : 'waiting', estWaitTimeMins: 20 },
+          { id: 'demo-g3', name: 'Omar Farooq', partySize: Number(lane.maxSize) || 4, bracket: lane.id, position: 3, status: 'waiting', estWaitTimeMins: 25 }
         );
       } else {
         sampleItems.push(
-          { id: `demo-b${bIdx}-1`, name: 'Sana Siddiqui', partySize: Math.max(Number(b.minSize) || 5, 5), bracket: b.id, position: 1, status: 'waiting', estWaitTimeMins: 30 },
-          { id: `demo-b${bIdx}-2`, name: 'Bilal Ahmed', partySize: Math.min(Number(b.maxSize) || 8, 7), bracket: b.id, position: 2, status: 'waiting', estWaitTimeMins: 40 }
+          { id: `demo-l${lIdx}-1`, name: 'Sana Siddiqui', partySize: Number(lane.minSize) || 5, bracket: lane.id, position: 1, status: 'waiting', estWaitTimeMins: 30 },
+          { id: `demo-l${lIdx}-2`, name: 'Bilal Ahmed', partySize: Number(lane.maxSize) || 8, bracket: lane.id, position: 2, status: 'waiting', estWaitTimeMins: 40 }
         );
       }
     });
     return sampleItems;
-  }, [isDemo, branchWaitlist, branchBrackets, demoStatus]);
+  }, [isDemo, branchWaitlist, flatBranchLanes, demoStatus]);
 
-  // Keep partiesAhead updated live from effectiveWaitlist
+  // Keep partiesAhead updated live strictly within the guest's exact lane
   useEffect(() => {
     if (!effectiveParty) {
       setPartiesAhead(0);
       return;
     }
+    const myLaneId = resolvePartyLaneId(effectiveParty, branchBrackets);
     const count = effectiveWaitlist.filter(item =>
       item.id !== effectiveParty.id &&
-      (item.bracket || 'small') === (effectiveParty.bracket || 'small') &&
+      resolvePartyLaneId(item, branchBrackets) === myLaneId &&
       (Number(item.position) || 0) < (Number(effectiveParty.position) || 0) &&
       item.status === 'waiting'
     ).length;
     setPartiesAhead(count);
-  }, [effectiveParty, effectiveWaitlist]);
+  }, [effectiveParty, effectiveWaitlist, branchBrackets]);
 
   if (loading) {
     return (
@@ -840,9 +876,11 @@ function CustomerQueuePass({ partyId, isDemo = false, demoBranchId = '' }) {
 
         <div className="customer-pass-brackets-grid">
           {branchBrackets.map((b) => {
-            const bracketItems = effectiveWaitlist
-              .filter(item => (item.bracket || 'small') === b.id)
-              .sort((a, c) => (Number(a.position) || 0) - (Number(c.position) || 0));
+            const subLanes = getBracketEffectiveLanes(b);
+            const totalBracketWaiting = subLanes.reduce(
+              (sum, lane) => sum + effectiveWaitlist.filter(item => resolvePartyLaneId(item, branchBrackets) === lane.id).length,
+              0
+            );
 
             return (
               <div className="customer-pass-bracket-col" key={b.id}>
@@ -852,68 +890,96 @@ function CustomerQueuePass({ partyId, isDemo = false, demoBranchId = '' }) {
                     <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>{b.minSize}-{b.maxSize} Guests</div>
                   </div>
                   <span className="badge badge-warning" style={{ fontSize: '0.74rem' }}>
-                    {bracketItems.length} waiting
+                    {totalBracketWaiting} waiting
                   </span>
                 </div>
 
-                {bracketItems.length === 0 ? (
-                  <div style={{ padding: '1.25rem 0.5rem', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '0.84rem', fontStyle: 'italic' }}>
-                    No parties currently waiting
-                  </div>
-                ) : (
-                  bracketItems.map((item) => {
-                    const isMe = item.id === activePass.id;
-                    const isReady = item.status === 'ready';
-                    return (
-                      <div
-                        key={item.id}
-                        className={`customer-pass-queue-row ${isMe ? 'is-me' : ''} ${isReady ? 'is-ready' : ''}`}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0, flex: 1 }}>
-                          <span style={{ fontWeight: 800, fontSize: '1.08rem', color: isReady ? 'var(--color-success)' : 'var(--color-primary)', minWidth: '30px' }}>
-                            #{item.position}
-                          </span>
-                          {isMe ? (
-                            <div style={{ minWidth: 0 }}>
-                              <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--color-text)', display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
-                                <span className="badge badge-primary" style={{ fontSize: '0.65rem', padding: '0.1rem 0.4rem' }}>YOU</span>
-                              </div>
-                              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
-                                {item.partySize} Guests
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="customer-pass-blurred" aria-hidden="true" style={{ minWidth: 0 }}>
-                              <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--color-text)' }}>
-                                Guest Party
-                              </div>
-                              <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
-                                Private Member
-                              </div>
-                            </div>
-                          )}
+                {subLanes.map(lane => {
+                  const laneItems = effectiveWaitlist
+                    .filter(item => resolvePartyLaneId(item, branchBrackets) === lane.id)
+                    .sort((a, c) => (Number(a.position) || 0) - (Number(c.position) || 0));
+
+                  return (
+                    <div key={lane.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginTop: lane.isSubLane ? '0.55rem' : 0 }}>
+                      {lane.isSubLane && (
+                        <div style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: '0.28rem 0.5rem',
+                          borderRadius: '6px',
+                          background: 'var(--subtle-bg)',
+                          borderLeft: '3px solid var(--color-primary)',
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          color: 'var(--color-text)'
+                        }}>
+                          <span>{lane.name} ({lane.minSize}–{lane.maxSize})</span>
+                          <span style={{ color: 'var(--color-text-muted)', fontWeight: 600 }}>{laneItems.length} in line</span>
                         </div>
-                        {isMe ? (
-                          <span
-                            className={`badge ${isReady ? 'badge-success' : 'badge-warning'}`}
-                            style={{ fontSize: '0.68rem', whiteSpace: 'nowrap' }}
-                          >
-                            {isReady ? 'READY' : `~${item.estWaitTimeMins || 15}m`}
-                          </span>
-                        ) : (
-                          <span
-                            aria-hidden="true"
-                            className={`badge customer-pass-blurred ${isReady ? 'badge-success' : 'badge-warning'}`}
-                            style={{ fontSize: '0.68rem', whiteSpace: 'nowrap' }}
-                          >
-                            {isReady ? 'READY' : '~15m'}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
+                      )}
+
+                      {laneItems.length === 0 ? (
+                        <div style={{ padding: lane.isSubLane ? '0.6rem 0.5rem' : '1.25rem 0.5rem', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '0.82rem', fontStyle: 'italic' }}>
+                          No parties currently waiting
+                        </div>
+                      ) : (
+                        laneItems.map((item) => {
+                          const isMe = item.id === activePass.id;
+                          const isReady = item.status === 'ready';
+                          return (
+                            <div
+                              key={item.id}
+                              className={`customer-pass-queue-row ${isMe ? 'is-me' : ''} ${isReady ? 'is-ready' : ''}`}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0, flex: 1 }}>
+                                <span style={{ fontWeight: 800, fontSize: '1.08rem', color: isReady ? 'var(--color-success)' : 'var(--color-primary)', minWidth: '30px' }}>
+                                  #{item.position}
+                                </span>
+                                {isMe ? (
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--color-text)', display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
+                                      <span className="badge badge-primary" style={{ fontSize: '0.65rem', padding: '0.1rem 0.4rem' }}>YOU</span>
+                                    </div>
+                                    <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
+                                      {item.partySize} Guests
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="customer-pass-blurred" aria-hidden="true" style={{ minWidth: 0 }}>
+                                    <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--color-text)' }}>
+                                      Guest Party
+                                    </div>
+                                    <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
+                                      Private Member
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                              {isMe ? (
+                                <span
+                                  className={`badge ${isReady ? 'badge-success' : 'badge-warning'}`}
+                                  style={{ fontSize: '0.68rem', whiteSpace: 'nowrap' }}
+                                >
+                                  {isReady ? 'READY' : `~${item.estWaitTimeMins || 15}m`}
+                                </span>
+                              ) : (
+                                <span
+                                  aria-hidden="true"
+                                  className={`badge customer-pass-blurred ${isReady ? 'badge-success' : 'badge-warning'}`}
+                                  style={{ fontSize: '0.68rem', whiteSpace: 'nowrap' }}
+                                >
+                                  {isReady ? 'READY' : '~15m'}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             );
           })}

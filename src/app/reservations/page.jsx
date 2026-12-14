@@ -667,7 +667,7 @@ export default function ReservationsPage() {
                           key={r.id}
                           className="reservation-item-card"
                           style={{
-                            borderLeftColor: r.type === 'ramadan' ? '#f59e0b' : r.status === 'seated' ? 'var(--color-success)' : 'var(--color-text-muted)'
+                            borderLeftColor: r.type === 'ramadan' ? '#f59e0b' : ['seated', 'completed'].includes(r.status) ? 'var(--color-success)' : 'var(--color-text-muted)'
                           }}
                         >
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.45rem' }}>
@@ -679,8 +679,8 @@ export default function ReservationsPage() {
                                 </span>
                               )}
                             </div>
-                            <span className={`badge ${r.status === 'seated' ? 'badge-success' : r.status === 'cancelled' || r.status === 'declined' ? 'badge-error' : 'badge-warning'}`}>
-                              {r.status.toUpperCase()}
+                            <span className={`badge ${['seated', 'completed'].includes(r.status) ? 'badge-success' : r.status === 'cancelled' || r.status === 'declined' ? 'badge-error' : 'badge-warning'}`}>
+                              {r.status === 'completed' ? 'COMPLETED' : r.status.toUpperCase()}
                             </span>
                           </div>
 

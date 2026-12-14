@@ -21,10 +21,19 @@ import {
   parseTorontoDateTimeMs,
   getTorontoDayOfWeek,
   formatTorontoDate,
-  getTorontoHour
+  getTorontoHour,
+  getTorontoTimeHHMM,
+  addMinutesToHHMM
 } from '../src/lib/timezone.js';
 import { resolveAdminBranchAccess } from '../src/lib/adminAccess.js';
 import { computeWalkinReportingMetrics } from '../src/lib/reportingMetrics.js';
+import { buildThankYouReviewEmail } from '../src/lib/emailTemplates.js';
+import {
+  getBracketEffectiveLanes,
+  flattenWalkinLanes,
+  matchWalkinLane,
+  resolvePartyLaneId
+} from '../src/lib/waitlistLanes.js';
 
 // =========================================================================
 // Helper: Extracted exact checkExpiration logic from src/app/kiosk/page.jsx
@@ -387,7 +396,7 @@ test('Admin Clock & Walk-in Adults/Kids/Infants Auto-Calc: total includes all gu
   assert.ok(adminSrc.includes('const nextTotal = nextAdults + nextKids + nextInfants;'), 'handleCountChange must recalculate bracket matching including infants');
   assert.ok(adminSrc.includes('infantsCount: infantsNum'), 'WaitlistTab must store infantsCount alongside adultsCount and kidsCount');
   assert.ok(!adminSrc.includes('Array.from({length: 19}'), 'WaitlistTab must not use hardcoded 2..20 dropdown');
-  assert.ok(adminSrc.includes('if (!matchingBracket)'), 'WaitlistTab must reject out-of-bracket sizes cleanly');
+  assert.ok(adminSrc.includes('if (!matchingLane)'), 'WaitlistTab must reject out-of-bracket sizes cleanly');
 });
 
 test('Reservation & Walk-in Slot Sorting: Settings bracket move/sort + Waitlist queue move', () => {
@@ -644,4 +653,185 @@ test('Reporting Walk-in Wait SLA, Per-Franchise Avg Wait & Over-Committed List',
   assert.ok(adminSrc.includes('computeWalkinReportingMetrics'), 'ReportingTab must compute walk-in wait and over-committed metrics');
   assert.ok(adminSrc.includes('Walk-in Guests Who Waited Longer Than Committed Time'), 'ReportingTab must display guests who waited longer than committed');
   assert.ok(adminSrc.includes('bracket-compact-row'), 'Settings and Ramadan brackets must use compact single-row layout');
+});
+
+test('Walk-In Table Blocking & Early Billing Clear (completed) Lifecycle', () => {
+  // 1. Time helper checks
+  assert.equal(addMinutesToHHMM('18:15', 90), '19:45');
+  assert.equal(addMinutesToHHMM('23:10', 90), '23:59', 'Late-night durations must clamp cleanly at 23:59');
+  assert.match(getTorontoTimeHHMM(Date.UTC(2026, 6, 15, 22, 30)), /^\d{2}:\d{2}$/);
+
+  // 2. Walk-in blocking Table 5 from 18:00 - 19:30 blocks conflicting online/reservation bookings
+  const walkinBlock = {
+    id: 'wk-block-1',
+    isWalkinBlock: true,
+    name: 'Walkin Family',
+    franchiseId: 'mississauga',
+    date: '2026-12-14',
+    time: '18:00',
+    endTime: '19:30',
+    table: '5',
+    tables: ['5'],
+    status: 'seated',
+  };
+
+  const blockedConflict = findTableConflict({
+    tableLabel: '5',
+    date: '2026-12-14',
+    time: '18:30',
+    franchiseId: 'mississauga',
+    reservations: [walkinBlock],
+  });
+  assert.equal(blockedConflict?.id, 'wk-block-1', 'Active seated walk-in block must lock Table 5 from conflicting bookings');
+  assert.equal(
+    getTableBookingsForDate({ tableLabel: '5', date: '2026-12-14', franchiseId: 'mississauga', reservations: [walkinBlock] }).length,
+    1
+  );
+
+  // 3. Clearing table early -> status becomes 'completed', freeing Table 5 immediately!
+  const clearedBlock = { ...walkinBlock, status: 'completed' };
+  const afterClearConflict = findTableConflict({
+    tableLabel: '5',
+    date: '2026-12-14',
+    time: '18:30',
+    franchiseId: 'mississauga',
+    reservations: [clearedBlock],
+  });
+  assert.equal(afterClearConflict, null, 'Marking party completed must immediately make Table 5 available');
+  assert.equal(
+    getTableBookingsForDate({ tableLabel: '5', date: '2026-12-14', franchiseId: 'mississauga', reservations: [clearedBlock] }).length,
+    0
+  );
+
+  // 4. Cross-file source wiring checks
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+  const rwSrc = fs.readFileSync(new URL('../src/components/admin/ReservationWorkspace.jsx', import.meta.url), 'utf8');
+  const ramadanSrc = fs.readFileSync(new URL('../src/app/ramadan/page.jsx', import.meta.url), 'utf8');
+  const custResSrc = fs.readFileSync(new URL('../src/app/reservations/page.jsx', import.meta.url), 'utf8');
+
+  assert.ok(adminSrc.includes('openWalkinTableModal') && adminSrc.includes('confirmWalkinTableBlock'), 'WaitlistTab must support walk-in table blocking');
+  assert.ok(adminSrc.includes('clearWalkinTable'), 'Today Seated Walk-ins must support 1-click early billing table clear');
+  assert.ok(adminSrc.includes('if (item.isWalkinBlock) return false;'), 'ReportingTab must exclude linked walk-in blocks to prevent double counting');
+  assert.ok(adminSrc.includes("r.status === 'seated' || r.status === 'completed'"), 'ReportingTab must include completed reservations alongside seated');
+  assert.ok(rwSrc.includes('const activeTicket = useMemo'), 'ReservationWorkspace must define activeTicket before evalDate');
+  assert.ok(rwSrc.includes('clearAndMakeTableAvailable'), 'ReservationWorkspace must support 1-click quick table clear');
+  assert.ok(rwSrc.includes("if (currentStatus === 'completed') {\n      targetStatus = 'seated';"), 'Manager Revert must support reverting completed back to seated');
+  assert.ok(rwSrc.includes('Seated Now'), 'Floor Plan must display Seated Now 1-tap quick clear bar');
+  assert.ok(ramadanSrc.includes("'completed'"), 'Ramadan daily capacity must keep counting completed/cleared bookings');
+  assert.ok(custResSrc.includes("'completed'"), 'Customer portal history must style completed reservations cleanly');
+});
+
+test('Walk-In to Reservations Sync & Branch Google Review Link Post-Billing Notifications', () => {
+  // 1. Thank You email template with branch Google 5-star review link
+  const franchise = {
+    id: 'mississauga',
+    name: 'KarachiXpress Mississauga',
+    location: '123 Hurontario St',
+    phone: '+1 (905) 555-0199',
+    reviewLink: 'https://g.page/r/kx-mississauga-5star/review'
+  };
+
+  const withLink = buildThankYouReviewEmail({
+    guestName: 'Zainab',
+    partySize: 4,
+    franchise,
+    reviewLink: franchise.reviewLink
+  });
+  assert.ok(withLink.subject.includes('KarachiXpress Mississauga'));
+  assert.ok(withLink.text.includes('https://g.page/r/kx-mississauga-5star/review'));
+  assert.ok(withLink.html.includes('Leave a 5-Star Google Review'));
+  assert.ok(withLink.html.includes('https://g.page/r/kx-mississauga-5star/review'));
+
+  // Without review link -> clean thank-you fallback without broken anchor
+  const withoutLink = buildThankYouReviewEmail({
+    guestName: 'Omar',
+    partySize: 2,
+    franchise: { name: 'KarachiXpress Ajax' },
+    reviewLink: ''
+  });
+  assert.ok(withoutLink.text.includes('Thank you for choosing KarachiXpress'));
+  assert.ok(!withoutLink.html.includes('Leave a 5-Star Google Review'));
+
+  // 2. Sync & notification wiring checks across Reservations, Waitlist, Settings & Notifications
+  const rwSrc = fs.readFileSync(new URL('../src/components/admin/ReservationWorkspace.jsx', import.meta.url), 'utf8');
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+  const notifSrc = fs.readFileSync(new URL('../src/lib/notifications.js', import.meta.url), 'utf8');
+
+  assert.ok(!rwSrc.includes("query(collection(db, 'reservations'), orderBy('timestamp', 'desc'))"), 'ReservationWorkspace query must not drop docs missing timestamp via Firestore orderBy');
+  assert.ok(rwSrc.includes("if ((st === 'confirmed' || st === 'seated') && getReservationTableLabels(r).length === 0) return true;"), 'Unassigned seated walk-ins must appear in Needs Table rail for Floor Plan assignment');
+  assert.ok(rwSrc.includes('triggerThankYouReviewNotifications'), 'ReservationWorkspace must trigger Thank You + Review notification on billing clear');
+  assert.ok(adminSrc.includes('linkedReservationId = savedRes.id'), 'Marking walk-in Seated must link a Reservation record for instant visibility');
+  assert.ok(adminSrc.includes('Google 5-Star Review Link (Per Branch)'), 'SettingsTab must provide per-branch Google 5-Star Review Link input');
+  assert.ok(adminSrc.includes('reviewNotificationSent: true'), 'Both Waitlist & Reservations must guard against duplicate review dispatches');
+  assert.ok(adminSrc.includes('{!w.tableCleared && (\n                      <button\n                        type="button"\n                        className="btn"\n                        onClick={() => toggleOrderPlaced(w)}'), 'Done billing must hide the Order Placed (Tap to Undo) button cleanly');
+  assert.ok(notifSrc.includes('triggerThankYouReviewNotifications'), 'notifications.js must export triggerThankYouReviewNotifications');
+
+  // 3. Shared saveTableReservationBlock helper + virtual walk-in sync checks
+  const helperSrc = fs.readFileSync(new URL('../src/lib/tableReservations.js', import.meta.url), 'utf8');
+  assert.ok(helperSrc.includes('export async function saveTableReservationBlock'), 'Shared tableReservations helper must export saveTableReservationBlock');
+  assert.ok(rwSrc.includes('saveTableReservationBlock'), 'ReservationWorkspace manual bookings must use saveTableReservationBlock');
+  assert.ok(adminSrc.includes('saveTableReservationBlock'), 'WaitlistTab walk-in table blocks & seating must use saveTableReservationBlock');
+  assert.ok(rwSrc.includes('seatedWalkins') && rwSrc.includes('_isVirtualWalkin'), 'ReservationWorkspace must also merge live seated walk-ins directly from waitlist');
+  assert.ok(rwSrc.includes("setRailFilter('walkins')"), 'Chef Receipt Rail must provide a dedicated Walk-ins filter tab');
+});
+
+test('Walk-In Parent Brackets with Independent Sub-Lanes (6 vs 8 Separation)', () => {
+  const brackets = [
+    {
+      id: 'small',
+      name: 'Small',
+      minSize: 1,
+      maxSize: 4,
+      lanes: [
+        { id: 'small_1_2', name: '1-2 People', minSize: 1, maxSize: 2 },
+        { id: 'small_3_4', name: '3-4 People', minSize: 3, maxSize: 4 }
+      ]
+    },
+    {
+      id: 'medium',
+      name: 'Medium',
+      minSize: 5,
+      maxSize: 8,
+      lanes: [
+        { id: 'medium_5_6', name: '5-6 People', minSize: 5, maxSize: 6 },
+        { id: 'medium_7_8', name: '7-8 People', minSize: 7, maxSize: 8 }
+      ]
+    },
+    {
+      id: 'large',
+      name: 'Large',
+      minSize: 9,
+      maxSize: 18
+    }
+  ];
+
+  // Flatten lanes: 2 under Small, 2 under Medium, 1 single lane under Large
+  const flat = flattenWalkinLanes(brackets);
+  assert.equal(flat.length, 5);
+  assert.equal(getBracketEffectiveLanes(brackets[2]).length, 1);
+  assert.equal(getBracketEffectiveLanes(brackets[2])[0].isSubLane, false);
+
+  // Party of 6 and Party of 8 route to completely separate Medium lanes
+  const match6 = matchWalkinLane({ partySize: 6, brackets });
+  const match8 = matchWalkinLane({ partySize: 8, brackets });
+  assert.equal(match6.id, 'medium_5_6');
+  assert.equal(match8.id, 'medium_7_8');
+  assert.notEqual(match6.id, match8.id);
+
+  // Large group without split stays in single Large lane
+  const match12 = matchWalkinLane({ partySize: 12, brackets });
+  assert.equal(match12.id, 'large');
+
+  // Legacy queued item with parent id "medium" auto-resolves into exact sub-lane by partySize
+  assert.equal(resolvePartyLaneId({ bracket: 'medium', partySize: 6 }, brackets), 'medium_5_6');
+  assert.equal(resolvePartyLaneId({ bracket: 'medium', partySize: 8 }, brackets), 'medium_7_8');
+  assert.equal(resolvePartyLaneId({ bracket: 'small', partySize: 2 }, brackets), 'small_1_2');
+  assert.equal(resolvePartyLaneId({ bracket: 'small_3_4', partySize: 4 }, brackets), 'small_3_4');
+
+  // UI wiring verification across Settings, Waitlist & Kiosk
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+  const kioskSrc = fs.readFileSync(new URL('../src/app/kiosk/page.jsx', import.meta.url), 'utf8');
+  assert.ok(adminSrc.includes('addKioskSubLane') && adminSrc.includes('+ Split Lanes'), 'SettingsTab must support splitting a kiosk bracket into sub-lanes');
+  assert.ok(adminSrc.includes('getBracketEffectiveLanes') && adminSrc.includes('resolvePartyLaneId'), 'WaitlistTab must route and render parties by sub-lane');
+  assert.ok(kioskSrc.includes('getBracketEffectiveLanes') && kioskSrc.includes('resolvePartyLaneId'), 'Kiosk TV & Customer Pass must isolate positions per sub-lane');
 });

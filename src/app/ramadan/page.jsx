@@ -143,7 +143,7 @@ export default function RamadanBuffetPage() {
         let taken = 0;
         snap.forEach(d => {
           const r = d.data();
-          if (['confirmed', 'pending', 'seated'].includes(r.status)) {
+          if (['confirmed', 'pending', 'seated', 'completed'].includes(r.status)) {
             taken += (r.partySize || 1);
           }
         });

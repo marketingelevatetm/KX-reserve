@@ -28,10 +28,12 @@ import {
   setDoc
 } from 'firebase/firestore';
 import { auth, db, firebaseConfig } from '../../firebase';
-import { triggerReservationNotifications, triggerWaitlistNotifications } from '../../lib/notifications';
+import { triggerReservationNotifications, triggerWaitlistNotifications, triggerThankYouReviewNotifications } from '../../lib/notifications';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
-import { getTorontoDateStr, addDaysToTorontoDateStr, parseTorontoDateTimeMs, formatTorontoDate, getTorontoHour, formatTorontoClock } from '../../lib/timezone';
-import { getAllTablesFromFloorPlan, evaluateTableCapacity } from '../../lib/floorPlanPresets';
+import { getTorontoDateStr, addDaysToTorontoDateStr, parseTorontoDateTimeMs, formatTorontoDate, getTorontoHour, formatTorontoClock, getTorontoTimeHHMM, addMinutesToHHMM } from '../../lib/timezone';
+import { getAllTablesFromFloorPlan, evaluateTableCapacity, findTableConflict, formatTime12h, getReservationTableLabels, formatAssignedTables } from '../../lib/floorPlanPresets';
+import { saveTableReservationBlock } from '../../lib/tableReservations';
+import { getBracketEffectiveLanes, flattenWalkinLanes, matchWalkinLane, resolvePartyLaneId } from '../../lib/waitlistLanes';
 import { resolveAdminBranchAccess } from '../../lib/adminAccess';
 import { computeWalkinReportingMetrics } from '../../lib/reportingMetrics';
 import { 
@@ -532,7 +534,7 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
     () => resolveAdminBranchAccess({ role: userRole, franchiseId: userFranchiseId, franchiseIds: userFranchiseIds }),
     [userRole, userFranchiseId, JSON.stringify(userFranchiseIds)]
   );
-  const [waitlist, setWaitlist] = useState({});
+  const [rawActiveWaitlist, setRawActiveWaitlist] = useState([]);
   const [historyList, setHistoryList] = useState([]);
   const [franchises, setFranchises] = useState([]);
   const [waitlistView, setWaitlistView] = useState('queue'); // 'queue' | 'today_seated' | 'history'
@@ -540,6 +542,9 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
   const [branchFilter, setBranchFilter] = useState(access.isMultiBranch ? 'all' : access.primaryBranchId);
   const [searchTerm, setSearchTerm] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [todayReservations, setTodayReservations] = useState([]);
+  const [walkinTableModal, setWalkinTableModal] = useState(null);
+  const [savingWalkinTable, setSavingWalkinTable] = useState(false);
   const [newParty, setNewParty] = useState({
     name: '',
     phone: '',
@@ -565,7 +570,22 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
 
   useEffect(() => {
     const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
-      const list = snap.docs.map(d => ({ id: d.id, name: d.data().name })).filter(f => f.id !== 'hq');
+      const list = snap.docs
+        .map(d => {
+          const dt = d.data();
+          return {
+            id: d.id,
+            name: dt.name,
+            slug: dt.slug || '',
+            location: dt.location || '',
+            phone: dt.phone || '',
+            reviewLink: dt.reviewLink || dt.googleReviewLink || '',
+            kioskBrackets: dt.kioskBrackets || [],
+            partyBrackets: dt.partyBrackets || [],
+            floorPlan: dt.floorPlan || null
+          };
+        })
+        .filter(f => f.id !== 'hq');
       setFranchises(list);
       const allowed = access.filterAccessibleBranches(list);
       setNewParty(prev => {
@@ -574,33 +594,42 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
       });
     });
 
+    const todayResDate = getTorontoDateStr();
+    const unsubTodayRes = onSnapshot(
+      query(collection(db, 'reservations'), where('date', '==', todayResDate)),
+      snap => {
+        const resArr = [];
+        snap.forEach(d => {
+          const r = { id: d.id, ...d.data() };
+          if (access.canAccessBranch(r.franchiseId)) resArr.push(r);
+        });
+        setTodayReservations(resArr);
+      }
+    );
+
     const q = query(collection(db, 'waitlist'));
     const unsub = onSnapshot(q, (snap) => {
-      const grouped = {};
+      const activeArr = [];
       const historyArr = [];
       snap.forEach(doc => {
         const d = { id: doc.id, ...doc.data() };
         if (!access.canAccessBranch(d.franchiseId)) return;
 
         if (['waiting', 'ready'].includes(d.status)) {
-          const bId = d.bracket || 'small';
-          if (!grouped[bId]) grouped[bId] = [];
-          grouped[bId].push(d);
+          activeArr.push(d);
         } else {
           historyArr.push(d);
         }
       });
 
-      for (let key in grouped) {
-        grouped[key].sort((a, b) => a.position - b.position);
-      }
       historyArr.sort((a, b) => (b.timestamp?.toMillis ? b.timestamp.toMillis() : 0) - (a.timestamp?.toMillis ? a.timestamp.toMillis() : 0));
-      setWaitlist(grouped);
+      setRawActiveWaitlist(activeArr);
       setHistoryList(historyArr);
     });
     return () => {
       unsub();
       unsubF();
+      unsubTodayRes();
     };
   }, [access.primaryBranchId, access.isMultiBranch, JSON.stringify(access.allowedBranchIds)]);
 
@@ -630,29 +659,52 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
     return () => unsub();
   }, [newParty.franchiseId, access.isMultiBranch, access.primaryBranchId]);
 
+  const getPartyEffectiveLane = React.useCallback((party) => {
+    const fDoc = franchises.find(f => f.id === party.franchiseId);
+    const brks = (fDoc?.kioskBrackets && fDoc.kioskBrackets.length > 0)
+      ? fDoc.kioskBrackets
+      : activeBrackets;
+    return resolvePartyLaneId(party, brks);
+  }, [franchises, activeBrackets]);
+
+  const waitlist = React.useMemo(() => {
+    const grouped = {};
+    rawActiveWaitlist.forEach(d => {
+      const laneId = getPartyEffectiveLane(d);
+      if (!grouped[laneId]) grouped[laneId] = [];
+      grouped[laneId].push(d);
+    });
+    for (const key in grouped) {
+      grouped[key].sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
+    }
+    return grouped;
+  }, [rawActiveWaitlist, getPartyEffectiveLane]);
+
   const adultsNum = Math.max(0, parseInt(newParty.adultsCount, 10) || 0);
   const kidsNum = Math.max(0, parseInt(newParty.kidsCount, 10) || 0);
   const infantsNum = Math.max(0, parseInt(newParty.infantsCount, 10) || 0);
   // Total party size includes all guests: Adults + Kids + Infants
   const totalSeatedCount = adultsNum + kidsNum + infantsNum;
 
+  const activeLanes = React.useMemo(
+    () => flattenWalkinLanes(activeBrackets),
+    [activeBrackets]
+  );
+
   const autoMatchedBracket = React.useMemo(() => {
-    if (activeBrackets.length === 0 || totalSeatedCount <= 0) return null;
-    return activeBrackets.find(
-      b => totalSeatedCount >= Number(b.minSize) && totalSeatedCount <= Number(b.maxSize)
-    ) || null;
+    return matchWalkinLane({ partySize: totalSeatedCount, brackets: activeBrackets });
   }, [activeBrackets, totalSeatedCount]);
 
-  // Resolve effective bracket (respecting explicit bracket click on overlapping boundaries, else auto-matched)
+  // Resolve effective lane (respecting explicit sub-lane click on overlapping boundaries, else auto-matched)
   const effectiveBracket = React.useMemo(() => {
-    if (totalSeatedCount <= 0) return null;
-    const explicit = activeBrackets.find(
-      b => b.id === newParty.bracket && totalSeatedCount >= Number(b.minSize) && totalSeatedCount <= Number(b.maxSize)
-    );
-    return explicit || autoMatchedBracket;
-  }, [activeBrackets, newParty.bracket, totalSeatedCount, autoMatchedBracket]);
+    return matchWalkinLane({
+      partySize: totalSeatedCount,
+      preferredLaneId: newParty.bracket,
+      brackets: activeBrackets
+    });
+  }, [activeBrackets, newParty.bracket, totalSeatedCount]);
 
-  // Keep bracket auto-assigned whenever Adults/Kids or activeBrackets change
+  // Keep bracket auto-assigned whenever Adults/Kids/Infants or activeBrackets change
   useEffect(() => {
     const nextBracketId = effectiveBracket ? effectiveBracket.id : '';
     setNewParty(prev => (prev.bracket === nextBracketId ? prev : { ...prev, bracket: nextBracketId }));
@@ -666,21 +718,21 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
       const nextKids = Math.max(0, parseInt(next.kidsCount, 10) || 0);
       const nextInfants = Math.max(0, parseInt(next.infantsCount, 10) || 0);
       const nextTotal = nextAdults + nextKids + nextInfants;
-      const autoB = activeBrackets.find(b => nextTotal >= Number(b.minSize) && nextTotal <= Number(b.maxSize));
+      const autoL = matchWalkinLane({ partySize: nextTotal, brackets: activeBrackets });
       return {
         ...next,
-        bracket: autoB ? autoB.id : ''
+        bracket: autoL ? autoL.id : ''
       };
     });
   };
 
-  const handleSelectBracket = (b) => {
-    const min = Math.max(1, Number(b.minSize) || 1);
-    const max = Math.max(min, Number(b.maxSize) || min);
+  const handleSelectBracket = (lane) => {
+    const min = Math.max(1, Number(lane.minSize) || 1);
+    const max = Math.max(min, Number(lane.maxSize) || min);
     const inRange = totalSeatedCount >= min && totalSeatedCount <= max && adultsNum >= 1;
     setNewParty(prev => ({
       ...prev,
-      bracket: b.id,
+      bracket: lane.id,
       adultsCount: inRange ? prev.adultsCount : min,
       kidsCount: inRange ? prev.kidsCount : 0,
       infantsCount: inRange ? prev.infantsCount : 0
@@ -699,12 +751,12 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
       return alert('Total walk-in people (Adults + Kids + Infants) must be at least 1.');
     }
 
-    const matchingBracket = effectiveBracket;
-    if (!matchingBracket) {
-      return alert(`Total walk-in count of ${totalSeatedCount} (Adults + Kids + Infants) does not match any configured waitlist bracket for this branch.`);
+    const matchingLane = effectiveBracket;
+    if (!matchingLane) {
+      return alert(`Total walk-in count of ${totalSeatedCount} (Adults + Kids + Infants) does not match any configured waitlist lane for this branch.`);
     }
 
-    const targetBracketId = matchingBracket.id;
+    const targetBracketId = matchingLane.id;
     const branchQueueCount = (waitlist[targetBracketId] || []).filter(p => p.franchiseId === targetFid).length;
     const position = branchQueueCount + 1;
     const formattedPhone = formatPhoneNumber(newParty.phone);
@@ -720,6 +772,7 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
         kidsCount: kidsNum,
         infantsCount: infantsNum,
         bracket: targetBracketId,
+        parentBracketId: matchingLane.parentId || targetBracketId,
         position,
         status: 'waiting',
         franchiseId: targetFid,
@@ -735,8 +788,9 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
         ...partyPayload
       }, fDoc);
 
-      const defaultMin = Math.max(1, Number(activeBrackets[0]?.minSize) || 2);
-      const defaultBracket = activeBrackets.find(b => defaultMin >= Number(b.minSize) && defaultMin <= Number(b.maxSize)) || activeBrackets[0];
+      const defaultLane = activeLanes[0];
+      const defaultMin = Math.max(1, Number(defaultLane?.minSize) || 2);
+      const defaultBracket = matchWalkinLane({ partySize: defaultMin, brackets: activeBrackets }) || defaultLane;
       setNewParty({
         name: '',
         phone: '',
@@ -759,21 +813,48 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
       const batch = writeBatch(db);
       const partyRef = doc(db, 'waitlist', party.id);
       const statusUpdate = { status: newStatus, statusUpdatedAt: serverTimestamp() };
-      if (newStatus === 'seated') statusUpdate.seatedAt = serverTimestamp();
+      const fObj = franchises.find(f => f.id === party.franchiseId) || { id: party.franchiseId, name: 'KarachiXpress' };
+
+      if (newStatus === 'seated') {
+        statusUpdate.seatedAt = serverTimestamp();
+        statusUpdate.tableCleared = false;
+        if (!party.linkedReservationId) {
+          const nowHHMM = getTorontoTimeHHMM();
+          const savedRes = await saveTableReservationBlock({
+            db,
+            franchise: fObj,
+            reservations: todayReservations,
+            name: party.name || 'Walk-in Guest',
+            phone: party.phone || '',
+            email: party.email || '',
+            partySize: Number(party.partySize) || 2,
+            date: getTorontoDateStr(),
+            fromTime: nowHHMM,
+            toTime: addMinutesToHHMM(nowHHMM, 90),
+            tablesToBook: Array.isArray(party.tables) ? party.tables : [],
+            bracketId: party.bracket || 'small',
+            source: 'walkin',
+            status: 'seated',
+            blockCustomerSlots: false,
+            waitlistId: party.id
+          });
+          statusUpdate.linkedReservationId = savedRes.id;
+        }
+      }
       if (newStatus === 'ready') statusUpdate.readyAt = serverTimestamp();
       batch.update(partyRef, statusUpdate);
 
-      // Auto-bump logic: Only decrement positions within the SAME franchise & bracket.
+      // Auto-bump logic: Only decrement positions within the SAME franchise & sub-lane.
+      const partyLaneId = getPartyEffectiveLane(party);
       if (['seated', 'no-show', 'cancelled'].includes(newStatus) && ['waiting', 'ready'].includes(party.status)) {
         const qBehind = query(
           collection(db, 'waitlist'),
-          where('franchiseId', '==', party.franchiseId),
-          where('bracket', '==', party.bracket)
+          where('franchiseId', '==', party.franchiseId)
         );
         const behindSnap = await getDocs(qBehind);
         behindSnap.forEach(d => {
           const data = d.data();
-          if (['waiting', 'ready'].includes(data.status) && data.position > party.position) {
+          if (['waiting', 'ready'].includes(data.status) && getPartyEffectiveLane({ ...data, id: d.id }) === partyLaneId && data.position > party.position) {
             batch.update(d.ref, { position: data.position - 1 });
           }
         });
@@ -811,8 +892,8 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
   };
 
   const moveQueuePosition = async (party, delta) => {
-    const bId = party.bracket || 'small';
-    const sameBranchQueue = (waitlist[bId] || [])
+    const laneId = getPartyEffectiveLane(party);
+    const sameBranchQueue = (waitlist[laneId] || [])
       .filter(item => item.franchiseId === party.franchiseId)
       .sort((a, b) => a.position - b.position);
     const idx = sameBranchQueue.findIndex(item => item.id === party.id);
@@ -830,15 +911,175 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
     }
   };
 
+  const openWalkinTableModal = (party) => {
+    const fObj = franchises.find(f => f.id === party.franchiseId);
+    const branchTables = getAllTablesFromFloorPlan(fObj?.floorPlan);
+    if (branchTables.length === 0) {
+      alert('No floor plan tables configured for this branch yet. Configure tables under Schedule & Floor Plans first.');
+      return;
+    }
+    const existingTbls = getReservationTableLabels(party);
+    const nowHHMM = getTorontoTimeHHMM();
+    setWalkinTableModal({
+      party,
+      table1: existingTbls[0] || '',
+      table2: existingTbls[1] || '',
+      combine: existingTbls.length > 1,
+      fromTime: nowHHMM,
+      toTime: addMinutesToHHMM(nowHHMM, 90),
+      durationMins: 90,
+      blockCustomerSlots: false
+    });
+  };
+
+  const confirmWalkinTableBlock = async (e) => {
+    e.preventDefault();
+    if (!walkinTableModal || !walkinTableModal.table1 || savingWalkinTable) return;
+    const { party, table1, table2, combine, fromTime, toTime, blockCustomerSlots } = walkinTableModal;
+    const chosenTables = combine && table2 && table2 !== table1 ? [table1, table2] : [table1];
+    const targetDate = getTorontoDateStr();
+    const fObj = franchises.find(f => f.id === party.franchiseId) || { id: party.franchiseId, name: 'KarachiXpress' };
+
+    setSavingWalkinTable(true);
+    try {
+      const wasActiveQueue = ['waiting', 'ready'].includes(party.status);
+      const savedRes = await saveTableReservationBlock({
+        db,
+        franchise: fObj,
+        reservations: todayReservations,
+        name: party.name || 'Walk-in Guest',
+        phone: party.phone || '',
+        email: party.email || '',
+        partySize: Number(party.partySize) || 2,
+        date: targetDate,
+        fromTime: fromTime || getTorontoTimeHHMM(),
+        toTime: toTime || addMinutesToHHMM(fromTime || getTorontoTimeHHMM(), 90),
+        tablesToBook: chosenTables,
+        bracketId: party.bracket || 'small',
+        source: 'walkin',
+        status: 'seated',
+        blockCustomerSlots: Boolean(blockCustomerSlots),
+        waitlistId: party.id,
+        existingReservationId: party.linkedReservationId || null
+      });
+
+      const batch = writeBatch(db);
+      const partyRef = doc(db, 'waitlist', party.id);
+      const waitUpdate = {
+        table: chosenTables.join(' + '),
+        tables: chosenTables,
+        linkedReservationId: savedRes.id,
+        tableCleared: false
+      };
+
+      if (party.status !== 'seated') {
+        waitUpdate.status = 'seated';
+        waitUpdate.statusUpdatedAt = serverTimestamp();
+        waitUpdate.seatedAt = serverTimestamp();
+      }
+      batch.update(partyRef, waitUpdate);
+
+      if (wasActiveQueue) {
+        const partyLaneId = getPartyEffectiveLane(party);
+        const qBehind = query(
+          collection(db, 'waitlist'),
+          where('franchiseId', '==', party.franchiseId)
+        );
+        const behindSnap = await getDocs(qBehind);
+        behindSnap.forEach(d => {
+          const data = d.data();
+          if (['waiting', 'ready'].includes(data.status) && getPartyEffectiveLane({ ...data, id: d.id }) === partyLaneId && data.position > party.position) {
+            batch.update(d.ref, { position: data.position - 1 });
+          }
+        });
+      }
+
+      await batch.commit();
+
+      if (wasActiveQueue) {
+        triggerWaitlistNotifications({
+          ...party,
+          status: 'seated'
+        }, fObj);
+      }
+
+      setSeatedBannerMsg(`${party.name} seated & ${formatAssignedTables(chosenTables)} booked under Reservations Floor Plan as Walk-in.`);
+      setWalkinTableModal(null);
+    } catch (err) {
+      console.error('Error blocking table for walk-in:', err);
+      alert(err.message || 'Failed to block table.');
+    } finally {
+      setSavingWalkinTable(false);
+    }
+  };
+
+  const clearWalkinTable = async (party) => {
+    if (!party) return;
+    try {
+      const shouldSendReview = !party.reviewNotificationSent;
+
+      if (party.linkedReservationId) {
+        await updateDoc(doc(db, 'reservations', party.linkedReservationId), {
+          status: 'completed',
+          completedAt: serverTimestamp(),
+          clearedEarly: true,
+          reviewNotificationSent: true,
+          previousStatus: 'seated',
+          previousTable: party.table || '',
+          previousTables: Array.isArray(party.tables) ? party.tables : [],
+          previousIsCombined: Boolean(party.tables && party.tables.length > 1)
+        });
+      }
+      await updateDoc(doc(db, 'waitlist', party.id), {
+        tableCleared: true,
+        tableClearedAt: serverTimestamp(),
+        completedAt: serverTimestamp(),
+        reviewNotificationSent: true
+      });
+
+      if (shouldSendReview && (party.email || party.phone)) {
+        const fObj = franchises.find(f => f.id === party.franchiseId);
+        triggerThankYouReviewNotifications({ guest: party, franchise: fObj });
+      }
+
+      const tblLabel = formatAssignedTables(party);
+      const reviewNote = shouldSendReview && (party.email || party.phone) ? ' Thank-you & Google review link sent!' : '';
+      setSeatedBannerMsg(
+        tblLabel
+          ? `${tblLabel} cleared (${party.name} done billing) — now available!${reviewNote}`
+          : `${party.name} done billing & completed!${reviewNote}`
+      );
+    } catch (err) {
+      console.error('Error clearing walk-in table:', err);
+      alert('Failed to complete billing: ' + err.message);
+    }
+  };
+
   const revertWalkinToQueue = async (party) => {
     if (!window.confirm(`Revert ${party.name} back to Active Waiting Queue?`)) return;
     try {
       const bId = party.bracket || 'small';
       const activeCount = (waitlist[bId] || []).filter(item => item.franchiseId === party.franchiseId).length;
+      if (party.linkedReservationId) {
+        try {
+          await updateDoc(doc(db, 'reservations', party.linkedReservationId), {
+            status: 'cancelled',
+            table: '',
+            tables: [],
+            isCombined: false
+          });
+        } catch (resErr) {
+          console.warn('Could not release linked reservation block:', resErr);
+        }
+      }
       await updateDoc(doc(db, 'waitlist', party.id), {
         status: 'waiting',
         position: activeCount + 1,
-        statusUpdatedAt: null
+        statusUpdatedAt: null,
+        table: '',
+        tables: [],
+        linkedReservationId: '',
+        tableCleared: false
       });
     } catch (err) {
       console.error('Error reverting walk-in party:', err);
@@ -903,7 +1144,7 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
               const elapsedMins = createdMs ? Math.max(0, Math.floor((nowMs - createdMs) / 60000)) : null;
               const quotedMins = Number(p.estWaitTimeMins) || 15;
               const isOverdue = p.status === 'waiting' && elapsedMins !== null && elapsedMins > quotedMins;
-              const branchQueue = (waitlist[p.bracket || 'small'] || []).filter(item => item.franchiseId === p.franchiseId);
+              const branchQueue = (waitlist[getPartyEffectiveLane(p)] || []).filter(item => item.franchiseId === p.franchiseId);
               const qIdx = branchQueue.findIndex(item => item.id === p.id);
 
               return (
@@ -975,6 +1216,17 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
                     )}
                     {p.status === 'ready' && (
                       <>
+                        {getAllTablesFromFloorPlan(franchises.find(f => f.id === p.franchiseId)?.floorPlan).length > 0 && (
+                          <button
+                            type="button"
+                            className="action-btn action-seat"
+                            style={{ background: '#0284c7', color: '#fff' }}
+                            onClick={() => openWalkinTableModal(p)}
+                            title="Seat walk-in and block a table on the Floor Plan"
+                          >
+                            🪑 Seat + Block Table
+                          </button>
+                        )}
                         <button className="action-btn action-seat" onClick={() => updateStatus(p, 'seated')}>Seated</button>
                         <button className="btn btn-outline" style={{ padding: '0.28rem 0.55rem', fontSize: '0.74rem' }} onClick={() => updateStatus(p, 'waiting')}>
                           Wait
@@ -1198,18 +1450,57 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
               </div>
               <div className="waitlist-bracket-chips">
                 {activeBrackets.map(b => {
-                  const isActive = newParty.bracket === b.id;
-                  const countInBracket = (waitlist[b.id] || []).filter(filterQueueItem).length;
+                  const subLanes = getBracketEffectiveLanes(b);
+                  if (subLanes.length === 1 && !subLanes[0].isSubLane) {
+                    const lane = subLanes[0];
+                    const isActive = newParty.bracket === lane.id;
+                    const countInLane = (waitlist[lane.id] || []).filter(filterQueueItem).length;
+                    return (
+                      <button
+                        type="button"
+                        key={lane.id}
+                        className={`waitlist-bracket-chip ${isActive ? 'active' : ''}`}
+                        onClick={() => handleSelectBracket(lane)}
+                      >
+                        <span>{b.name} ({lane.minSize}-{lane.maxSize} guests)</span>
+                        <span className="badge badge-primary" style={{ fontSize: '0.7rem', padding: '0.12rem 0.45rem' }}>{countInLane}</span>
+                      </button>
+                    );
+                  }
                   return (
-                    <button
-                      type="button"
+                    <div
                       key={b.id}
-                      className={`waitlist-bracket-chip ${isActive ? 'active' : ''}`}
-                      onClick={() => handleSelectBracket(b)}
+                      style={{
+                        display: 'inline-flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        gap: '0.35rem',
+                        padding: '0.28rem 0.45rem',
+                        borderRadius: '10px',
+                        border: '1px solid var(--color-border)',
+                        background: 'var(--subtle-bg)'
+                      }}
                     >
-                      <span>{b.name} ({b.minSize}-{b.maxSize} guests)</span>
-                      <span className="badge badge-primary" style={{ fontSize: '0.7rem', padding: '0.12rem 0.45rem' }}>{countInBracket}</span>
-                    </button>
+                      <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--color-text-muted)', paddingRight: '0.25rem' }}>
+                        {b.name}:
+                      </span>
+                      {subLanes.map(lane => {
+                        const isActive = newParty.bracket === lane.id;
+                        const countInLane = (waitlist[lane.id] || []).filter(filterQueueItem).length;
+                        return (
+                          <button
+                            type="button"
+                            key={lane.id}
+                            className={`waitlist-bracket-chip ${isActive ? 'active' : ''}`}
+                            style={{ padding: '0.25rem 0.55rem', fontSize: '0.78rem' }}
+                            onClick={() => handleSelectBracket(lane)}
+                          >
+                            <span>{lane.name} ({lane.minSize}-{lane.maxSize})</span>
+                            <span className="badge badge-primary" style={{ fontSize: '0.68rem', padding: '0.08rem 0.4rem' }}>{countInLane}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   );
                 })}
               </div>
@@ -1336,11 +1627,11 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
                   <span style={{ color: 'var(--color-error)', fontWeight: 600 }}>At least 1 adult required</span>
                 ) : effectiveBracket ? (
                   <span className="badge badge-success" style={{ fontWeight: 700 }}>
-                    Assigned Group: {effectiveBracket.name} ({effectiveBracket.minSize}-{effectiveBracket.maxSize})
+                    Assigned Lane: {effectiveBracket.isSubLane ? `${effectiveBracket.parentName} — ${effectiveBracket.name}` : effectiveBracket.name} ({effectiveBracket.minSize}-{effectiveBracket.maxSize})
                   </span>
                 ) : (
                   <span style={{ color: 'var(--color-error)', fontWeight: 600 }}>
-                    Outside branch waitlist bracket limits ({activeBrackets.map(b => `${b.minSize}-${b.maxSize}`).join(', ')})
+                    Outside branch waitlist bracket limits ({activeLanes.map(l => `${l.minSize}-${l.maxSize}`).join(', ')})
                   </span>
                 )}
               </div>
@@ -1348,15 +1639,60 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
           </form>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 400px), 1fr))', gap: '1rem' }}>
-            {activeBrackets.map(b => (
-              <div key={b.id}>
-                <h3 style={{ fontSize: '1.1rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span>{b.name} ({b.minSize}-{b.maxSize} Guests)</span>
-                  <span className="badge badge-warning">{(waitlist[b.id] || []).filter(filterQueueItem).length} in queue</span>
-                </h3>
-                {renderTable(waitlist[b.id] || [])}
-              </div>
-            ))}
+            {activeBrackets.map(b => {
+              const subLanes = getBracketEffectiveLanes(b);
+              const totalBracketQueueCount = subLanes.reduce(
+                (sum, lane) => sum + (waitlist[lane.id] || []).filter(filterQueueItem).length,
+                0
+              );
+
+              return (
+                <div
+                  key={b.id}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.85rem',
+                    background: subLanes.length > 1 ? 'var(--subtle-card-bg)' : 'transparent',
+                    border: subLanes.length > 1 ? '1px solid var(--color-border)' : 'none',
+                    borderRadius: '14px',
+                    padding: subLanes.length > 1 ? '0.9rem' : 0
+                  }}
+                >
+                  <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--color-text)', margin: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}>
+                    <span>{b.name} ({b.minSize}-{b.maxSize} Guests)</span>
+                    <span className="badge badge-warning">{totalBracketQueueCount} in queue</span>
+                  </h3>
+
+                  {subLanes.map(lane => {
+                    const laneItems = waitlist[lane.id] || [];
+                    const filteredLaneCount = laneItems.filter(filterQueueItem).length;
+                    return (
+                      <div key={lane.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                        {lane.isSubLane && (
+                          <div style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            padding: '0.35rem 0.65rem',
+                            borderRadius: '8px',
+                            background: 'var(--subtle-bg)',
+                            borderLeft: '3px solid var(--color-primary)',
+                            fontSize: '0.86rem',
+                            fontWeight: 700,
+                            color: 'var(--color-text)'
+                          }}>
+                            <span>↳ {lane.name} ({lane.minSize}–{lane.maxSize} People)</span>
+                            <span className="badge badge-primary" style={{ fontSize: '0.72rem' }}>{filteredLaneCount} in lane</span>
+                          </div>
+                        )}
+                        {renderTable(laneItems)}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
           </div>
         </>
       )}
@@ -1415,18 +1751,41 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
                         <div style={{ fontSize: '1.3rem', fontWeight: 700, color: 'var(--color-text)', lineHeight: 1.2 }}>{w.name}</div>
                         <div style={{ fontSize: '0.92rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>{w.phone}</div>
                       </div>
-                      <span
-                        className="badge"
-                        style={{
-                          fontSize: '0.78rem',
-                          fontWeight: 700,
-                          padding: '0.35rem 0.65rem',
-                          background: w.orderPlaced ? 'rgba(52, 199, 89, 0.16)' : 'rgba(245, 158, 11, 0.16)',
-                          color: w.orderPlaced ? 'var(--color-success)' : '#f59e0b'
-                        }}
-                      >
-                        {w.orderPlaced ? 'ORDER PLACED' : 'NEEDS ORDER'}
-                      </span>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', alignItems: 'flex-end' }}>
+                        <span
+                          className="badge"
+                          style={{
+                            fontSize: '0.78rem',
+                            fontWeight: 700,
+                            padding: '0.35rem 0.65rem',
+                            background: w.orderPlaced ? 'rgba(52, 199, 89, 0.16)' : 'rgba(245, 158, 11, 0.16)',
+                            color: w.orderPlaced ? 'var(--color-success)' : '#f59e0b'
+                          }}
+                        >
+                          {w.orderPlaced ? 'ORDER PLACED' : 'NEEDS ORDER'}
+                        </span>
+                        {w.table && !w.tableCleared && (
+                          <span
+                            className="badge"
+                            style={{
+                              fontSize: '0.74rem',
+                              fontWeight: 700,
+                              background: 'rgba(2, 132, 199, 0.15)',
+                              color: '#0284c7'
+                            }}
+                          >
+                            🪑 {formatAssignedTables(w)} Blocked
+                          </span>
+                        )}
+                        {w.tableCleared && (
+                          <span
+                            className="badge badge-success"
+                            style={{ fontSize: '0.72rem', fontWeight: 700 }}
+                          >
+                            ✓ {w.table ? `${formatAssignedTables(w)} Cleared • ` : ''}Thank You Sent
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div style={{
@@ -1458,24 +1817,68 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => toggleOrderPlaced(w)}
-                      style={{
-                        width: '100%',
-                        padding: '0.9rem 1rem',
-                        fontSize: '1.05rem',
-                        fontWeight: 800,
-                        borderRadius: '12px',
-                        background: w.orderPlaced ? 'var(--color-success)' : 'var(--color-primary)',
-                        color: '#ffffff',
-                        border: 'none',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      {w.orderPlaced ? '✓ Order Placed (Tap to Undo)' : 'Mark Order Placed'}
-                    </button>
+                    {!w.tableCleared && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => clearWalkinTable(w)}
+                        style={{
+                          width: '100%',
+                          padding: '0.85rem 1rem',
+                          fontSize: '1rem',
+                          fontWeight: 800,
+                          borderRadius: '12px',
+                          background: '#16a34a',
+                          color: '#ffffff',
+                          border: 'none',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {w.table
+                          ? `✓ Done Billing — Clear ${formatAssignedTables(w)} (Make Available)`
+                          : '✓ Done Billing — Send Thank You & Review Link'}
+                      </button>
+                    )}
+
+                    {getAllTablesFromFloorPlan(franchises.find(f => f.id === w.franchiseId)?.floorPlan).length > 0 && !w.tableCleared && (
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        onClick={() => openWalkinTableModal(w)}
+                        style={{
+                          width: '100%',
+                          padding: '0.6rem 0.9rem',
+                          fontSize: '0.88rem',
+                          fontWeight: 700,
+                          borderRadius: '10px',
+                          borderColor: 'rgba(2, 132, 199, 0.45)',
+                          color: '#0284c7'
+                        }}
+                      >
+                        🪑 {w.table ? `Change Blocked Table (${formatAssignedTables(w)})` : 'Block Table on Floor Plan'}
+                      </button>
+                    )}
+
+                    {!w.tableCleared && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => toggleOrderPlaced(w)}
+                        style={{
+                          width: '100%',
+                          padding: '0.9rem 1rem',
+                          fontSize: '1.05rem',
+                          fontWeight: 800,
+                          borderRadius: '12px',
+                          background: w.orderPlaced ? 'var(--color-success)' : 'var(--color-primary)',
+                          color: '#ffffff',
+                          border: 'none',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {w.orderPlaced ? '✓ Order Placed (Tap to Undo)' : 'Mark Order Placed'}
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -1537,6 +1940,239 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
           </div>
         </div>
       )}
+
+      {/* Walk-in Table Block Picker Modal */}
+      {walkinTableModal && (() => {
+        const party = walkinTableModal.party;
+        const fObj = franchises.find(f => f.id === party.franchiseId);
+        const branchTables = getAllTablesFromFloorPlan(fObj?.floorPlan);
+        const nowHHMM = walkinTableModal.fromTime || getTorontoTimeHHMM();
+        const previewEndHHMM = walkinTableModal.toTime || addMinutesToHHMM(nowHHMM, walkinTableModal.durationMins || 90);
+        const chosenArr = walkinTableModal.combine && walkinTableModal.table2 && walkinTableModal.table2 !== walkinTableModal.table1
+          ? [walkinTableModal.table1, walkinTableModal.table2]
+          : (walkinTableModal.table1 ? [walkinTableModal.table1] : []);
+        const capEval = evaluateTableCapacity({
+          selectedLabels: chosenArr,
+          branchTables,
+          partySize: party.partySize
+        });
+
+        return (
+          <AdminModal
+            open={true}
+            onClose={() => setWalkinTableModal(null)}
+            title="Book Table Manually for Walk-In"
+            subtitle={`${party.name} • ${party.partySize} Guests • ${formatTime12h(nowHHMM)} – ${formatTime12h(previewEndHHMM)}`}
+            maxWidth="540px"
+          >
+            <form onSubmit={confirmWalkinTableBlock} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label" style={{ fontSize: '0.78rem' }}>From Time</label>
+                  <input
+                    type="time"
+                    required
+                    className="form-control"
+                    value={nowHHMM}
+                    onChange={(e) => {
+                      const nextFrom = e.target.value;
+                      setWalkinTableModal(prev => ({
+                        ...prev,
+                        fromTime: nextFrom,
+                        toTime: addMinutesToHHMM(nextFrom, prev.durationMins || 90)
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label" style={{ fontSize: '0.78rem' }}>To Time</label>
+                  <input
+                    type="time"
+                    required
+                    className="form-control"
+                    value={previewEndHHMM}
+                    onChange={(e) => setWalkinTableModal(prev => ({ ...prev, toTime: e.target.value, durationMins: 0 }))}
+                  />
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: '0.45rem', textTransform: 'uppercase' }}>
+                  Select Primary Table
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '0.45rem', maxHeight: '210px', overflowY: 'auto', padding: '2px' }}>
+                  {branchTables.map(t => {
+                    const conflict = findTableConflict({
+                      tableLabel: t.label,
+                      date: getTorontoDateStr(),
+                      time: nowHHMM,
+                      endTime: previewEndHHMM,
+                      franchiseId: party.franchiseId,
+                      reservations: todayReservations,
+                      ignoreReservationId: party.linkedReservationId || null
+                    });
+                    const isSelected = walkinTableModal.table1 === t.label;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        disabled={Boolean(conflict)}
+                        onClick={() => setWalkinTableModal(prev => ({ ...prev, table1: t.label }))}
+                        style={{
+                          padding: '0.55rem 0.5rem',
+                          borderRadius: '10px',
+                          border: isSelected
+                            ? '2px solid #0284c7'
+                            : conflict
+                              ? '1px solid rgba(255, 59, 48, 0.3)'
+                              : '1px solid var(--color-border)',
+                          background: isSelected
+                            ? 'rgba(2, 132, 199, 0.14)'
+                            : conflict
+                              ? 'rgba(255, 59, 48, 0.06)'
+                              : 'var(--color-surface)',
+                          color: conflict ? 'var(--color-text-muted)' : 'var(--color-text)',
+                          cursor: conflict ? 'not-allowed' : 'pointer',
+                          opacity: conflict ? 0.55 : 1,
+                          textAlign: 'left',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '2px'
+                        }}
+                      >
+                        <div style={{ fontWeight: 800, fontSize: '0.88rem' }}>T-{t.label} ({t.seats}p)</div>
+                        <div style={{ fontSize: '0.68rem', color: conflict ? 'var(--color-error)' : '#16a34a', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {conflict ? `Busy: ${conflict.name.split(' ')[0]}` : 'Free Now'}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.86rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={walkinTableModal.combine}
+                  onChange={(e) => setWalkinTableModal(prev => ({ ...prev, combine: e.target.checked, table2: e.target.checked ? prev.table2 : '' }))}
+                />
+                <span>Combine with a 2nd table</span>
+              </label>
+
+              {walkinTableModal.combine && (
+                <div>
+                  <label className="form-label" style={{ fontSize: '0.82rem' }}>Second Table</label>
+                  <select
+                    className="form-select"
+                    value={walkinTableModal.table2}
+                    onChange={(e) => setWalkinTableModal(prev => ({ ...prev, table2: e.target.value }))}
+                  >
+                    <option value="">-- Choose 2nd Free Table --</option>
+                    {branchTables.map(t => {
+                      const conflict = findTableConflict({
+                        tableLabel: t.label,
+                        date: getTorontoDateStr(),
+                        time: nowHHMM,
+                        endTime: previewEndHHMM,
+                        franchiseId: party.franchiseId,
+                        reservations: todayReservations,
+                        ignoreReservationId: party.linkedReservationId || null
+                      });
+                      return (
+                        <option key={t.id} value={t.label} disabled={t.label === walkinTableModal.table1 || Boolean(conflict)}>
+                          T-{t.label} ({t.seats} Seats){conflict ? ` — Busy (${conflict.name})` : ' — Free'}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              )}
+
+              {capEval.isUnderCapacity && (
+                <div style={{
+                  background: 'rgba(245, 158, 11, 0.12)',
+                  border: '1px solid rgba(245, 158, 11, 0.4)',
+                  borderRadius: '10px',
+                  padding: '0.6rem 0.8rem',
+                  fontSize: '0.8rem',
+                  color: '#d97706',
+                  fontWeight: 600
+                }}>
+                  {capEval.warningText}
+                </div>
+              )}
+
+              <div>
+                <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: '0.35rem', textTransform: 'uppercase' }}>
+                  Hold Duration (can clear anytime early after billing)
+                </div>
+                <div style={{ display: 'flex', gap: '0.45rem' }}>
+                  {[60, 90, 120].map(mins => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => setWalkinTableModal(prev => ({
+                        ...prev,
+                        durationMins: mins,
+                        toTime: addMinutesToHHMM(prev.fromTime || getTorontoTimeHHMM(), mins)
+                      }))}
+                      style={{
+                        flex: 1,
+                        padding: '0.45rem',
+                        borderRadius: '8px',
+                        border: walkinTableModal.durationMins === mins ? '2px solid var(--color-primary)' : '1px solid var(--color-border)',
+                        background: walkinTableModal.durationMins === mins ? 'rgba(255, 65, 6, 0.1)' : 'var(--color-surface)',
+                        color: 'var(--color-text)',
+                        fontWeight: 700,
+                        fontSize: '0.82rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {mins} mins
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                padding: '0.55rem 0.75rem',
+                borderRadius: '8px',
+                border: '1px solid var(--color-border)',
+                background: 'var(--subtle-card-bg)',
+                fontSize: '0.82rem',
+                cursor: 'pointer'
+              }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(walkinTableModal.blockCustomerSlots)}
+                  onChange={(e) => setWalkinTableModal(prev => ({ ...prev, blockCustomerSlots: e.target.checked }))}
+                />
+                <span>Lock overlapping online time-slots (block online reservations for this window)</span>
+              </label>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', marginTop: '0.4rem' }}>
+                <button type="button" className="btn btn-outline" onClick={() => setWalkinTableModal(null)}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={!walkinTableModal.table1 || savingWalkinTable}
+                  style={{ background: '#0284c7', borderColor: '#0284c7' }}
+                >
+                  {savingWalkinTable
+                    ? 'Blocking...'
+                    : party.status === 'seated'
+                      ? 'Update Blocked Table'
+                      : 'Seat Guest & Block Table'}
+                </button>
+              </div>
+            </form>
+          </AdminModal>
+        );
+      })()}
     </div>
   );
 }
@@ -2345,6 +2981,7 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
   const [kioskBrackets, setKioskBrackets] = useState([]);
   const [notifs, setNotifs] = useState({ emailEnabled: true, smsEnabled: true });
   const [customMessage, setCustomMessage] = useState("");
+  const [reviewLink, setReviewLink] = useState("");
   const [stripeMode, setStripeMode] = useState("test"); // 'test' | 'live'
   
   // Connection type: 'connect' (OAuth) vs 'manual' (Custom API keys)
@@ -2412,6 +3049,7 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
         if (data.notificationSettings) setNotifs(data.notificationSettings);
         else setNotifs({ emailEnabled: true, smsEnabled: true });
         setCustomMessage(data.customMessage || "");
+        setReviewLink(data.reviewLink || data.googleReviewLink || "");
         setStripeMode(data.stripeMode || "test");
         setStripeConnectionType(data.stripeConnectionType || "manual");
         setStripePublishableKeyLive(data.stripePublishableKeyLive || "");
@@ -2465,11 +3103,32 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
     try {
       const target = access.isMultiBranch ? selectedBranchId : access.primaryBranchId;
       if (!target) return alert('Select a branch first.');
+      const cleanKioskBrackets = kioskBrackets.map(b => {
+        const cleanObj = {
+          id: String(b.id),
+          name: String(b.name || 'Bracket'),
+          minSize: Number(b.minSize) || 1,
+          maxSize: Number(b.maxSize) || Number(b.minSize) || 1
+        };
+        if (Array.isArray(b.lanes) && b.lanes.length > 0) {
+          cleanObj.lanes = b.lanes.map((lane, lIdx) => ({
+            id: String(lane.id || `${cleanObj.id}_lane_${lIdx + 1}`),
+            name: String(lane.name || `${lane.minSize || 1}-${lane.maxSize || 4} People`),
+            minSize: Number(lane.minSize) || 1,
+            maxSize: Number(lane.maxSize) || Number(lane.minSize) || 1
+          }));
+          cleanObj.minSize = Math.min(...cleanObj.lanes.map(l => l.minSize));
+          cleanObj.maxSize = Math.max(...cleanObj.lanes.map(l => l.maxSize));
+        }
+        return cleanObj;
+      });
+
       const updateData = {
         partyBrackets: brackets,
-        kioskBrackets: kioskBrackets,
+        kioskBrackets: cleanKioskBrackets,
         notificationSettings: notifs,
-        customMessage: customMessage
+        customMessage: customMessage,
+        reviewLink: reviewLink.trim()
       };
 
       if (target === 'hq') {
@@ -2628,7 +3287,7 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
   };
 
   const addKioskBracket = () => {
-    setKioskBrackets([...kioskBrackets, { id: 'kb_' + Date.now(), name: 'New Walk-in Bracket', minSize: 1, maxSize: 4 }]);
+    setKioskBrackets([...kioskBrackets, { id: 'kb_' + Date.now(), name: 'New Walk-in Bracket', minSize: 1, maxSize: 4, lanes: [] }]);
   };
 
   const updateKioskBracket = (id, key, val) => {
@@ -2637,6 +3296,77 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
 
   const removeKioskBracket = (id) => {
     setKioskBrackets(kioskBrackets.filter(b => b.id !== id));
+  };
+
+  const addKioskSubLane = (bracketId) => {
+    setKioskBrackets(prev => prev.map(b => {
+      if (b.id !== bracketId) return b;
+      const existing = Array.isArray(b.lanes) ? b.lanes : [];
+      if (existing.length === 0) {
+        const min = Math.max(1, Number(b.minSize) || 1);
+        const max = Math.max(min, Number(b.maxSize) || min);
+        if (max - min >= 1) {
+          const mid = Math.floor((min + max) / 2);
+          return {
+            ...b,
+            lanes: [
+              { id: `${b.id}_l1_${Date.now()}`, name: `${min}-${mid} People`, minSize: min, maxSize: mid },
+              { id: `${b.id}_l2_${Date.now() + 1}`, name: `${mid + 1}-${max} People`, minSize: mid + 1, maxSize: max }
+            ]
+          };
+        }
+        return {
+          ...b,
+          lanes: [{ id: `${b.id}_l1_${Date.now()}`, name: `${min}-${max} People`, minSize: min, maxSize: max }]
+        };
+      }
+      const last = existing[existing.length - 1];
+      const nextMin = (Number(last?.maxSize) || 1) + 1;
+      const nextMax = nextMin + 1;
+      const nextLanes = [
+        ...existing,
+        { id: `${b.id}_l_${Date.now()}`, name: `${nextMin}-${nextMax} People`, minSize: nextMin, maxSize: nextMax }
+      ];
+      return {
+        ...b,
+        minSize: Math.min(...nextLanes.map(l => Number(l.minSize) || 1)),
+        maxSize: Math.max(...nextLanes.map(l => Number(l.maxSize) || 1)),
+        lanes: nextLanes
+      };
+    }));
+  };
+
+  const updateKioskSubLane = (bracketId, laneId, key, val) => {
+    setKioskBrackets(prev => prev.map(b => {
+      if (b.id !== bracketId) return b;
+      const nextLanes = (b.lanes || []).map(l => l.id === laneId ? { ...l, [key]: key === 'name' ? val : Number(val) } : l);
+      return {
+        ...b,
+        minSize: nextLanes.length > 0 ? Math.min(...nextLanes.map(l => Number(l.minSize) || 1)) : b.minSize,
+        maxSize: nextLanes.length > 0 ? Math.max(...nextLanes.map(l => Number(l.maxSize) || 1)) : b.maxSize,
+        lanes: nextLanes
+      };
+    }));
+  };
+
+  const removeKioskSubLane = (bracketId, laneId) => {
+    setKioskBrackets(prev => prev.map(b => {
+      if (b.id !== bracketId) return b;
+      const nextLanes = (b.lanes || []).filter(l => l.id !== laneId);
+      return {
+        ...b,
+        lanes: nextLanes,
+        minSize: nextLanes.length > 0 ? Math.min(...nextLanes.map(l => Number(l.minSize) || 1)) : b.minSize,
+        maxSize: nextLanes.length > 0 ? Math.max(...nextLanes.map(l => Number(l.maxSize) || 1)) : b.maxSize
+      };
+    }));
+  };
+
+  const moveKioskSubLane = (bracketId, fromIdx, toIdx) => {
+    setKioskBrackets(prev => prev.map(b => {
+      if (b.id !== bracketId) return b;
+      return { ...b, lanes: moveArrayItem(b.lanes || [], fromIdx, toIdx) };
+    }));
   };
 
   const copyFromReservationBrackets = () => {
@@ -2799,70 +3529,133 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
                   <span>Walk-in Bracket Name</span>
                   <span>Min</span>
                   <span>Max</span>
+                  <span>Sub-Lanes</span>
                   <span></span>
                 </div>
               )}
               <div className="bracket-compact-list">
-                {kioskBrackets.map((b, i) => (
-                  <div
-                    key={b.id}
-                    draggable
-                    onDragStart={() => setDragWalkIdx(i)}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={() => {
-                      if (dragWalkIdx !== null && dragWalkIdx !== i) {
-                        setKioskBrackets(moveArrayItem(kioskBrackets, dragWalkIdx, i));
-                      }
-                      setDragWalkIdx(null);
-                    }}
-                    onDragEnd={() => setDragWalkIdx(null)}
-                    className={`bracket-compact-row bracket-cols-kiosk ${dragWalkIdx === i ? 'is-dragging' : ''}`}
-                  >
-                    <div className="bracket-order-cell">
-                      <span title="Drag to reorder" style={{ cursor: 'grab', color: 'var(--color-text-muted)', display: 'inline-flex', alignItems: 'center' }}>
-                        <GripVertical size={14} />
-                      </span>
-                      <span className="badge badge-warning" style={{ fontSize: '0.68rem', padding: '0.12rem 0.35rem' }}>#{i + 1}</span>
-                      <button
-                        type="button"
-                        className="btn btn-outline bracket-order-btn"
-                        disabled={i === 0}
-                        onClick={() => setKioskBrackets(moveArrayItem(kioskBrackets, i, i - 1))}
-                        title="Move up"
-                        aria-label={`Move ${b.name} up`}
-                        style={{ opacity: i === 0 ? 0.35 : 1 }}
+                {kioskBrackets.map((b, i) => {
+                  const subLanes = Array.isArray(b.lanes) ? b.lanes : [];
+                  return (
+                    <div key={b.id}>
+                      <div
+                        draggable
+                        onDragStart={() => setDragWalkIdx(i)}
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={() => {
+                          if (dragWalkIdx !== null && dragWalkIdx !== i) {
+                            setKioskBrackets(moveArrayItem(kioskBrackets, dragWalkIdx, i));
+                          }
+                          setDragWalkIdx(null);
+                        }}
+                        onDragEnd={() => setDragWalkIdx(null)}
+                        className={`bracket-compact-row bracket-cols-kiosk ${dragWalkIdx === i ? 'is-dragging' : ''}`}
                       >
-                        <ArrowUp size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-outline bracket-order-btn"
-                        disabled={i === kioskBrackets.length - 1}
-                        onClick={() => setKioskBrackets(moveArrayItem(kioskBrackets, i, i + 1))}
-                        title="Move down"
-                        aria-label={`Move ${b.name} down`}
-                        style={{ opacity: i === kioskBrackets.length - 1 ? 0.35 : 1 }}
-                      >
-                        <ArrowDown size={12} />
-                      </button>
+                        <div className="bracket-order-cell">
+                          <span title="Drag to reorder" style={{ cursor: 'grab', color: 'var(--color-text-muted)', display: 'inline-flex', alignItems: 'center' }}>
+                            <GripVertical size={14} />
+                          </span>
+                          <span className="badge badge-warning" style={{ fontSize: '0.68rem', padding: '0.12rem 0.35rem' }}>#{i + 1}</span>
+                          <button
+                            type="button"
+                            className="btn btn-outline bracket-order-btn"
+                            disabled={i === 0}
+                            onClick={() => setKioskBrackets(moveArrayItem(kioskBrackets, i, i - 1))}
+                            title="Move up"
+                            aria-label={`Move ${b.name} up`}
+                            style={{ opacity: i === 0 ? 0.35 : 1 }}
+                          >
+                            <ArrowUp size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline bracket-order-btn"
+                            disabled={i === kioskBrackets.length - 1}
+                            onClick={() => setKioskBrackets(moveArrayItem(kioskBrackets, i, i + 1))}
+                            title="Move down"
+                            aria-label={`Move ${b.name} down`}
+                            style={{ opacity: i === kioskBrackets.length - 1 ? 0.35 : 1 }}
+                          >
+                            <ArrowDown size={12} />
+                          </button>
+                        </div>
+                        <div>
+                          <span className="bracket-mobile-label">Walk-in Bracket Name</span>
+                          <input type="text" className="form-control bracket-compact-input" value={b.name} onChange={e => updateKioskBracket(b.id, 'name', e.target.value)} />
+                        </div>
+                        <div>
+                          <span className="bracket-mobile-label">Min</span>
+                          <input type="number" className="form-control bracket-compact-input" value={b.minSize} disabled={subLanes.length > 0} title={subLanes.length > 0 ? 'Auto-calculated from sub-lanes below' : ''} onChange={e => updateKioskBracket(b.id, 'minSize', e.target.value)} />
+                        </div>
+                        <div>
+                          <span className="bracket-mobile-label">Max</span>
+                          <input type="number" className="form-control bracket-compact-input" value={b.maxSize} disabled={subLanes.length > 0} title={subLanes.length > 0 ? 'Auto-calculated from sub-lanes below' : ''} onChange={e => updateKioskBracket(b.id, 'maxSize', e.target.value)} />
+                        </div>
+                        <div>
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            onClick={() => addKioskSubLane(b.id)}
+                            title={subLanes.length === 0 ? 'Split this bracket into separate sub-lanes' : 'Add another sub-lane under this bracket'}
+                            style={{ height: '34px', padding: '0 0.6rem', fontSize: '0.74rem', whiteSpace: 'nowrap', borderColor: 'rgba(255,65,6,0.45)', color: 'var(--color-primary)' }}
+                          >
+                            {subLanes.length === 0 ? '+ Split Lanes' : '+ Add Lane'}
+                          </button>
+                        </div>
+                        <button type="button" className="btn btn-outline bracket-remove-btn" title="Remove bracket" aria-label={`Remove ${b.name}`} onClick={() => removeKioskBracket(b.id)}>
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+
+                      {subLanes.length > 0 && (
+                        <div className="bracket-sublanes-wrap">
+                          {subLanes.map((lane, lIdx) => (
+                            <div key={lane.id} className="bracket-compact-row bracket-cols-kiosk-lane">
+                              <div className="bracket-order-cell">
+                                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--color-primary)' }}>↳ L{lIdx + 1}</span>
+                                <button
+                                  type="button"
+                                  className="btn btn-outline bracket-order-btn"
+                                  disabled={lIdx === 0}
+                                  onClick={() => moveKioskSubLane(b.id, lIdx, lIdx - 1)}
+                                  title="Move lane up"
+                                  style={{ opacity: lIdx === 0 ? 0.35 : 1 }}
+                                >
+                                  <ArrowUp size={11} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-outline bracket-order-btn"
+                                  disabled={lIdx === subLanes.length - 1}
+                                  onClick={() => moveKioskSubLane(b.id, lIdx, lIdx + 1)}
+                                  title="Move lane down"
+                                  style={{ opacity: lIdx === subLanes.length - 1 ? 0.35 : 1 }}
+                                >
+                                  <ArrowDown size={11} />
+                                </button>
+                              </div>
+                              <div>
+                                <span className="bracket-mobile-label">Sub-Lane Label</span>
+                                <input type="text" className="form-control bracket-compact-input" value={lane.name} onChange={e => updateKioskSubLane(b.id, lane.id, 'name', e.target.value)} placeholder="e.g. 5-6 People" />
+                              </div>
+                              <div>
+                                <span className="bracket-mobile-label">Min</span>
+                                <input type="number" className="form-control bracket-compact-input" value={lane.minSize} onChange={e => updateKioskSubLane(b.id, lane.id, 'minSize', e.target.value)} />
+                              </div>
+                              <div>
+                                <span className="bracket-mobile-label">Max</span>
+                                <input type="number" className="form-control bracket-compact-input" value={lane.maxSize} onChange={e => updateKioskSubLane(b.id, lane.id, 'maxSize', e.target.value)} />
+                              </div>
+                              <button type="button" className="btn btn-outline bracket-remove-btn" title="Remove sub-lane" aria-label={`Remove ${lane.name}`} onClick={() => removeKioskSubLane(b.id, lane.id)}>
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <div>
-                      <span className="bracket-mobile-label">Walk-in Bracket Name</span>
-                      <input type="text" className="form-control bracket-compact-input" value={b.name} onChange={e => updateKioskBracket(b.id, 'name', e.target.value)} />
-                    </div>
-                    <div>
-                      <span className="bracket-mobile-label">Min</span>
-                      <input type="number" className="form-control bracket-compact-input" value={b.minSize} onChange={e => updateKioskBracket(b.id, 'minSize', e.target.value)} />
-                    </div>
-                    <div>
-                      <span className="bracket-mobile-label">Max</span>
-                      <input type="number" className="form-control bracket-compact-input" value={b.maxSize} onChange={e => updateKioskBracket(b.id, 'maxSize', e.target.value)} />
-                    </div>
-                    <button type="button" className="btn btn-outline bracket-remove-btn" title="Remove bracket" aria-label={`Remove ${b.name}`} onClick={() => removeKioskBracket(b.id)}>
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
                 {kioskBrackets.length === 0 && <p style={{color: 'var(--color-text-muted)', fontSize: '0.85rem'}}>No kiosk brackets defined. Click + Add Kiosk Bracket.</p>}
               </div>
             </div>
@@ -2892,6 +3685,23 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
                   onChange={e => setCustomMessage(e.target.value)}
                   style={{resize: 'vertical'}}
                 />
+              </div>
+
+              <div className="form-group" style={{maxWidth: '600px', marginTop: '1.25rem'}}>
+                <label className="form-label" style={{display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.3rem'}}>
+                  <span>⭐ Google 5-Star Review Link (Per Branch)</span>
+                  <span style={{fontSize: '0.8rem', color: 'var(--color-text-muted)'}}>Sent via SMS &amp; Email on Done Billing</span>
+                </label>
+                <input
+                  type="url"
+                  className="form-control"
+                  placeholder="https://g.page/r/your-branch-id/review"
+                  value={reviewLink}
+                  onChange={e => setReviewLink(e.target.value)}
+                />
+                <p style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', margin: '0.4rem 0 0' }}>
+                  When staff marks a walk-in or reservation as Done Billing / Clear Table, guests automatically receive a Thank You message with this branch review link.
+                </p>
               </div>
 
               {(selectedBranchId === 'hq' || userFranchiseId === 'hq') ? (
@@ -3366,6 +4176,7 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
     const todayTor = getTorontoDateStr();
     const todayStartMs = parseTorontoDateTimeMs(todayTor, '00:00');
     return reservationsData.filter(item => {
+      if (item.isWalkinBlock) return false;
       const diningDate = getReservationDateTime(item);
       const itemTorDate = item.date && item.date.includes('-') ? item.date : getTorontoDateStr(diningDate);
       const itemStartMs = parseTorontoDateTimeMs(itemTorDate, '00:00');
@@ -3428,7 +4239,7 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
     let totalRevenue = 0;
     
     filteredReservations.forEach(r => {
-      if (r.status === 'seated') {
+      if (r.status === 'seated' || r.status === 'completed') {
         seatedReservationsCount++;
         totalCovers += (r.partySize || 0);
       }
@@ -3441,7 +4252,7 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
       if (r.status === 'pending') {
         pendingReservationsCount++;
       }
-      if (r.status === 'accepted' || r.status === 'seated' || r.status === 'confirmed') {
+      if (r.status === 'accepted' || r.status === 'seated' || r.status === 'confirmed' || r.status === 'completed') {
         totalRevenue += (r.advancePrice || 0);
       }
     });
@@ -3559,7 +4370,7 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
     }
 
     filteredReservations.forEach(r => {
-      if (r.status === 'seated' || r.status === 'accepted' || r.status === 'confirmed') {
+      if (r.status === 'seated' || r.status === 'accepted' || r.status === 'confirmed' || r.status === 'completed') {
         const diningDate = getReservationDateTime(r);
         let key = '';
         if (!isDaily) {
@@ -3620,7 +4431,7 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
     };
 
     filteredReservations.forEach(r => {
-      if (r.status === 'seated' || r.status === 'accepted') {
+      if (r.status === 'seated' || r.status === 'accepted' || r.status === 'completed') {
         add(r.partySize || 2);
       }
     });
@@ -3659,7 +4470,7 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
     };
 
     filteredReservations.forEach(r => {
-      if (r.status === 'seated' || r.status === 'accepted') {
+      if (r.status === 'seated' || r.status === 'accepted' || r.status === 'completed') {
         const d = getReservationDateTime(r);
         add(d.getHours(), r.partySize || 2);
       }
@@ -3736,7 +4547,7 @@ function ReportingTab({ userFranchiseId, userFranchiseIds, userRole }) {
           longestOverByMins: waitStats.longestOverByMins || 0
         };
       }
-      if (r.status === 'seated' || r.status === 'accepted') {
+      if (r.status === 'seated' || r.status === 'accepted' || r.status === 'completed') {
         data[fId].reservations++;
         data[fId].covers += (r.partySize || 0);
         data[fId].revenue += (r.advancePrice || 0);
