@@ -40,7 +40,10 @@ export async function saveTableReservationBlock({
   blockCustomerSlots = true,
   waitlistId = null,
   existingReservationId = null,
-  bookingRefPrefix = null
+  bookingRefPrefix = null,
+  advancePrice = null,
+  paymentStatus = null,
+  paymentToken = null
 }) {
   if (!db) throw new Error('Firestore instance is required.');
   if (!franchise?.id) throw new Error('Branch / Franchise is required.');
@@ -89,6 +92,19 @@ export async function saveTableReservationBlock({
     : null;
   const bookingRef = existingDoc?.bookingRef || `${prefix}${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 
+  const effectiveToken =
+    paymentToken ||
+    existingDoc?.paymentToken ||
+    (status === 'awaiting_payment'
+      ? (typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID().replace(/-/g, '')
+          : Math.random().toString(36).slice(2) + Date.now().toString(36))
+      : '');
+  const resolvedAdvancePrice =
+    advancePrice !== null && advancePrice !== undefined && advancePrice !== ''
+      ? Math.max(1, Number(advancePrice) || 0)
+      : (Number(matchedBracket?.advancePrice) || pSize * 10);
+
   const payload = {
     bookingRef,
     franchiseId: franchise.id,
@@ -111,7 +127,9 @@ export async function saveTableReservationBlock({
     waitlistId: waitlistId || null,
     blockCustomerSlots: Boolean(blockCustomerSlots),
     status,
-    paymentStatus: isWalkin ? 'walkin' : 'manual_admin',
+    paymentStatus: paymentStatus || (isWalkin ? 'walkin' : (status === 'awaiting_payment' ? 'awaiting_payment' : 'manual_admin')),
+    ...(isWalkin ? {} : { advancePrice: resolvedAdvancePrice }),
+    ...(effectiveToken ? { paymentToken: effectiveToken } : {}),
     timestamp: existingDoc?.timestamp || Date.now()
   };
 

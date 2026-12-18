@@ -1,6 +1,6 @@
 import { db } from '../firebase';
 import { collection, addDoc, getDoc, doc, query, where, getDocs } from 'firebase/firestore';
-import { buildCustomerEmail, buildStaffAlertEmail, buildThankYouReviewEmail } from './emailTemplates';
+import { buildCustomerEmail, buildStaffAlertEmail, buildThankYouReviewEmail, buildManualPaymentLinkEmail } from './emailTemplates';
 import { formatPhoneNumber } from './phoneUtils';
 import { formatTorontoDate } from './timezone';
 
@@ -512,4 +512,71 @@ export const triggerThankYouReviewNotifications = async ({ guest, franchise }) =
 
     await Promise.allSettled(tasks);
   })().catch(err => console.error("[ThankYou Review Notifications] Error in background dispatch:", err));
+};
+
+export const triggerManualBookingPaymentNotifications = async ({ reservation, franchise, paymentLink }) => {
+  // ONLY for manual table bookings awaiting deposit payment (no changes to any other SMS flows)
+  (async () => {
+    if (!reservation || !paymentLink) return;
+    const branchName = franchise?.name || reservation.franchiseName || 'KarachiXpress';
+    const customerName = reservation.name || 'Guest';
+    const formattedPhone = formatPhoneNumber(reservation.phone);
+    const email = reservation.email;
+    const amount = Number(reservation.advancePrice || 0).toFixed(2);
+
+    let formattedDate = reservation.date || '';
+    try {
+      if (reservation.date && reservation.date.includes('-')) {
+        formattedDate = formatTorontoDate(reservation.date, {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric'
+        });
+      }
+    } catch (e) {
+      formattedDate = reservation.date || '';
+    }
+
+    const enriched = {
+      ...reservation,
+      formattedDate
+    };
+
+    const tasks = [];
+
+    if (email) {
+      const emailPayload = buildManualPaymentLinkEmail({
+        reservation: enriched,
+        franchise,
+        paymentLink
+      });
+      tasks.push(
+        sendNotification({
+          type: 'email',
+          recipientId: reservation.userId || reservation.id,
+          role: 'customer',
+          subject: emailPayload.subject,
+          message: emailPayload.text,
+          html: emailPayload.html,
+          email
+        })
+      );
+    }
+
+    if (formattedPhone) {
+      const smsBody = `KarachiXpress (${branchName}): Hello ${customerName}, your table reservation for ${reservation.partySize || 2} guests on ${formattedDate} is held awaiting deposit ($${amount} CAD). Complete payment to confirm: ${paymentLink}`;
+      tasks.push(
+        sendNotification({
+          type: 'sms',
+          recipientId: reservation.userId || reservation.id,
+          role: 'customer',
+          subject: `Payment Link - ${branchName}`,
+          message: smsBody,
+          phone: formattedPhone
+        })
+      );
+    }
+
+    await Promise.allSettled(tasks);
+  })().catch(err => console.error("[Manual Payment Notifications] Error in background dispatch:", err));
 };

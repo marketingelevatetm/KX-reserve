@@ -389,7 +389,7 @@ export function getTableBookingsForDate({
   const list = [];
   for (const r of reservations) {
     if (!r) continue;
-    if (!['confirmed', 'seated'].includes((r.status || '').toLowerCase())) continue;
+    if (!['confirmed', 'seated', 'awaiting_payment'].includes((r.status || '').toLowerCase())) continue;
     if (franchiseId && franchiseId !== 'all' && r.franchiseId !== franchiseId) continue;
     if (date && r.date !== date) continue;
 
@@ -421,7 +421,7 @@ export function findTableConflict({
 
   for (const r of reservations) {
     if (!r || r.id === ignoreReservationId) continue;
-    if (!['confirmed', 'seated'].includes((r.status || '').toLowerCase())) continue;
+    if (!['confirmed', 'seated', 'awaiting_payment'].includes((r.status || '').toLowerCase())) continue;
     if (franchiseId && franchiseId !== 'all' && r.franchiseId !== franchiseId) continue;
     if (date && r.date !== date) continue;
     if (time && r.time) {

@@ -29,7 +29,7 @@ import {
 } from '../src/lib/timezone.js';
 import { resolveAdminBranchAccess } from '../src/lib/adminAccess.js';
 import { computeWalkinReportingMetrics } from '../src/lib/reportingMetrics.js';
-import { buildThankYouReviewEmail } from '../src/lib/emailTemplates.js';
+import { buildThankYouReviewEmail, buildManualPaymentLinkEmail } from '../src/lib/emailTemplates.js';
 import {
   getBracketEffectiveLanes,
   flattenWalkinLanes,
@@ -911,4 +911,83 @@ test('Sequential Table Dropdown Sorting, Zone-Scoped Combining & Multi-Table (>2
   assert.ok(rwSrc.includes('getCombinableTablesForPrimary'), 'ReservationWorkspace must scope combine tables to same dining area');
   assert.ok(rwSrc.includes('extraTables') && rwSrc.includes('combineSelection'), 'ReservationWorkspace modals & canvas must allow combining >2 tables');
   assert.ok(adminSrc.includes('getCombinableTablesForPrimary') && adminSrc.includes('extraTables'), 'Waitlist walk-in modal must scope combine tables to same dining area and allow >2 tables');
+});
+
+test('Manual Table Booking Payment Link, Payment Waiting State & Cancel Action', () => {
+  // 1. awaiting_payment holds table in conflict & date schedule until paid or cancelled
+  const unpaidHold = {
+    id: 'man-wait-1',
+    isManual: true,
+    name: 'Tariq Mahmood',
+    franchiseId: 'mississauga',
+    date: '2026-12-20',
+    time: '18:00',
+    endTime: '20:00',
+    table: '5 + 6',
+    tables: ['5', '6'],
+    status: 'awaiting_payment',
+    advancePrice: 80
+  };
+
+  assert.equal(
+    findTableConflict({
+      tableLabel: '5',
+      date: '2026-12-20',
+      time: '19:00',
+      franchiseId: 'mississauga',
+      reservations: [unpaidHold]
+    })?.id,
+    'man-wait-1',
+    'awaiting_payment manual booking must hold Table 5 against conflicting reservations'
+  );
+  assert.equal(
+    getTableBookingsForDate({ tableLabel: '6', date: '2026-12-20', franchiseId: 'mississauga', reservations: [unpaidHold] }).length,
+    1
+  );
+
+  // Cancelled due to payment issue frees table immediately
+  const cancelledHold = { ...unpaidHold, status: 'cancelled', table: '', tables: [] };
+  assert.equal(
+    findTableConflict({
+      tableLabel: '5',
+      date: '2026-12-20',
+      time: '19:00',
+      franchiseId: 'mississauga',
+      reservations: [cancelledHold]
+    }),
+    null,
+    'Cancelling an awaiting_payment hold must release the table immediately'
+  );
+
+  // 2. Payment Link email template renders clean link, amount & tables
+  const payUrl = 'https://thekarachitable.ca/pay?res=man-wait-1&token=abc123';
+  const mail = buildManualPaymentLinkEmail({
+    reservation: {
+      bookingRef: 'MAN-ABC123',
+      name: 'Tariq Mahmood',
+      date: '2026-12-20',
+      timeRange: '6:00 PM – 8:00 PM',
+      partySize: 8,
+      tableDisplay: 'T-5 + T-6',
+      advancePrice: 80
+    },
+    franchise: { name: 'KarachiXpress Mississauga', location: 'Mississauga', phone: '+1 905-555-0100' },
+    paymentLink: payUrl
+  });
+  assert.ok(mail.text.includes(payUrl) && mail.text.includes('$80.00 CAD'));
+  assert.ok(mail.html.includes('PAYMENT WAITING') && mail.html.includes('res=man-wait-1&amp;token=abc123'));
+
+  // 3. Wiring verification across API, /pay page, ReservationWorkspace & notifications (with regular SMS untouched)
+  const rwSrc = fs.readFileSync(new URL('../src/components/admin/ReservationWorkspace.jsx', import.meta.url), 'utf8');
+  const payPageSrc = fs.readFileSync(new URL('../src/app/pay/page.jsx', import.meta.url), 'utf8');
+  const payApiSrc = fs.readFileSync(new URL('../src/app/api/manual-payment/route.js', import.meta.url), 'utf8');
+  const notifSrc = fs.readFileSync(new URL('../src/lib/notifications.js', import.meta.url), 'utf8');
+
+  assert.ok(rwSrc.includes("status: 'awaiting_payment'"), 'Manual booking creation must start in awaiting_payment');
+  assert.ok(rwSrc.includes('Payment Waiting') && rwSrc.includes('Cancel (Payment Issue)'), 'Workspace must show Payment Waiting badge & Cancel (Payment Issue) action');
+  assert.ok(rwSrc.includes("r.status === 'awaiting_payment' ? (") && rwSrc.includes('cancelForPaymentIssue'), 'awaiting_payment rows/cards must hide Seat & normal actions');
+  assert.ok(rwSrc.includes('triggerManualBookingPaymentNotifications'), 'Manual booking must trigger SMS & Email payment link');
+  assert.ok(payPageSrc.includes('/api/manual-payment') && payPageSrc.includes('confirmCardPayment'), '/pay page must confirm payment with Stripe');
+  assert.ok(payApiSrc.includes("status: 'confirmed'") && payApiSrc.includes("paymentStatus: 'paid'"), '/api/manual-payment must transition paid hold to confirmed');
+  assert.ok(notifSrc.includes('triggerManualBookingPaymentNotifications'), 'notifications.js must isolate manual payment link SMS to its dedicated function');
 });

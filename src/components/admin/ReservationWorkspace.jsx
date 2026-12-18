@@ -13,7 +13,7 @@ import {
   serverTimestamp
 } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { triggerReservationNotifications, triggerThankYouReviewNotifications } from '../../lib/notifications';
+import { triggerReservationNotifications, triggerThankYouReviewNotifications, triggerManualBookingPaymentNotifications } from '../../lib/notifications';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { resolveAdminBranchAccess } from '../../lib/adminAccess';
 import { getTorontoDateStr, addDaysToTorontoDateStr, getTorontoYearMonth, formatTorontoDate, getTorontoTimeHHMM, addMinutesToHHMM } from '../../lib/timezone';
@@ -267,9 +267,10 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       if (!r.date) return;
       const st = (r.status || 'pending').toLowerCase();
       if (['declined', 'cancelled'].includes(st)) return;
-      if (!map[r.date]) map[r.date] = { total: 0, pending: 0, confirmed: 0, seated: 0, completed: 0 };
+      if (!map[r.date]) map[r.date] = { total: 0, pending: 0, confirmed: 0, seated: 0, completed: 0, awaiting_payment: 0 };
       map[r.date].total += 1;
       if (st === 'pending') map[r.date].pending += 1;
+      else if (st === 'awaiting_payment') map[r.date].awaiting_payment += 1;
       else if (st === 'confirmed') map[r.date].confirmed += 1;
       else if (st === 'seated') map[r.date].seated += 1;
       else if (st === 'completed') map[r.date].completed += 1;
@@ -329,7 +330,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     return visibleReservations.filter((r) => {
       const st = (r.status || 'pending').toLowerCase();
       if (railFilter === 'active') {
-        if (st === 'pending') return true;
+        if (st === 'pending' || st === 'awaiting_payment') return true;
         if ((st === 'confirmed' || st === 'seated') && getReservationTableLabels(r).length === 0) return true;
         return false;
       }
@@ -509,6 +510,88 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     } catch (err) {
       console.error(err);
       alert('Error assigning table: ' + err.message);
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const computeDefaultDeposit = (pSize) => {
+    const n = Math.max(1, parseInt(pSize, 10) || 2);
+    const branchBrackets = activeFranchise?.partyBrackets || [];
+    const matched = branchBrackets.find((b) => n >= Number(b.minSize) && n <= Number(b.maxSize));
+    return Number(matched?.advancePrice) || n * 10;
+  };
+
+  const getManualPaymentUrl = (res) => {
+    if (!res?.id || !res?.paymentToken || typeof window === 'undefined') return '';
+    return `${window.location.origin}/pay?res=${encodeURIComponent(res.id)}&token=${encodeURIComponent(res.paymentToken)}`;
+  };
+
+  const copyManualPayLink = (res) => {
+    const url = getManualPaymentUrl(res);
+    if (!url) return alert('Payment link is not available for this record.');
+    if (navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(url).then(() => showToast('Payment link copied to clipboard!'));
+    } else {
+      window.prompt('Copy manual reservation payment link:', url);
+    }
+  };
+
+  const cancelForPaymentIssue = async (res) => {
+    if (!res || processingId === res.id) return;
+    const reason = window.prompt(
+      `Cancel ${res.name}'s hold (${res.bookingRef}) and release the table(s)?\nOptional reason:`,
+      'Payment not received / Payment issue'
+    );
+    if (reason === null) return;
+
+    setProcessingId(res.id);
+    try {
+      if (res.paymentIntentId) {
+        await fetch('/api/cancel-payment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            paymentIntentId: res.paymentIntentId,
+            franchiseId: res.franchiseId,
+            reservationId: res.id,
+          }),
+        }).catch((e) => console.warn('Stripe cancel error:', e));
+      }
+
+      const cancelReason = reason.trim() || 'Cancelled due to payment issue';
+      const payload = {
+        status: 'cancelled',
+        paymentStatus: 'void',
+        cancelReason,
+        cancelledAt: serverTimestamp(),
+        previousStatus: res.status || 'awaiting_payment',
+        previousTable: res.table || '',
+        previousTables: Array.isArray(res.tables) ? res.tables : [],
+        previousIsCombined: Boolean(res.isCombined),
+        table: '',
+        tables: [],
+        isCombined: false,
+      };
+
+      await updateDoc(doc(db, 'reservations', res.id), payload);
+
+      try {
+        const fDoc = franchises.find((f) => f.id === res.franchiseId) || activeFranchise;
+        triggerReservationNotifications({ ...res, ...payload }, fDoc);
+      } catch (e) {
+        console.warn(e);
+      }
+
+      if (inspectTableModal) {
+        setInspectTableModal((prev) =>
+          prev ? { ...prev, bookings: prev.bookings.filter((b) => b.id !== res.id) } : null
+        );
+      }
+      showToast(`Cancelled ${res.name}'s booking & released table(s).`);
+    } catch (err) {
+      console.error(err);
+      alert('Failed to cancel booking: ' + err.message);
     } finally {
       setProcessingId(null);
     }
@@ -812,6 +895,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
 
   const openManualBookForTable = (tableEl, targetDate) => {
     setInspectTableModal(null);
+    const defaultSize = Number(tableEl?.seats) || 4;
     setManualBookModal({
       table: tableEl,
       combine: false,
@@ -819,7 +903,8 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       date: targetDate && targetDate !== 'all' ? targetDate : todayStr,
       fromTime: '17:00',
       toTime: '19:00',
-      partySize: Number(tableEl?.seats) || 4,
+      partySize: defaultSize,
+      depositAmount: computeDefaultDeposit(defaultSize),
       name: '',
       phone: '',
       email: '',
@@ -830,7 +915,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
   const handleSaveManualTableBooking = async (e) => {
     e.preventDefault();
     if (!manualBookModal || !activeFranchise) return;
-    const { table, combine, extraTables, date, fromTime, toTime, partySize, name, phone, email, blockCustomerSlots } = manualBookModal;
+    const { table, combine, extraTables, date, fromTime, toTime, partySize, depositAmount, name, phone, email, blockCustomerSlots } = manualBookModal;
 
     if (!name.trim() || !phone.trim() || !date || !fromTime || !toTime) {
       return alert('Please enter date, From time, To time, customer name, and phone number.');
@@ -850,10 +935,15 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     }
 
     const tablesToBook = [table.label, ...cleanExtras];
+    const resolvedDeposit = Math.max(1, Number(depositAmount) || computeDefaultDeposit(partySize));
+    const paymentToken =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID().replace(/-/g, '')
+        : Math.random().toString(36).slice(2) + Date.now().toString(36);
 
     setProcessingId('manual_' + table.label);
     try {
-      await saveTableReservationBlock({
+      const saved = await saveTableReservationBlock({
         db,
         franchise: activeFranchise,
         reservations: branchReservations,
@@ -866,15 +956,31 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
         toTime,
         tablesToBook,
         source: 'manual',
-        status: 'confirmed',
+        status: 'awaiting_payment',
+        paymentStatus: 'awaiting_payment',
+        advancePrice: resolvedDeposit,
+        paymentToken,
         blockCustomerSlots: Boolean(blockCustomerSlots)
+      });
+
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://thekarachitable.ca';
+      const paymentLink = `${origin}/pay?res=${encodeURIComponent(saved.id)}&token=${encodeURIComponent(saved.paymentToken || paymentToken)}`;
+
+      triggerManualBookingPaymentNotifications({
+        reservation: {
+          ...saved,
+          tableDisplay: formatAssignedTables(tablesToBook),
+          timeRange: formatBookingTimeRange({ time: fromTime, endTime: toTime })
+        },
+        franchise: activeFranchise,
+        paymentLink
       });
 
       setManualBookModal(null);
       showToast(
         tablesToBook.length > 1
-          ? `Combined ${formatAssignedTables(tablesToBook)} manually booked for ${name.trim()} (${formatBookingTimeRange({ time: fromTime, endTime: toTime })}).`
-          : `Table ${table.label} manually booked for ${name.trim()} (${formatBookingTimeRange({ time: fromTime, endTime: toTime })}).`
+          ? `Hold created for ${formatAssignedTables(tablesToBook)} (Payment Waiting) — Payment link sent via SMS & Email!`
+          : `Table ${table.label} held (Payment Waiting) — Payment link sent via SMS & Email!`
       );
     } catch (err) {
       console.error('Manual booking failed:', err);
@@ -969,7 +1075,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     const els = currentZone.elements || [];
 
     branchReservations.forEach((r) => {
-      if (!['confirmed', 'seated'].includes((r.status || '').toLowerCase())) return;
+      if (!['confirmed', 'seated', 'awaiting_payment'].includes((r.status || '').toLowerCase())) return;
       if (evalDate && r.date !== evalDate) return;
       if (evalTime && r.time) {
         const m1 = parseInt(evalTime.split(':')[0], 10) * 60 + parseInt(evalTime.split(':')[1], 10);
@@ -1003,6 +1109,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
 
   const renderBadge = (status) => {
     switch (status) {
+      case 'awaiting_payment': return <span className="badge" style={{ background: 'rgba(168, 85, 247, 0.16)', color: '#a855f7', fontWeight: 700 }}>Payment Waiting</span>;
       case 'pending': return <span className="badge badge-warning">Pending</span>;
       case 'confirmed': return <span className="badge badge-primary">Confirmed</span>;
       case 'seated': return <span className="badge badge-success">Seated</span>;
@@ -1310,11 +1417,13 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
               const assignedTbls = getReservationTableLabels(r);
               const accent = r.isWalkinBlock
                 ? '#0284c7'
-                : r.status === 'pending'
-                  ? '#ff9500'
-                  : r.status === 'seated'
-                  ? '#34c759'
-                  : '#ff4106';
+                : r.status === 'awaiting_payment'
+                  ? '#a855f7'
+                  : r.status === 'pending'
+                    ? '#ff9500'
+                    : r.status === 'seated'
+                    ? '#34c759'
+                    : '#ff4106';
 
               return (
                 <div
@@ -1383,77 +1492,104 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   </div>
 
                   <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.2rem' }} onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      style={{ flex: 1, padding: '0.26rem 0.4rem', fontSize: '0.72rem' }}
-                      onClick={() => openAssignModal(r)}
-                    >
-                      {assignedTbls.length > 0 ? 'Reassign' : 'Assign'}
-                    </button>
-                    {r.status === 'pending' && (
-                      <button
-                        type="button"
-                        className="btn btn-outline"
-                        style={{ padding: '0.26rem 0.45rem', fontSize: '0.72rem', color: 'var(--color-error)' }}
-                        onClick={() => updateStatus(r, 'declined')}
-                      >
-                        Decline
-                      </button>
-                    )}
-                    {r.status === 'confirmed' && (() => {
-                      const canSeat = canSeatReservation(r);
-                      return (
+                    {r.status === 'awaiting_payment' ? (
+                      <>
+                        {r.paymentToken && (
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            style={{ padding: '0.26rem 0.45rem', fontSize: '0.7rem', color: '#a855f7', borderColor: 'rgba(168, 85, 247, 0.45)' }}
+                            onClick={() => copyManualPayLink(r)}
+                            title="Copy guest Stripe deposit payment link"
+                          >
+                            Pay Link
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn btn-outline"
-                          disabled={!canSeat || processingId === r.id}
-                          title={canSeat ? 'Mark guest as Seated' : `Seating is only available on reservation date (${r.date})`}
-                          style={{
-                            padding: '0.26rem 0.45rem',
-                            fontSize: '0.72rem',
-                            color: canSeat ? 'var(--color-success)' : 'var(--color-text-muted)',
-                            background: canSeat ? undefined : 'var(--subtle-bg)',
-                            borderColor: canSeat ? undefined : 'var(--color-border)',
-                            opacity: canSeat ? 1 : 0.45,
-                            cursor: canSeat ? 'pointer' : 'not-allowed'
-                          }}
-                          onClick={() => updateStatus(r, 'seated')}
+                          disabled={processingId === r.id}
+                          style={{ flex: 1, padding: '0.26rem 0.45rem', fontSize: '0.7rem', color: 'var(--color-error)', borderColor: 'rgba(239,68,68,0.4)' }}
+                          onClick={() => cancelForPaymentIssue(r)}
                         >
-                          Seat
+                          Cancel (Payment Issue)
                         </button>
-                      );
-                    })()}
-                    {r.status === 'seated' && (
+                      </>
+                    ) : (
                       <>
                         <button
                           type="button"
-                          className="btn"
-                          disabled={processingId === r.id}
-                          title="Guest done billing — clear and make table available"
-                          style={{
-                            flex: 1,
-                            padding: '0.26rem 0.45rem',
-                            fontSize: '0.72rem',
-                            background: 'rgba(52, 199, 89, 0.16)',
-                            color: '#15803d',
-                            border: '1px solid rgba(52, 199, 89, 0.45)',
-                            fontWeight: 700
-                          }}
-                          onClick={() => clearAndMakeTableAvailable(r)}
+                          className="btn btn-primary"
+                          style={{ flex: 1, padding: '0.26rem 0.4rem', fontSize: '0.72rem' }}
+                          onClick={() => openAssignModal(r)}
                         >
-                          ✓ Clear Table
+                          {assignedTbls.length > 0 ? 'Reassign' : 'Assign'}
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-outline"
-                          disabled={processingId === r.id}
-                          title="Revert Seated back to Confirmed"
-                          style={{ padding: '0.26rem 0.45rem', fontSize: '0.72rem', color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.45)' }}
-                          onClick={() => revertReservation(r)}
-                        >
-                          <RotateCcw size={11} /> Revert
-                        </button>
+                        {r.status === 'pending' && (
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            style={{ padding: '0.26rem 0.45rem', fontSize: '0.72rem', color: 'var(--color-error)' }}
+                            onClick={() => updateStatus(r, 'declined')}
+                          >
+                            Decline
+                          </button>
+                        )}
+                        {r.status === 'confirmed' && (() => {
+                          const canSeat = canSeatReservation(r);
+                          return (
+                            <button
+                              type="button"
+                              className="btn btn-outline"
+                              disabled={!canSeat || processingId === r.id}
+                              title={canSeat ? 'Mark guest as Seated' : `Seating is only available on reservation date (${r.date})`}
+                              style={{
+                                padding: '0.26rem 0.45rem',
+                                fontSize: '0.72rem',
+                                color: canSeat ? 'var(--color-success)' : 'var(--color-text-muted)',
+                                background: canSeat ? undefined : 'var(--subtle-bg)',
+                                borderColor: canSeat ? undefined : 'var(--color-border)',
+                                opacity: canSeat ? 1 : 0.45,
+                                cursor: canSeat ? 'pointer' : 'not-allowed'
+                              }}
+                              onClick={() => updateStatus(r, 'seated')}
+                            >
+                              Seat
+                            </button>
+                          );
+                        })()}
+                        {r.status === 'seated' && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn"
+                              disabled={processingId === r.id}
+                              title="Guest done billing — clear and make table available"
+                              style={{
+                                flex: 1,
+                                padding: '0.26rem 0.45rem',
+                                fontSize: '0.72rem',
+                                background: 'rgba(52, 199, 89, 0.16)',
+                                color: '#15803d',
+                                border: '1px solid rgba(52, 199, 89, 0.45)',
+                                fontWeight: 700
+                              }}
+                              onClick={() => clearAndMakeTableAvailable(r)}
+                            >
+                              ✓ Clear Table
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-outline"
+                              disabled={processingId === r.id}
+                              title="Revert Seated back to Confirmed"
+                              style={{ padding: '0.26rem 0.45rem', fontSize: '0.72rem', color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.45)' }}
+                              onClick={() => revertReservation(r)}
+                            >
+                              <RotateCcw size={11} /> Revert
+                            </button>
+                          </>
+                        )}
                       </>
                     )}
                   </div>
@@ -1546,6 +1682,9 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                   <span style={{ width: 9, height: 9, borderRadius: 3, background: 'rgba(255, 65, 6, 0.7)' }} /> Reserved
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  <span style={{ width: 9, height: 9, borderRadius: 3, background: '#a855f7' }} /> Payment Waiting
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                   <span style={{ width: 9, height: 9, borderRadius: 3, background: '#34c759' }} /> Seated
@@ -1707,6 +1846,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
 
               const isCombined = Boolean(displayBooking && getReservationTableLabels(displayBooking).length > 1);
               const isSeated = displayBooking?.status === 'seated';
+              const isAwaitingPayment = displayBooking?.status === 'awaiting_payment';
               const isWalkinBlock = Boolean(displayBooking?.isWalkinBlock);
               const isPickedFirst = combineMode && combineSelection.includes(el.label);
 
@@ -1718,8 +1858,8 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   bg = 'rgba(245, 158, 11, 0.25)';
                   border = '2.5px solid #f59e0b';
                 } else if (overlapConflict) {
-                  bg = isWalkinBlock ? 'rgba(2, 132, 199, 0.22)' : isSeated ? 'rgba(52, 199, 89, 0.22)' : 'rgba(255, 65, 6, 0.22)';
-                  border = isCombined ? '2.5px solid #f59e0b' : isWalkinBlock ? '2px solid #0284c7' : isSeated ? '2px solid #34c759' : '2px solid var(--color-primary)';
+                  bg = isAwaitingPayment ? 'rgba(168, 85, 247, 0.2)' : isWalkinBlock ? 'rgba(2, 132, 199, 0.22)' : isSeated ? 'rgba(52, 199, 89, 0.22)' : 'rgba(255, 65, 6, 0.22)';
+                  border = isAwaitingPayment ? '2px dashed #a855f7' : isCombined ? '2.5px solid #f59e0b' : isWalkinBlock ? '2px solid #0284c7' : isSeated ? '2px solid #34c759' : '2px solid var(--color-primary)';
                 } else if (evalTime && activeTicket) {
                   bg = 'var(--glass-bg)';
                   border = '2px dashed rgba(52, 199, 89, 0.75)';
@@ -1727,8 +1867,8 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   bg = 'rgba(245, 158, 11, 0.16)';
                   border = '2px solid #f59e0b';
                 } else if (singleBooking) {
-                  bg = isWalkinBlock ? 'rgba(2, 132, 199, 0.2)' : isSeated ? 'rgba(52, 199, 89, 0.2)' : 'rgba(255, 65, 6, 0.2)';
-                  border = isCombined ? '2.5px solid #f59e0b' : isWalkinBlock ? '2px solid #0284c7' : isSeated ? '2px solid #34c759' : '2px solid var(--color-primary)';
+                  bg = isAwaitingPayment ? 'rgba(168, 85, 247, 0.18)' : isWalkinBlock ? 'rgba(2, 132, 199, 0.2)' : isSeated ? 'rgba(52, 199, 89, 0.2)' : 'rgba(255, 65, 6, 0.2)';
+                  border = isAwaitingPayment ? '2px dashed #a855f7' : isCombined ? '2.5px solid #f59e0b' : isWalkinBlock ? '2px solid #0284c7' : isSeated ? '2px solid #34c759' : '2px solid var(--color-primary)';
                 } else {
                   bg = 'var(--glass-bg)';
                   border = '1.5px solid var(--subtle-border)';
@@ -1789,8 +1929,8 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
 
                     {isTable && overlapConflict ? (
                       <>
-                        <div style={{ fontSize: '0.58rem', fontWeight: 700, color: isCombined ? '#f59e0b' : isWalkinBlock ? '#0284c7' : isSeated ? '#34c759' : 'var(--color-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {isCombined ? '🔗 ' : isWalkinBlock ? '🚶 ' : ''}{overlapConflict.name.split(' ')[0]} ({overlapConflict.partySize})
+                        <div style={{ fontSize: '0.58rem', fontWeight: 700, color: isAwaitingPayment ? '#a855f7' : isCombined ? '#f59e0b' : isWalkinBlock ? '#0284c7' : isSeated ? '#34c759' : 'var(--color-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {isAwaitingPayment ? '💳 ' : isCombined ? '🔗 ' : isWalkinBlock ? '🚶 ' : ''}{overlapConflict.name.split(' ')[0]} ({overlapConflict.partySize})
                         </div>
                         <div style={{ fontSize: '0.54rem', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
                           {formatBookingTimeRange(overlapConflict, true)}
@@ -1818,8 +1958,8 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                       </>
                     ) : isTable && singleBooking ? (
                       <>
-                        <div style={{ fontSize: '0.58rem', fontWeight: 700, color: isCombined ? '#f59e0b' : isWalkinBlock ? '#0284c7' : isSeated ? '#34c759' : 'var(--color-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {isCombined ? '🔗 ' : isWalkinBlock ? '🚶 ' : ''}{singleBooking.name.split(' ')[0]} ({singleBooking.partySize})
+                        <div style={{ fontSize: '0.58rem', fontWeight: 700, color: isAwaitingPayment ? '#a855f7' : isCombined ? '#f59e0b' : isWalkinBlock ? '#0284c7' : isSeated ? '#34c759' : 'var(--color-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {isAwaitingPayment ? '💳 ' : isCombined ? '🔗 ' : isWalkinBlock ? '🚶 ' : ''}{singleBooking.name.split(' ')[0]} ({singleBooking.partySize})
                         </div>
                         <div style={{ fontSize: '0.54rem', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>
                           {formatBookingTimeRange(singleBooking, true)}
@@ -1890,6 +2030,28 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                     </td>
                     <td>{renderBadge(r.status)}</td>
                     <td style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                      {r.status === 'awaiting_payment' && (
+                        <>
+                          {r.paymentToken && (
+                            <button
+                              type="button"
+                              className="action-btn"
+                              style={{ background: 'rgba(168, 85, 247, 0.14)', color: '#a855f7', border: '1px solid rgba(168, 85, 247, 0.4)', fontWeight: 700 }}
+                              onClick={() => copyManualPayLink(r)}
+                            >
+                              📋 Copy Pay Link
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="action-btn action-cancel"
+                            disabled={processingId === r.id}
+                            onClick={() => cancelForPaymentIssue(r)}
+                          >
+                            Cancel (Payment Issue)
+                          </button>
+                        </>
+                      )}
                       {r.status === 'pending' && (
                         <>
                           <button className="action-btn action-seat" style={{ background: 'var(--color-primary)' }} onClick={() => openAssignModal(r)}>
@@ -2452,7 +2614,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                       style={{
                         background: 'var(--color-background)',
                         border: '1px solid var(--color-border)',
-                        borderLeft: `4px solid ${b.status === 'seated' ? '#34c759' : 'var(--color-primary)'}`,
+                        borderLeft: `4px solid ${b.status === 'awaiting_payment' ? '#a855f7' : b.status === 'seated' ? '#34c759' : 'var(--color-primary)'}`,
                         borderRadius: '10px',
                         padding: '0.85rem 1rem',
                         display: 'flex',
@@ -2483,6 +2645,29 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                       {tbls.length > 1 && (
                         <div style={{ fontSize: '0.78rem', color: '#f59e0b', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
                           <Link2 size={13} /> Combined Tables: {formatAssignedTables(tbls)}
+                        </div>
+                      )}
+
+                      {b.status === 'awaiting_payment' && (
+                        <div style={{ display: 'flex', gap: '0.45rem', marginTop: '0.25rem', flexWrap: 'wrap' }}>
+                          {b.paymentToken && (
+                            <button
+                              type="button"
+                              className="action-btn"
+                              style={{ background: 'rgba(168, 85, 247, 0.14)', color: '#a855f7', border: '1px solid rgba(168, 85, 247, 0.4)', fontWeight: 700 }}
+                              onClick={() => copyManualPayLink(b)}
+                            >
+                              📋 Copy Pay Link {b.advancePrice ? `($${Number(b.advancePrice).toFixed(0)})` : ''}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="action-btn action-cancel"
+                            disabled={processingId === b.id}
+                            onClick={() => cancelForPaymentIssue(b)}
+                          >
+                            Cancel (Payment Issue)
+                          </button>
                         </div>
                       )}
 
@@ -2817,7 +3002,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   />
                 </div>
                 <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Email (Optional)</label>
+                  <label className="form-label">Email (Optional — receives payment link)</label>
                   <input
                     type="email"
                     className="form-control"
@@ -2826,6 +3011,22 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                     onChange={(e) => setManualBookModal({ ...manualBookModal, email: e.target.value })}
                   />
                 </div>
+              </div>
+
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.3rem' }}>
+                  <span>Deposit Amount ($ CAD)</span>
+                  <span style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', fontWeight: 500 }}>Sent via SMS &amp; Email Stripe link</span>
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  required
+                  className="form-control"
+                  value={manualBookModal.depositAmount ?? ''}
+                  onChange={(e) => setManualBookModal({ ...manualBookModal, depositAmount: e.target.value })}
+                />
               </div>
 
               <label style={{
@@ -2861,10 +3062,10 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   disabled={processingId === 'manual_' + manualBookModal.table.label}
                 >
                   {processingId === 'manual_' + manualBookModal.table.label
-                    ? 'Saving...'
+                    ? 'Sending Payment Link...'
                     : manualBookModal.combine && selectedExtras.length > 0
-                    ? `Confirm Combined (${formatAssignedTables(manualLabels)})`
-                    : 'Confirm Manual Booking'}
+                    ? `Book & Send Link (${formatAssignedTables(manualLabels)})`
+                    : 'Book & Send Payment Link'}
                 </button>
               </div>
             </form>

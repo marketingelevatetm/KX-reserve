@@ -728,3 +728,78 @@ ${branchPhone}`;
   return { subject, text, html };
 }
 
+/**
+ * Build Manual Table Booking Payment Link Email (Awaiting Deposit)
+ */
+export function buildManualPaymentLinkEmail({ reservation, franchise, paymentLink }) {
+  const branchName = franchise?.name || reservation?.franchiseName || 'KarachiXpress';
+  const branchLocation = franchise?.location || '';
+  const branchPhone = franchise?.phone || '';
+  const customerName = reservation?.name || 'Guest';
+  const date = reservation?.formattedDate || reservation?.date || '';
+  const timeRange = reservation?.timeRange || reservation?.time || '';
+  const partySize = reservation?.partySize || 2;
+  const amount = Number(reservation?.advancePrice || 0).toFixed(2);
+  const tableDisplay = reservation?.tableDisplay || reservation?.table || '';
+
+  const subject = `Complete Your Reservation Deposit - ${branchName}`;
+
+  const text = `Hello ${customerName},
+
+Your table hold at ${branchName} is awaiting deposit payment to confirm your reservation.
+
+Reference: ${reservation?.bookingRef || ''}
+Date: ${date}
+Time: ${timeRange}
+Party Size: ${partySize} Guests${tableDisplay ? `\nTable(s): ${tableDisplay}` : ''}
+Deposit Amount: $${amount} CAD
+
+Kindly complete your secure deposit payment using the link below:
+${paymentLink}
+
+Once paid, your reservation will be confirmed automatically. Your deposit will be applied toward your final food bill.
+
+---
+${branchName}
+${branchLocation}
+${branchPhone}`;
+
+  const contentHtml = `
+    <p style="margin: 0 0 14px; font-size: 15px; font-weight: 600; color: #111827;">Hello ${escapeHtml(customerName)},</p>
+    <p style="margin: 0 0 16px;">
+      We have prepared your table reservation at <strong>${escapeHtml(branchName)}</strong>. To confirm your booking, kindly complete your refundable booking deposit of <strong>$${escapeHtml(amount)} CAD</strong> using the button below.
+    </p>
+
+    ${renderDetailsBox([
+      { label: 'Reference', value: reservation?.bookingRef || '' },
+      { label: 'Date', value: date },
+      { label: 'Time', value: timeRange },
+      { label: 'Guests', value: `${partySize} Guests` },
+      ...(tableDisplay ? [{ label: 'Table(s)', value: tableDisplay }] : []),
+      { label: 'Deposit Due', value: `$${amount} CAD (applied to your bill)` }
+    ])}
+
+    <div style="text-align: center; margin: 24px 0;">
+      <a href="${escapeHtml(paymentLink)}" target="_blank" style="display: inline-block; background-color: #D32F2F; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 15px; padding: 13px 28px; border-radius: 8px; box-shadow: 0 3px 10px rgba(211,47,47,0.3);">
+        Pay $${escapeHtml(amount)} CAD &amp; Confirm Table &rarr;
+      </a>
+    </div>
+
+    <p style="margin: 0; font-size: 13px; color: #6b7280; text-align: center;">
+      If the button does not work, copy and paste this link into your browser:<br>
+      <a href="${escapeHtml(paymentLink)}" style="color: #D32F2F; word-break: break-all;">${escapeHtml(paymentLink)}</a>
+    </p>
+  `;
+
+  const html = wrapHtmlEmail({
+    title: subject,
+    badgeText: 'PAYMENT WAITING',
+    badgeColor: '#b45309',
+    badgeBg: '#fef3c7',
+    contentHtml,
+    footerData: { name: branchName, location: branchLocation, phone: branchPhone }
+  });
+
+  return { subject, text, html };
+}
+

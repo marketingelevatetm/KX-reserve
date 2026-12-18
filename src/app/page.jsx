@@ -117,7 +117,7 @@ export default function Home() {
       const dayRes = [];
       resSnap.forEach(doc => {
         const d = doc.data();
-        if (['confirmed', 'seated'].includes(d.status) && (d.franchiseId === formData.franchiseId || d.franchiseId === 'hq' || d.franchiseId === 'all' || !d.franchiseId)) dayRes.push(d);
+        if (['confirmed', 'seated', 'awaiting_payment'].includes(d.status) && (d.franchiseId === formData.franchiseId || d.franchiseId === 'hq' || d.franchiseId === 'all' || !d.franchiseId)) dayRes.push(d);
       });
 
       const groupedOptions = {};
