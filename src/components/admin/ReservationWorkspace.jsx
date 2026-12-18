@@ -20,6 +20,7 @@ import { getTorontoDateStr, addDaysToTorontoDateStr, getTorontoYearMonth, format
 import { saveTableReservationBlock } from '../../lib/tableReservations';
 import {
   getAllTablesFromFloorPlan,
+  getCombinableTablesForPrimary,
   getReservationTableLabels,
   formatAssignedTables,
   findTableConflict,
@@ -82,14 +83,14 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     return new Date(year, month, 1);
   });
 
-  // Drag / Ticket selection & 2-table Combine state
+  // Drag / Ticket selection & Multi-table Combine state
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [draggedTicketId, setDraggedTicketId] = useState(null);
   const [combineMode, setCombineMode] = useState(false);
-  const [combineFirstTable, setCombineFirstTable] = useState(null);
+  const [combineSelection, setCombineSelection] = useState([]);
 
   // Modals (all rendered via portal AdminModal)
-  const [assignModal, setAssignModal] = useState(null); // { res, table1, table2, combine }
+  const [assignModal, setAssignModal] = useState(null); // { res, table1, extraTables, combine }
   const [manualTableFallback, setManualTableFallback] = useState('');
   const [inspectTableModal, setInspectTableModal] = useState(null); // { table, bookings, conflictWarning }
   const [manualBookModal, setManualBookModal] = useState(null); // { table, date, fromTime, toTime, partySize, name, phone, email, blockCustomerSlots }
@@ -194,7 +195,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     }
     setSelectedTicket(null);
     setCombineMode(false);
-    setCombineFirstTable(null);
+    setCombineSelection([]);
   }, [activeFranchise?.id, hasFloorPlan]);
 
   // Filter reservations strictly for the active accessible branch + merge any legacy seated walk-ins
@@ -499,7 +500,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       setAssignModal(null);
       setSelectedTicket(null);
       setCombineMode(false);
-      setCombineFirstTable(null);
+      setCombineSelection([]);
       showToast(
         cleanTables.length > 1
           ? `Combined ${formatAssignedTables(cleanTables)} for ${res.name} (${formatTimeRange90m(res.time)}).`
@@ -794,7 +795,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     setAssignModal({
       res,
       table1: existing[0] || '',
-      table2: existing[1] || '',
+      extraTables: existing.slice(1),
       combine: existing.length > 1,
     });
     setManualTableFallback(existing.join(' + '));
@@ -814,7 +815,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     setManualBookModal({
       table: tableEl,
       combine: false,
-      table2: '',
+      extraTables: [],
       date: targetDate && targetDate !== 'all' ? targetDate : todayStr,
       fromTime: '17:00',
       toTime: '19:00',
@@ -829,14 +830,17 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
   const handleSaveManualTableBooking = async (e) => {
     e.preventDefault();
     if (!manualBookModal || !activeFranchise) return;
-    const { table, combine, table2, date, fromTime, toTime, partySize, name, phone, email, blockCustomerSlots } = manualBookModal;
+    const { table, combine, extraTables, date, fromTime, toTime, partySize, name, phone, email, blockCustomerSlots } = manualBookModal;
 
     if (!name.trim() || !phone.trim() || !date || !fromTime || !toTime) {
       return alert('Please enter date, From time, To time, customer name, and phone number.');
     }
 
-    if (combine && (!table2 || table2 === table.label)) {
-      return alert('Please choose a distinct 2nd table to combine.');
+    const cleanExtras = combine
+      ? (Array.isArray(extraTables) ? extraTables : []).filter((lbl) => lbl && lbl !== table.label)
+      : [];
+    if (combine && cleanExtras.length === 0) {
+      return alert('Please select at least 1 additional table to combine, or uncheck Combine.');
     }
 
     const fromMins = timeToMinutes(fromTime);
@@ -845,7 +849,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       return alert('"To" time must be later than "From" time.');
     }
 
-    const tablesToBook = combine && table2 ? [table.label, table2] : [table.label];
+    const tablesToBook = [table.label, ...cleanExtras];
 
     setProcessingId('manual_' + table.label);
     try {
@@ -892,28 +896,21 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       }
 
       if (combineMode) {
-        if (!combineFirstTable) {
-          setCombineFirstTable(tableEl.label);
-          showToast(`Selected Table ${tableEl.label}. Now tap a 2nd free table to combine!`);
-          return;
+        const exists = combineSelection.includes(tableEl.label);
+        const nextSelection = exists
+          ? combineSelection.filter((lbl) => lbl !== tableEl.label)
+          : [...combineSelection, tableEl.label];
+        setCombineSelection(nextSelection);
+        if (!exists && nextSelection.length === 1) {
+          showToast(`Selected Table ${tableEl.label}. Tap more tables in this area, then click "Assign ${nextSelection.length} Tables".`);
         }
-        if (combineFirstTable === tableEl.label) {
-          setCombineFirstTable(null);
-          return;
-        }
-        setAssignModal({
-          res: selectedTicket,
-          table1: combineFirstTable,
-          table2: tableEl.label,
-          combine: true,
-        });
         return;
       }
 
       setAssignModal({
         res: selectedTicket,
         table1: tableEl.label,
-        table2: '',
+        extraTables: [],
         combine: false,
       });
       return;
@@ -958,7 +955,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     setAssignModal({
       res: ticket,
       table1: tableEl.label,
-      table2: '',
+      extraTables: [],
       combine: false,
     });
   };
@@ -982,17 +979,22 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
 
       const assigned = getReservationTableLabels(r);
       if (assigned.length >= 2) {
-        const elA = els.find((el) => el.kind === 'table' && el.label.toLowerCase() === assigned[0].toLowerCase());
-        const elB = els.find((el) => el.kind === 'table' && el.label.toLowerCase() === assigned[1].toLowerCase());
-        if (elA && elB && !seen.has(r.id)) {
-          seen.add(r.id);
-          pairs.push({
-            id: r.id,
-            x1: elA.x + elA.w / 2,
-            y1: elA.y + elA.h / 2,
-            x2: elB.x + elB.w / 2,
-            y2: elB.y + elB.h / 2,
-          });
+        for (let idx = 0; idx < assigned.length - 1; idx++) {
+          const lblA = assigned[idx];
+          const lblB = assigned[idx + 1];
+          const elA = els.find((el) => el.kind === 'table' && el.label.toLowerCase() === lblA.toLowerCase());
+          const elB = els.find((el) => el.kind === 'table' && el.label.toLowerCase() === lblB.toLowerCase());
+          const pairKey = `${r.id}_${idx}`;
+          if (elA && elB && !seen.has(pairKey)) {
+            seen.add(pairKey);
+            pairs.push({
+              id: pairKey,
+              x1: elA.x + elA.w / 2,
+              y1: elA.y + elA.h / 2,
+              x2: elB.x + elB.w / 2,
+              y2: elB.y + elB.h / 2,
+            });
+          }
         }
       }
     });
@@ -1255,7 +1257,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   onClick={() => {
                     setSelectedTicket(null);
                     setCombineMode(false);
-                    setCombineFirstTable(null);
+                    setCombineSelection([]);
                   }}
                 />
               </span>
@@ -1326,7 +1328,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   onDragEnd={() => setDraggedTicketId(null)}
                   onClick={() => {
                     setSelectedTicket(isSelected ? null : r);
-                    setCombineFirstTable(null);
+                    setCombineSelection([]);
                   }}
                   style={{
                     minWidth: '225px',
@@ -1483,7 +1485,10 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   type="button"
                   className={`btn ${currentZone?.id === z.id ? 'btn-primary' : 'btn-outline'}`}
                   style={{ padding: '0.35rem 0.8rem', fontSize: '0.8rem' }}
-                  onClick={() => setActiveZoneId(z.id)}
+                  onClick={() => {
+                    setActiveZoneId(z.id);
+                    setCombineSelection([]);
+                  }}
                 >
                   {z.name}
                 </button>
@@ -1492,23 +1497,47 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
               {selectedTicket && (
-                <button
-                  type="button"
-                  className={`btn ${combineMode ? 'btn-primary' : 'btn-outline'}`}
-                  style={{
-                    padding: '0.35rem 0.8rem',
-                    fontSize: '0.8rem',
-                    borderColor: combineMode ? 'transparent' : '#f59e0b',
-                    color: combineMode ? 'white' : '#f59e0b',
-                    background: combineMode ? '#d97706' : 'transparent'
-                  }}
-                  onClick={() => {
-                    setCombineMode(!combineMode);
-                    setCombineFirstTable(null);
-                  }}
-                >
-                  <Link2 size={14} /> {combineMode ? (combineFirstTable ? `Tap 2nd Table (+ ${combineFirstTable})` : 'Tap 1st Table to Combine') : 'Combine 2 Tables'}
-                </button>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className={`btn ${combineMode ? 'btn-primary' : 'btn-outline'}`}
+                    style={{
+                      padding: '0.35rem 0.8rem',
+                      fontSize: '0.8rem',
+                      borderColor: combineMode ? 'transparent' : '#f59e0b',
+                      color: combineMode ? 'white' : '#f59e0b',
+                      background: combineMode ? '#d97706' : 'transparent'
+                    }}
+                    onClick={() => {
+                      setCombineMode(!combineMode);
+                      setCombineSelection([]);
+                    }}
+                  >
+                    <Link2 size={14} />{' '}
+                    {combineMode
+                      ? combineSelection.length > 0
+                        ? `Tap More Tables (${combineSelection.map((l) => `T-${l}`).join(' + ')})`
+                        : 'Tap 2+ Tables to Combine'
+                      : 'Combine Tables'}
+                  </button>
+                  {combineMode && combineSelection.length >= 2 && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ padding: '0.35rem 0.8rem', fontSize: '0.8rem', background: '#16a34a', borderColor: '#16a34a' }}
+                      onClick={() =>
+                        setAssignModal({
+                          res: selectedTicket,
+                          table1: combineSelection[0],
+                          extraTables: combineSelection.slice(1),
+                          combine: true,
+                        })
+                      }
+                    >
+                      ✓ Assign {combineSelection.length} Tables
+                    </button>
+                  )}
+                </div>
               )}
 
               <div style={{ display: 'flex', gap: '0.65rem', fontSize: '0.74rem', color: 'var(--color-text-muted)', flexWrap: 'wrap' }}>
@@ -1679,7 +1708,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
               const isCombined = Boolean(displayBooking && getReservationTableLabels(displayBooking).length > 1);
               const isSeated = displayBooking?.status === 'seated';
               const isWalkinBlock = Boolean(displayBooking?.isWalkinBlock);
-              const isPickedFirst = combineMode && combineFirstTable === el.label;
+              const isPickedFirst = combineMode && combineSelection.includes(el.label);
 
               let bg = isWall ? '#3a3a3c' : 'rgba(134,134,139,0.12)';
               let border = el.shape === 'zone' ? '1.5px dashed rgba(150,150,160,0.45)' : '1.5px solid rgba(150,150,160,0.35)';
@@ -2124,24 +2153,63 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   <select
                     className="form-control"
                     value={assignModal.table1}
-                    onChange={(e) => setAssignModal({ ...assignModal, table1: e.target.value })}
+                    onChange={(e) => {
+                      const nextPrimary = e.target.value;
+                      const sameZoneSet = new Set(
+                        getCombinableTablesForPrimary({
+                          primaryTableLabel: nextPrimary,
+                          branchTables: allBranchTables,
+                        }).map((t) => t.label)
+                      );
+                      setAssignModal((prev) => ({
+                        ...prev,
+                        table1: nextPrimary,
+                        extraTables: (prev.extraTables || []).filter((lbl) => sameZoneSet.has(lbl)),
+                      }));
+                    }}
                   >
                     <option value="">-- Choose an available table --</option>
-                    {allBranchTables.map((t) => {
-                      const conflict = findTableConflict({
-                        tableLabel: t.label,
-                        date: assignModal.res.date,
-                        time: assignModal.res.time,
-                        franchiseId: assignModal.res.franchiseId,
-                        reservations: branchReservations,
-                        ignoreReservationId: assignModal.res.id,
-                      });
-                      return (
-                        <option key={t.id} value={t.label} disabled={Boolean(conflict)}>
-                          T-{t.label} ({t.seats} seats • {t.zoneName}) {conflict ? `— BOOKED ${formatTimeRange90m(conflict.time, true)} (${conflict.name})` : ''}
-                        </option>
-                      );
-                    })}
+                    {zones.length > 1 ? (
+                      zones.map((z) => {
+                        const zTables = allBranchTables.filter((t) => t.zoneId === z.id);
+                        if (zTables.length === 0) return null;
+                        return (
+                          <optgroup key={z.id} label={z.name}>
+                            {zTables.map((t) => {
+                              const conflict = findTableConflict({
+                                tableLabel: t.label,
+                                date: assignModal.res.date,
+                                time: assignModal.res.time,
+                                franchiseId: assignModal.res.franchiseId,
+                                reservations: branchReservations,
+                                ignoreReservationId: assignModal.res.id,
+                              });
+                              return (
+                                <option key={t.id} value={t.label} disabled={Boolean(conflict)}>
+                                  T-{t.label} ({t.seats} seats) {conflict ? `— BOOKED ${formatTimeRange90m(conflict.time, true)} (${conflict.name})` : ''}
+                                </option>
+                              );
+                            })}
+                          </optgroup>
+                        );
+                      })
+                    ) : (
+                      allBranchTables.map((t) => {
+                        const conflict = findTableConflict({
+                          tableLabel: t.label,
+                          date: assignModal.res.date,
+                          time: assignModal.res.time,
+                          franchiseId: assignModal.res.franchiseId,
+                          reservations: branchReservations,
+                          ignoreReservationId: assignModal.res.id,
+                        });
+                        return (
+                          <option key={t.id} value={t.label} disabled={Boolean(conflict)}>
+                            T-{t.label} ({t.seats} seats • {t.zoneName}) {conflict ? `— BOOKED ${formatTimeRange90m(conflict.time, true)} (${conflict.name})` : ''}
+                          </option>
+                        );
+                      })
+                    )}
                   </select>
                 </div>
 
@@ -2161,55 +2229,108 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   );
                 })()}
 
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem', fontSize: '0.88rem', fontWeight: 600, cursor: 'pointer', color: '#f59e0b' }}>
-                  <input
-                    type="checkbox"
-                    checked={assignModal.combine}
-                    onChange={(e) =>
-                      setAssignModal({
-                        ...assignModal,
-                        combine: e.target.checked,
-                        table2: e.target.checked ? assignModal.table2 : '',
-                      })
-                    }
-                    style={{ accentColor: '#f59e0b', width: '1rem', height: '1rem' }}
-                  />
-                  <Link2 size={15} /> Combine a 2nd table for this family
-                </label>
+                {(() => {
+                  const primaryObj = allBranchTables.find((t) => t.label === assignModal.table1);
+                  const combinableCandidates = getCombinableTablesForPrimary({
+                    primaryTableLabel: assignModal.table1,
+                    branchTables: allBranchTables,
+                  });
+                  const selectedExtras = Array.isArray(assignModal.extraTables) ? assignModal.extraTables : [];
+                  return (
+                    <>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.85rem', fontSize: '0.88rem', fontWeight: 600, cursor: 'pointer', color: '#f59e0b' }}>
+                        <input
+                          type="checkbox"
+                          checked={assignModal.combine}
+                          onChange={(e) =>
+                            setAssignModal({
+                              ...assignModal,
+                              combine: e.target.checked,
+                              extraTables: e.target.checked ? selectedExtras : [],
+                            })
+                          }
+                          style={{ accentColor: '#f59e0b', width: '1rem', height: '1rem' }}
+                        />
+                        <Link2 size={15} />
+                        Combine additional tables{primaryObj?.zoneName ? ` (${primaryObj.zoneName} only)` : ''}
+                      </label>
 
-                {assignModal.combine && (
-                  <div className="form-group animate-fade-in">
-                    <label className="form-label">Select 2nd Combined Table</label>
-                    <select
-                      className="form-control"
-                      value={assignModal.table2}
-                      onChange={(e) => setAssignModal({ ...assignModal, table2: e.target.value })}
-                    >
-                      <option value="">-- Choose 2nd table --</option>
-                      {allBranchTables
-                        .filter((t) => t.label !== assignModal.table1)
-                        .map((t) => {
-                          const conflict = findTableConflict({
-                            tableLabel: t.label,
-                            date: assignModal.res.date,
-                            time: assignModal.res.time,
-                            franchiseId: assignModal.res.franchiseId,
-                            reservations: branchReservations,
-                            ignoreReservationId: assignModal.res.id,
-                          });
-                          return (
-                            <option key={t.id} value={t.label} disabled={Boolean(conflict)}>
-                              T-{t.label} ({t.seats} seats • {t.zoneName}) {conflict ? `— BOOKED ${formatTimeRange90m(conflict.time, true)} (${conflict.name})` : ''}
-                            </option>
-                          );
-                        })}
-                    </select>
-                  </div>
-                )}
+                      {assignModal.combine && (
+                        <div className="form-group animate-fade-in">
+                          <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.3rem' }}>
+                            <span>Select Tables to Combine {primaryObj?.zoneName ? `— ${primaryObj.zoneName}` : ''}</span>
+                            <span style={{ fontSize: '0.74rem', color: 'var(--color-text-muted)', fontWeight: 500 }}>Tap 1 or more free tables</span>
+                          </label>
+                          {combinableCandidates.length === 0 ? (
+                            <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>No other tables in this dining area.</div>
+                          ) : (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))', gap: '0.45rem', maxHeight: '185px', overflowY: 'auto', padding: '2px' }}>
+                              {combinableCandidates.map((t) => {
+                                const conflict = findTableConflict({
+                                  tableLabel: t.label,
+                                  date: assignModal.res.date,
+                                  time: assignModal.res.time,
+                                  franchiseId: assignModal.res.franchiseId,
+                                  reservations: branchReservations,
+                                  ignoreReservationId: assignModal.res.id,
+                                });
+                                const isAdded = selectedExtras.includes(t.label);
+                                return (
+                                  <button
+                                    key={t.id}
+                                    type="button"
+                                    disabled={Boolean(conflict)}
+                                    onClick={() =>
+                                      setAssignModal((prev) => {
+                                        const cur = Array.isArray(prev.extraTables) ? prev.extraTables : [];
+                                        const next = cur.includes(t.label)
+                                          ? cur.filter((x) => x !== t.label)
+                                          : [...cur, t.label];
+                                        return { ...prev, extraTables: next };
+                                      })
+                                    }
+                                    style={{
+                                      padding: '0.48rem 0.52rem',
+                                      borderRadius: '9px',
+                                      border: isAdded
+                                        ? '2px solid #f59e0b'
+                                        : conflict
+                                          ? '1px solid rgba(255, 59, 48, 0.3)'
+                                          : '1px solid var(--color-border)',
+                                      background: isAdded
+                                        ? 'rgba(245, 158, 11, 0.16)'
+                                        : conflict
+                                          ? 'rgba(255, 59, 48, 0.06)'
+                                          : 'var(--color-surface)',
+                                      color: conflict ? 'var(--color-text-muted)' : 'var(--color-text)',
+                                      cursor: conflict ? 'not-allowed' : 'pointer',
+                                      opacity: conflict ? 0.52 : 1,
+                                      textAlign: 'left',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: '2px'
+                                    }}
+                                  >
+                                    <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>
+                                      {isAdded ? '✓ ' : ''}T-{t.label} ({t.seats}p)
+                                    </div>
+                                    <div style={{ fontSize: '0.66rem', color: conflict ? 'var(--color-error)' : isAdded ? '#d97706' : '#16a34a', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                      {conflict ? `Booked ${formatTimeRange90m(conflict.time, true)}` : isAdded ? 'Combined' : 'Free'}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
 
                 {assignModal.table1 && (() => {
-                  const chosenLabels = assignModal.combine && assignModal.table2
-                    ? [assignModal.table1, assignModal.table2]
+                  const chosenLabels = assignModal.combine
+                    ? [assignModal.table1, ...(assignModal.extraTables || []).filter((l) => l && l !== assignModal.table1)]
                     : [assignModal.table1];
                   const capCheck = evaluateTableCapacity({
                     selectedLabels: chosenLabels,
@@ -2219,7 +2340,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginBottom: '1rem' }}>
                       <div style={{ fontSize: '0.84rem', color: 'var(--color-success)', fontWeight: 700 }}>
-                        ✓ Assigning: {assignModal.combine && assignModal.table2 ? `T-${assignModal.table1} + T-${assignModal.table2} (Combined)` : `T-${assignModal.table1}`}
+                        ✓ Assigning: {formatAssignedTables(chosenLabels)}{chosenLabels.length > 1 ? ` (${chosenLabels.length} Combined)` : ''}
                         {capCheck.hasMatchedTables ? ` • ${capCheck.totalSeats} seats total (Party of ${assignModal.res.partySize})` : ''}
                       </div>
                       {capCheck.isUnderCapacity && (
@@ -2245,12 +2366,12 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
               </>
             ) : (
               <div className="form-group">
-                <label className="form-label">Table Number / Combined (e.g. 12 or 1-A + 1-B)</label>
+                <label className="form-label">Table Number / Combined (e.g. 12 or 1-A + 1-B + 1-C)</label>
                 <input
                   type="text"
                   autoFocus
                   className="form-control"
-                  placeholder="e.g. 5 or 1-A + 1-B"
+                  placeholder="e.g. 5 or 1-A + 1-B + 1-C"
                   value={manualTableFallback}
                   onChange={(e) => setManualTableFallback(e.target.value)}
                 />
@@ -2268,8 +2389,8 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                 onClick={() => {
                   const chosen =
                     allBranchTables.length > 0
-                      ? assignModal.combine && assignModal.table2
-                        ? [assignModal.table1, assignModal.table2]
+                      ? assignModal.combine
+                        ? [assignModal.table1, ...(assignModal.extraTables || []).filter((l) => l && l !== assignModal.table1)]
                         : [assignModal.table1]
                       : manualTableFallback.split(/\+|,/).map((s) => s.trim()).filter(Boolean);
                   commitAssignment(assignModal.res, chosen);
@@ -2470,17 +2591,29 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
         onClose={() => setManualBookModal(null)}
         title={
           manualBookModal
-            ? manualBookModal.combine && manualBookModal.table2
-              ? `Manual Booking — Combined T-${manualBookModal.table.label} + T-${manualBookModal.table2}`
+            ? manualBookModal.combine && (manualBookModal.extraTables || []).length > 0
+              ? `Manual Booking — Combined ${formatAssignedTables([manualBookModal.table.label, ...manualBookModal.extraTables])}`
               : `Manual Booking — Table ${manualBookModal.table.label}`
             : ''
         }
         subtitle={manualBookModal ? `${activeFranchise?.name || ''} • Hold table(s) for any custom duration & block online timeslots.` : ''}
-        maxWidth="490px"
+        maxWidth="520px"
       >
         {manualBookModal && (() => {
-          const otherTables = allBranchTables.filter((t) => t.label !== manualBookModal.table.label);
-          const secondTableObj = otherTables.find((t) => t.label === manualBookModal.table2);
+          const sameZoneTables = getCombinableTablesForPrimary({
+            primaryTableLabel: manualBookModal.table.label,
+            branchTables: allBranchTables,
+          });
+          const selectedExtras = Array.isArray(manualBookModal.extraTables) ? manualBookModal.extraTables : [];
+          const manualLabels = manualBookModal.combine && selectedExtras.length > 0
+            ? [manualBookModal.table.label, ...selectedExtras]
+            : [manualBookModal.table.label];
+          const manualCap = evaluateTableCapacity({
+            selectedLabels: manualLabels,
+            branchTables: allBranchTables,
+            partySize: manualBookModal.partySize,
+          });
+
           return (
             <form onSubmit={handleSaveManualTableBooking} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: '0.75rem' }}>
@@ -2530,7 +2663,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                 </div>
               </div>
 
-              {otherTables.length > 0 && (
+              {sameZoneTables.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', padding: '0.75rem 0.85rem', borderRadius: '10px', background: 'var(--subtle-bg)', border: '1px solid var(--color-border)' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.86rem', fontWeight: 600, cursor: 'pointer', color: '#f59e0b' }}>
                     <input
@@ -2539,7 +2672,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                       onChange={(e) => {
                         const checked = e.target.checked;
                         const firstFree = checked
-                          ? otherTables.find((t) => !findTableConflict({
+                          ? sameZoneTables.find((t) => !findTableConflict({
                               tableLabel: t.label,
                               date: manualBookModal.date,
                               time: manualBookModal.fromTime,
@@ -2548,35 +2681,35 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                               reservations: branchReservations,
                             }))
                           : null;
-                        const nextT2 = checked ? (manualBookModal.table2 || firstFree?.label || '') : '';
-                        const nextT2Obj = otherTables.find((t) => t.label === nextT2);
+                        const nextExtras = checked
+                          ? (selectedExtras.length > 0 ? selectedExtras : (firstFree ? [firstFree.label] : []))
+                          : [];
+                        const nextSeatSum = [manualBookModal.table.label, ...nextExtras].reduce((sum, lbl) => {
+                          const obj = allBranchTables.find((x) => x.label === lbl);
+                          return sum + (Number(obj?.seats) || 4);
+                        }, 0);
                         setManualBookModal({
                           ...manualBookModal,
                           combine: checked,
-                          table2: nextT2,
-                          partySize: checked && nextT2Obj
-                            ? (Number(manualBookModal.table.seats) || 4) + (Number(nextT2Obj.seats) || 4)
-                            : manualBookModal.partySize
+                          extraTables: nextExtras,
+                          partySize: checked && nextExtras.length > 0 ? nextSeatSum : manualBookModal.partySize
                         });
                       }}
                       style={{ accentColor: '#f59e0b' }}
                     />
-                    <Link2 size={14} /> Combine with a 2nd table (Adjacent / Large Family)
+                    <Link2 size={14} /> Combine with other tables{manualBookModal.table.zoneName ? ` (${manualBookModal.table.zoneName} only)` : ''}
                   </label>
 
                   {manualBookModal.combine && (
                     <div className="form-group" style={{ marginBottom: 0 }}>
-                      <label className="form-label" style={{ fontSize: '0.78rem' }}>
-                        2nd Table to Book Together {secondTableObj ? `(${(Number(manualBookModal.table.seats) || 0) + (Number(secondTableObj.seats) || 0)} total seats)` : ''}
+                      <label className="form-label" style={{ fontSize: '0.78rem', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.3rem' }}>
+                        <span>Additional Tables in {manualBookModal.table.zoneName || 'Area'}</span>
+                        <span style={{ color: 'var(--color-text-muted)', fontWeight: 500 }}>
+                          {manualCap.totalSeats} seats across {manualLabels.length} {manualLabels.length === 1 ? 'table' : 'tables'}
+                        </span>
                       </label>
-                      <select
-                        required
-                        className="form-control"
-                        value={manualBookModal.table2}
-                        onChange={(e) => setManualBookModal({ ...manualBookModal, table2: e.target.value })}
-                      >
-                        <option value="">-- Choose 2nd table --</option>
-                        {otherTables.map((t) => {
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))', gap: '0.4rem', maxHeight: '165px', overflowY: 'auto', padding: '2px' }}>
+                        {sameZoneTables.map((t) => {
                           const conflict2 = findTableConflict({
                             tableLabel: t.label,
                             date: manualBookModal.date,
@@ -2585,46 +2718,78 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                             franchiseId: activeFranchise?.id,
                             reservations: branchReservations,
                           });
+                          const isAdded = selectedExtras.includes(t.label);
                           return (
-                            <option key={t.id} value={t.label} disabled={Boolean(conflict2)}>
-                              T-{t.label} ({t.seats} seats • {t.zoneName}) {conflict2 ? `— BOOKED ${formatBookingTimeRange(conflict2, true)} (${conflict2.name})` : ''}
-                            </option>
+                            <button
+                              key={t.id}
+                              type="button"
+                              disabled={Boolean(conflict2)}
+                              onClick={() => {
+                                const nextExtras = isAdded
+                                  ? selectedExtras.filter((l) => l !== t.label)
+                                  : [...selectedExtras, t.label];
+                                const nextSeats = [manualBookModal.table.label, ...nextExtras].reduce((sum, lbl) => {
+                                  const obj = allBranchTables.find((x) => x.label === lbl);
+                                  return sum + (Number(obj?.seats) || 4);
+                                }, 0);
+                                setManualBookModal({
+                                  ...manualBookModal,
+                                  extraTables: nextExtras,
+                                  partySize: nextExtras.length > 0 ? nextSeats : (Number(manualBookModal.table?.seats) || 4)
+                                });
+                              }}
+                              style={{
+                                padding: '0.42rem 0.48rem',
+                                borderRadius: '8px',
+                                border: isAdded
+                                  ? '2px solid #f59e0b'
+                                  : conflict2
+                                    ? '1px solid rgba(255, 59, 48, 0.3)'
+                                    : '1px solid var(--color-border)',
+                                background: isAdded
+                                  ? 'rgba(245, 158, 11, 0.16)'
+                                  : conflict2
+                                    ? 'rgba(255, 59, 48, 0.06)'
+                                    : 'var(--color-surface)',
+                                color: conflict2 ? 'var(--color-text-muted)' : 'var(--color-text)',
+                                cursor: conflict2 ? 'not-allowed' : 'pointer',
+                                opacity: conflict2 ? 0.52 : 1,
+                                textAlign: 'left',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '1px'
+                              }}
+                            >
+                              <div style={{ fontWeight: 700, fontSize: '0.82rem' }}>{isAdded ? '✓ ' : ''}T-{t.label} ({t.seats}p)</div>
+                              <div style={{ fontSize: '0.64rem', color: conflict2 ? 'var(--color-error)' : isAdded ? '#d97706' : '#16a34a', fontWeight: 600 }}>
+                                {conflict2 ? `Booked ${formatBookingTimeRange(conflict2, true)}` : isAdded ? 'Combined' : 'Free'}
+                              </div>
+                            </button>
                           );
                         })}
-                      </select>
+                      </div>
                     </div>
                   )}
                 </div>
               )}
 
-              {(() => {
-                const manualLabels = manualBookModal.combine && manualBookModal.table2
-                  ? [manualBookModal.table.label, manualBookModal.table2]
-                  : [manualBookModal.table.label];
-                const manualCap = evaluateTableCapacity({
-                  selectedLabels: manualLabels,
-                  branchTables: allBranchTables,
-                  partySize: manualBookModal.partySize,
-                });
-                if (!manualCap.isUnderCapacity) return null;
-                return (
-                  <div
-                    role="alert"
-                    style={{
-                      background: 'rgba(245, 158, 11, 0.14)',
-                      border: '1px solid rgba(245, 158, 11, 0.45)',
-                      color: '#f59e0b',
-                      borderRadius: '10px',
-                      padding: '0.68rem 0.85rem',
-                      fontSize: '0.82rem',
-                      fontWeight: 600,
-                      lineHeight: 1.45
-                    }}
-                  >
-                    ⚠️ {manualCap.warningText}
-                  </div>
-                );
-              })()}
+              {manualCap.isUnderCapacity && (
+                <div
+                  role="alert"
+                  style={{
+                    background: 'rgba(245, 158, 11, 0.14)',
+                    border: '1px solid rgba(245, 158, 11, 0.45)',
+                    color: '#f59e0b',
+                    borderRadius: '10px',
+                    padding: '0.68rem 0.85rem',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    lineHeight: 1.45
+                  }}
+                >
+                  ⚠️ {manualCap.warningText}
+                </div>
+              )}
 
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label className="form-label">Customer Name</label>
@@ -2697,8 +2862,8 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                 >
                   {processingId === 'manual_' + manualBookModal.table.label
                     ? 'Saving...'
-                    : manualBookModal.combine && manualBookModal.table2
-                    ? `Confirm Combined (T-${manualBookModal.table.label} + T-${manualBookModal.table2})`
+                    : manualBookModal.combine && selectedExtras.length > 0
+                    ? `Confirm Combined (${formatAssignedTables(manualLabels)})`
                     : 'Confirm Manual Booking'}
                 </button>
               </div>

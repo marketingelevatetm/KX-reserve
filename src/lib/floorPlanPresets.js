@@ -185,23 +185,58 @@ export function suggestPresetForFranchise(franchiseName = '') {
 }
 
 /**
- * Extracts all physical tables across all zones in a floorPlan object.
+ * Natural alphanumeric comparator for table labels so dropdowns & pickers appear
+ * in exact sequence (e.g. "1", "1-A", "1-B", "2", ..., "9", "10", "11", "12-6").
+ */
+export function compareTableLabels(aLabel = '', bLabel = '') {
+  return String(aLabel || '').localeCompare(String(bLabel || ''), undefined, {
+    numeric: true,
+    sensitivity: 'base',
+  });
+}
+
+/**
+ * Extracts all physical tables across all zones in a floorPlan object,
+ * grouped by zone and sorted in natural numeric label sequence.
  */
 export function getAllTablesFromFloorPlan(floorPlan) {
   if (!floorPlan || !Array.isArray(floorPlan.zones)) return [];
   const list = [];
   floorPlan.zones.forEach((zone) => {
-    (zone.elements || []).forEach((el) => {
-      if (el.kind === 'table') {
-        list.push({
-          ...el,
-          zoneId: zone.id,
-          zoneName: zone.name,
-        });
-      }
-    });
+    const zoneTables = (zone.elements || [])
+      .filter((el) => el.kind === 'table')
+      .map((el) => ({
+        ...el,
+        zoneId: zone.id,
+        zoneName: zone.name,
+      }))
+      .sort((a, b) => compareTableLabels(a.label, b.label));
+    list.push(...zoneTables);
   });
   return list;
+}
+
+/**
+ * Filters candidate tables available to combine with a selected primary table:
+ * excludes the primary table itself and restricts choices strictly to the same
+ * dining area (zoneId) when zone metadata exists, preserving natural label order.
+ */
+export function getCombinableTablesForPrimary({ primaryTableLabel, branchTables = [] }) {
+  const cleanPrimary = String(primaryTableLabel || '').trim().replace(/^T-/i, '').toLowerCase();
+  if (!Array.isArray(branchTables) || branchTables.length === 0) return [];
+  const primaryObj = cleanPrimary
+    ? branchTables.find((t) => String(t.label || '').trim().toLowerCase() === cleanPrimary)
+    : null;
+  const targetZoneId = primaryObj?.zoneId || '';
+
+  return branchTables
+    .filter((t) => {
+      const lbl = String(t.label || '').trim().toLowerCase();
+      if (cleanPrimary && lbl === cleanPrimary) return false;
+      if (targetZoneId && t.zoneId && t.zoneId !== targetZoneId) return false;
+      return true;
+    })
+    .sort((a, b) => compareTableLabels(a.label, b.label));
 }
 
 /**

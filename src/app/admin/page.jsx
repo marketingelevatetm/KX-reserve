@@ -31,7 +31,7 @@ import { auth, db, firebaseConfig } from '../../firebase';
 import { triggerReservationNotifications, triggerWaitlistNotifications, triggerThankYouReviewNotifications } from '../../lib/notifications';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { getTorontoDateStr, addDaysToTorontoDateStr, parseTorontoDateTimeMs, formatTorontoDate, getTorontoHour, formatTorontoClock, getTorontoTimeHHMM, addMinutesToHHMM } from '../../lib/timezone';
-import { getAllTablesFromFloorPlan, evaluateTableCapacity, findTableConflict, formatTime12h, getReservationTableLabels, formatAssignedTables } from '../../lib/floorPlanPresets';
+import { getAllTablesFromFloorPlan, getCombinableTablesForPrimary, evaluateTableCapacity, findTableConflict, formatTime12h, getReservationTableLabels, formatAssignedTables } from '../../lib/floorPlanPresets';
 import { saveTableReservationBlock } from '../../lib/tableReservations';
 import { getBracketEffectiveLanes, flattenWalkinLanes, matchWalkinLane, resolvePartyLaneId } from '../../lib/waitlistLanes';
 import { resolveAdminBranchAccess } from '../../lib/adminAccess';
@@ -923,7 +923,7 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
     setWalkinTableModal({
       party,
       table1: existingTbls[0] || '',
-      table2: existingTbls[1] || '',
+      extraTables: existingTbls.slice(1),
       combine: existingTbls.length > 1,
       fromTime: nowHHMM,
       toTime: addMinutesToHHMM(nowHHMM, 90),
@@ -935,8 +935,11 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
   const confirmWalkinTableBlock = async (e) => {
     e.preventDefault();
     if (!walkinTableModal || !walkinTableModal.table1 || savingWalkinTable) return;
-    const { party, table1, table2, combine, fromTime, toTime, blockCustomerSlots } = walkinTableModal;
-    const chosenTables = combine && table2 && table2 !== table1 ? [table1, table2] : [table1];
+    const { party, table1, extraTables, combine, fromTime, toTime, blockCustomerSlots } = walkinTableModal;
+    const cleanExtras = combine
+      ? (Array.isArray(extraTables) ? extraTables : []).filter(lbl => lbl && lbl !== table1)
+      : [];
+    const chosenTables = [table1, ...cleanExtras];
     const targetDate = getTorontoDateStr();
     const fObj = franchises.find(f => f.id === party.franchiseId) || { id: party.franchiseId, name: 'KarachiXpress' };
 
@@ -1946,11 +1949,20 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
         const party = walkinTableModal.party;
         const fObj = franchises.find(f => f.id === party.franchiseId);
         const branchTables = getAllTablesFromFloorPlan(fObj?.floorPlan);
+        const branchZones = Array.isArray(fObj?.floorPlan?.zones) ? fObj.floorPlan.zones : [];
         const nowHHMM = walkinTableModal.fromTime || getTorontoTimeHHMM();
         const previewEndHHMM = walkinTableModal.toTime || addMinutesToHHMM(nowHHMM, walkinTableModal.durationMins || 90);
-        const chosenArr = walkinTableModal.combine && walkinTableModal.table2 && walkinTableModal.table2 !== walkinTableModal.table1
-          ? [walkinTableModal.table1, walkinTableModal.table2]
-          : (walkinTableModal.table1 ? [walkinTableModal.table1] : []);
+        const selectedExtras = Array.isArray(walkinTableModal.extraTables) ? walkinTableModal.extraTables : [];
+        const chosenArr = walkinTableModal.table1
+          ? (walkinTableModal.combine
+              ? [walkinTableModal.table1, ...selectedExtras.filter(l => l && l !== walkinTableModal.table1)]
+              : [walkinTableModal.table1])
+          : [];
+        const primaryObj = branchTables.find(t => t.label === walkinTableModal.table1);
+        const combinableZoneTables = getCombinableTablesForPrimary({
+          primaryTableLabel: walkinTableModal.table1,
+          branchTables
+        });
         const capEval = evaluateTableCapacity({
           selectedLabels: chosenArr,
           branchTables,
@@ -1999,51 +2011,80 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
                 <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--color-text-muted)', marginBottom: '0.45rem', textTransform: 'uppercase' }}>
                   Select Primary Table
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '0.45rem', maxHeight: '210px', overflowY: 'auto', padding: '2px' }}>
-                  {branchTables.map(t => {
-                    const conflict = findTableConflict({
-                      tableLabel: t.label,
-                      date: getTorontoDateStr(),
-                      time: nowHHMM,
-                      endTime: previewEndHHMM,
-                      franchiseId: party.franchiseId,
-                      reservations: todayReservations,
-                      ignoreReservationId: party.linkedReservationId || null
-                    });
-                    const isSelected = walkinTableModal.table1 === t.label;
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', maxHeight: '220px', overflowY: 'auto', padding: '2px' }}>
+                  {(branchZones.length > 0 ? branchZones : [{ id: '_all', name: 'Tables' }]).map(z => {
+                    const zTables = branchZones.length > 0
+                      ? branchTables.filter(t => t.zoneId === z.id)
+                      : branchTables;
+                    if (zTables.length === 0) return null;
                     return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        disabled={Boolean(conflict)}
-                        onClick={() => setWalkinTableModal(prev => ({ ...prev, table1: t.label }))}
-                        style={{
-                          padding: '0.55rem 0.5rem',
-                          borderRadius: '10px',
-                          border: isSelected
-                            ? '2px solid #0284c7'
-                            : conflict
-                              ? '1px solid rgba(255, 59, 48, 0.3)'
-                              : '1px solid var(--color-border)',
-                          background: isSelected
-                            ? 'rgba(2, 132, 199, 0.14)'
-                            : conflict
-                              ? 'rgba(255, 59, 48, 0.06)'
-                              : 'var(--color-surface)',
-                          color: conflict ? 'var(--color-text-muted)' : 'var(--color-text)',
-                          cursor: conflict ? 'not-allowed' : 'pointer',
-                          opacity: conflict ? 0.55 : 1,
-                          textAlign: 'left',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '2px'
-                        }}
-                      >
-                        <div style={{ fontWeight: 800, fontSize: '0.88rem' }}>T-{t.label} ({t.seats}p)</div>
-                        <div style={{ fontSize: '0.68rem', color: conflict ? 'var(--color-error)' : '#16a34a', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {conflict ? `Busy: ${conflict.name.split(' ')[0]}` : 'Free Now'}
+                      <div key={z.id}>
+                        {branchZones.length > 1 && (
+                          <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--color-primary)', marginBottom: '0.35rem' }}>
+                            {z.name}
+                          </div>
+                        )}
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '0.45rem' }}>
+                          {zTables.map(t => {
+                            const conflict = findTableConflict({
+                              tableLabel: t.label,
+                              date: getTorontoDateStr(),
+                              time: nowHHMM,
+                              endTime: previewEndHHMM,
+                              franchiseId: party.franchiseId,
+                              reservations: todayReservations,
+                              ignoreReservationId: party.linkedReservationId || null
+                            });
+                            const isSelected = walkinTableModal.table1 === t.label;
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                disabled={Boolean(conflict)}
+                                onClick={() => {
+                                  const sameZoneAllowed = new Set(
+                                    getCombinableTablesForPrimary({
+                                      primaryTableLabel: t.label,
+                                      branchTables
+                                    }).map(x => x.label)
+                                  );
+                                  setWalkinTableModal(prev => ({
+                                    ...prev,
+                                    table1: t.label,
+                                    extraTables: (prev.extraTables || []).filter(lbl => sameZoneAllowed.has(lbl))
+                                  }));
+                                }}
+                                style={{
+                                  padding: '0.55rem 0.5rem',
+                                  borderRadius: '10px',
+                                  border: isSelected
+                                    ? '2px solid #0284c7'
+                                    : conflict
+                                      ? '1px solid rgba(255, 59, 48, 0.3)'
+                                      : '1px solid var(--color-border)',
+                                  background: isSelected
+                                    ? 'rgba(2, 132, 199, 0.14)'
+                                    : conflict
+                                      ? 'rgba(255, 59, 48, 0.06)'
+                                      : 'var(--color-surface)',
+                                  color: conflict ? 'var(--color-text-muted)' : 'var(--color-text)',
+                                  cursor: conflict ? 'not-allowed' : 'pointer',
+                                  opacity: conflict ? 0.55 : 1,
+                                  textAlign: 'left',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '2px'
+                                }}
+                              >
+                                <div style={{ fontWeight: 800, fontSize: '0.88rem' }}>T-{t.label} ({t.seats}p)</div>
+                                <div style={{ fontSize: '0.68rem', color: conflict ? 'var(--color-error)' : '#16a34a', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {conflict ? `Busy: ${conflict.name.split(' ')[0]}` : 'Free Now'}
+                                </div>
+                              </button>
+                            );
+                          })}
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -2053,37 +2094,85 @@ function WaitlistTab({ userFranchiseId, userFranchiseIds, userRole }) {
                 <input
                   type="checkbox"
                   checked={walkinTableModal.combine}
-                  onChange={(e) => setWalkinTableModal(prev => ({ ...prev, combine: e.target.checked, table2: e.target.checked ? prev.table2 : '' }))}
+                  onChange={(e) => setWalkinTableModal(prev => ({
+                    ...prev,
+                    combine: e.target.checked,
+                    extraTables: e.target.checked ? (prev.extraTables || []) : []
+                  }))}
                 />
-                <span>Combine with a 2nd table</span>
+                <span>
+                  Combine with other tables{primaryObj?.zoneName ? ` (${primaryObj.zoneName} only)` : ''}
+                </span>
               </label>
 
               {walkinTableModal.combine && (
                 <div>
-                  <label className="form-label" style={{ fontSize: '0.82rem' }}>Second Table</label>
-                  <select
-                    className="form-select"
-                    value={walkinTableModal.table2}
-                    onChange={(e) => setWalkinTableModal(prev => ({ ...prev, table2: e.target.value }))}
-                  >
-                    <option value="">-- Choose 2nd Free Table --</option>
-                    {branchTables.map(t => {
-                      const conflict = findTableConflict({
-                        tableLabel: t.label,
-                        date: getTorontoDateStr(),
-                        time: nowHHMM,
-                        endTime: previewEndHHMM,
-                        franchiseId: party.franchiseId,
-                        reservations: todayReservations,
-                        ignoreReservationId: party.linkedReservationId || null
-                      });
-                      return (
-                        <option key={t.id} value={t.label} disabled={t.label === walkinTableModal.table1 || Boolean(conflict)}>
-                          T-{t.label} ({t.seats} Seats){conflict ? ` — Busy (${conflict.name})` : ' — Free'}
-                        </option>
-                      );
-                    })}
-                  </select>
+                  <label className="form-label" style={{ fontSize: '0.82rem', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.3rem' }}>
+                    <span>Additional Tables to Combine {primaryObj?.zoneName ? `— ${primaryObj.zoneName}` : ''}</span>
+                    <span style={{ fontSize: '0.74rem', color: 'var(--color-text-muted)', fontWeight: 500 }}>Tap 1 or more free tables</span>
+                  </label>
+                  {combinableZoneTables.length === 0 ? (
+                    <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>No other tables in this dining area.</div>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '0.4rem', maxHeight: '165px', overflowY: 'auto', padding: '2px' }}>
+                      {combinableZoneTables.map(t => {
+                        const conflict = findTableConflict({
+                          tableLabel: t.label,
+                          date: getTorontoDateStr(),
+                          time: nowHHMM,
+                          endTime: previewEndHHMM,
+                          franchiseId: party.franchiseId,
+                          reservations: todayReservations,
+                          ignoreReservationId: party.linkedReservationId || null
+                        });
+                        const isAdded = selectedExtras.includes(t.label);
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            disabled={Boolean(conflict)}
+                            onClick={() => setWalkinTableModal(prev => {
+                              const cur = Array.isArray(prev.extraTables) ? prev.extraTables : [];
+                              const next = cur.includes(t.label) ? cur.filter(x => x !== t.label) : [...cur, t.label];
+                              return { ...prev, extraTables: next };
+                            })}
+                            style={{
+                              padding: '0.45rem 0.5rem',
+                              borderRadius: '9px',
+                              border: isAdded
+                                ? '2px solid #f59e0b'
+                                : conflict
+                                  ? '1px solid rgba(255, 59, 48, 0.3)'
+                                  : '1px solid var(--color-border)',
+                              background: isAdded
+                                ? 'rgba(245, 158, 11, 0.15)'
+                                : conflict
+                                  ? 'rgba(255, 59, 48, 0.06)'
+                                  : 'var(--color-surface)',
+                              color: conflict ? 'var(--color-text-muted)' : 'var(--color-text)',
+                              cursor: conflict ? 'not-allowed' : 'pointer',
+                              opacity: conflict ? 0.52 : 1,
+                              textAlign: 'left',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '2px'
+                            }}
+                          >
+                            <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>{isAdded ? '✓ ' : ''}T-{t.label} ({t.seats}p)</div>
+                            <div style={{ fontSize: '0.66rem', color: conflict ? 'var(--color-error)' : isAdded ? '#d97706' : '#16a34a', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {conflict ? `Busy: ${conflict.name.split(' ')[0]}` : isAdded ? 'Combined' : 'Free'}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {chosenArr.length > 0 && (
+                <div style={{ fontSize: '0.82rem', color: '#0284c7', fontWeight: 700 }}>
+                  Selected: {formatAssignedTables(chosenArr)}{chosenArr.length > 1 ? ` (${chosenArr.length} Combined)` : ''} • {capEval.totalSeats} seats total
                 </div>
               )}
 

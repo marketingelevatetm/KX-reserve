@@ -11,6 +11,8 @@ import {
   formatBookingTimeRange,
   slotsOverlapBooking,
   evaluateTableCapacity,
+  getAllTablesFromFloorPlan,
+  getCombinableTablesForPrimary,
   timeToMinutes
 } from '../src/lib/floorPlanPresets.js';
 import { formatPhoneNumber } from '../src/lib/phoneUtils.js';
@@ -520,8 +522,8 @@ test('Manual Table Booking From-To Duration & Customer Slot Blocking', () => {
   const homeSrc = fs.readFileSync(new URL('../src/app/page.jsx', import.meta.url), 'utf8');
   assert.ok(rwSrc.includes('handleSaveManualTableBooking'), 'ReservationWorkspace must support manual table booking');
   assert.ok(rwSrc.includes('blockCustomerSlots'), 'Manual booking modal must expose blockCustomerSlots option');
-  assert.ok(rwSrc.includes('Combine with a 2nd table'), 'Manual booking modal must expose combine table option');
-  assert.ok(rwSrc.includes('const tablesToBook = combine && table2 ? [table.label, table2] : [table.label];'), 'Manual booking must store & conflict-check both combined tables');
+  assert.ok(rwSrc.includes('Combine with other tables'), 'Manual booking modal must expose combine table option');
+  assert.ok(rwSrc.includes('const tablesToBook = [table.label, ...cleanExtras];'), 'Manual booking must store & conflict-check all combined tables');
   assert.ok(homeSrc.includes('slotsOverlapBooking(s.time, r)'), 'Customer page must check slotsOverlapBooking against manual/active bookings');
 });
 
@@ -834,4 +836,79 @@ test('Walk-In Parent Brackets with Independent Sub-Lanes (6 vs 8 Separation)', (
   assert.ok(adminSrc.includes('addKioskSubLane') && adminSrc.includes('+ Split Lanes'), 'SettingsTab must support splitting a kiosk bracket into sub-lanes');
   assert.ok(adminSrc.includes('getBracketEffectiveLanes') && adminSrc.includes('resolvePartyLaneId'), 'WaitlistTab must route and render parties by sub-lane');
   assert.ok(kioskSrc.includes('getBracketEffectiveLanes') && kioskSrc.includes('resolvePartyLaneId'), 'Kiosk TV & Customer Pass must isolate positions per sub-lane');
+});
+
+test('Sequential Table Dropdown Sorting, Zone-Scoped Combining & Multi-Table (>2) Combos', () => {
+  const unorderedPlan = {
+    enabled: true,
+    zones: [
+      {
+        id: 'dining_1',
+        name: 'Dining Area 1',
+        elements: [
+          { id: 't10', kind: 'table', label: '10', seats: 4 },
+          { id: 't2', kind: 'table', label: '2', seats: 4 },
+          { id: 't1b', kind: 'table', label: '1-B', seats: 2 },
+          { id: 't1a', kind: 'table', label: '1-A', seats: 2 },
+          { id: 'f1', kind: 'fixture', label: 'KITCHEN' },
+          { id: 't3', kind: 'table', label: '3', seats: 6 }
+        ]
+      },
+      {
+        id: 'dining_2',
+        name: 'Dining Area 2',
+        elements: [
+          { id: 't20', kind: 'table', label: '20', seats: 4 },
+          { id: 't11', kind: 'table', label: '11', seats: 6 }
+        ]
+      }
+    ]
+  };
+
+  // 1. Sequential natural sorting within each dining area
+  const sortedTables = getAllTablesFromFloorPlan(unorderedPlan);
+  assert.deepEqual(
+    sortedTables.map((t) => `${t.zoneId}:${t.label}`),
+    [
+      'dining_1:1-A',
+      'dining_1:1-B',
+      'dining_1:2',
+      'dining_1:3',
+      'dining_1:10',
+      'dining_2:11',
+      'dining_2:20'
+    ]
+  );
+
+  // 2. Selecting primary table in Dining Area 1 excludes Dining Area 2 tables (and self)
+  const area1Candidates = getCombinableTablesForPrimary({
+    primaryTableLabel: '2',
+    branchTables: sortedTables
+  });
+  assert.deepEqual(area1Candidates.map((t) => t.label), ['1-A', '1-B', '3', '10']);
+  assert.ok(area1Candidates.every((t) => t.zoneId === 'dining_1'));
+
+  const area2Candidates = getCombinableTablesForPrimary({
+    primaryTableLabel: '11',
+    branchTables: sortedTables
+  });
+  assert.deepEqual(area2Candidates.map((t) => t.label), ['20']);
+  assert.ok(area2Candidates.every((t) => t.zoneId === 'dining_2'));
+
+  // 3. Combining >2 tables (e.g. 3 tables: 1-A + 2 + 3 = 12 seats) evaluates capacity properly
+  const cap3Tables = evaluateTableCapacity({
+    selectedLabels: ['1-A', '2', '3'],
+    branchTables: sortedTables,
+    partySize: 12
+  });
+  assert.equal(cap3Tables.totalSeats, 12);
+  assert.equal(cap3Tables.isUnderCapacity, false);
+  assert.equal(formatAssignedTables(['1-A', '2', '3']), 'T-1-A + T-2 + T-3');
+
+  // 4. Wiring check across ReservationWorkspace & Admin Waitlist modal
+  const rwSrc = fs.readFileSync(new URL('../src/components/admin/ReservationWorkspace.jsx', import.meta.url), 'utf8');
+  const adminSrc = fs.readFileSync(new URL('../src/app/admin/page.jsx', import.meta.url), 'utf8');
+  assert.ok(rwSrc.includes('getCombinableTablesForPrimary'), 'ReservationWorkspace must scope combine tables to same dining area');
+  assert.ok(rwSrc.includes('extraTables') && rwSrc.includes('combineSelection'), 'ReservationWorkspace modals & canvas must allow combining >2 tables');
+  assert.ok(adminSrc.includes('getCombinableTablesForPrimary') && adminSrc.includes('extraTables'), 'Waitlist walk-in modal must scope combine tables to same dining area and allow >2 tables');
 });
