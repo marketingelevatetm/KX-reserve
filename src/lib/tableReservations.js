@@ -43,7 +43,9 @@ export async function saveTableReservationBlock({
   bookingRefPrefix = null,
   advancePrice = null,
   paymentStatus = null,
-  paymentToken = null
+  paymentToken = null,
+  userId = null,
+  isInternalStaff = false
 }) {
   if (!db) throw new Error('Firestore instance is required.');
   if (!franchise?.id) throw new Error('Branch / Franchise is required.');
@@ -100,19 +102,24 @@ export async function saveTableReservationBlock({
           ? crypto.randomUUID().replace(/-/g, '')
           : Math.random().toString(36).slice(2) + Date.now().toString(36))
       : '');
-  const resolvedAdvancePrice =
-    advancePrice !== null && advancePrice !== undefined && advancePrice !== ''
-      ? Math.max(1, Number(advancePrice) || 0)
-      : (Number(matchedBracket?.advancePrice) || pSize * 10);
+  const resolvedAdvancePrice = isInternalStaff
+    ? 0
+    : (advancePrice !== null && advancePrice !== undefined && advancePrice !== ''
+        ? Math.max(1, Number(advancePrice) || 0)
+        : (Number(matchedBracket?.advancePrice) || pSize * 10));
+
+  const cleanEmail = String(email || '').trim();
+  const emailLower = cleanEmail.toLowerCase();
 
   const payload = {
     bookingRef,
     franchiseId: franchise.id,
     franchiseName: franchise.name || '',
-    userId: isWalkin ? 'walkin_guest' : 'admin_manual',
+    userId: userId || (isWalkin ? 'walkin_guest' : 'admin_manual'),
     name: String(name || (isWalkin ? 'Walk-in Guest' : 'Guest')).trim(),
     phone: formattedPhone,
-    email: String(email || '').trim(),
+    email: cleanEmail,
+    ...(emailLower ? { emailLower } : {}),
     partySize: pSize,
     bracket: bracketId || (matchedBracket ? matchedBracket.id : 'small'),
     date,
@@ -123,11 +130,12 @@ export async function saveTableReservationBlock({
     isCombined: cleanTables.length > 1,
     isManual: true,
     isWalkinBlock: isWalkin,
+    isInternalStaff: Boolean(isInternalStaff),
     source: isWalkin ? 'walkin' : 'manual',
     waitlistId: waitlistId || null,
     blockCustomerSlots: Boolean(blockCustomerSlots),
     status,
-    paymentStatus: paymentStatus || (isWalkin ? 'walkin' : (status === 'awaiting_payment' ? 'awaiting_payment' : 'manual_admin')),
+    paymentStatus: paymentStatus || (isWalkin ? 'walkin' : (isInternalStaff ? 'internal_staff' : (status === 'awaiting_payment' ? 'awaiting_payment' : 'manual_admin'))),
     ...(isWalkin ? {} : { advancePrice: resolvedAdvancePrice }),
     ...(effectiveToken ? { paymentToken: effectiveToken } : {}),
     timestamp: existingDoc?.timestamp || Date.now()

@@ -983,11 +983,56 @@ test('Manual Table Booking Payment Link, Payment Waiting State & Cancel Action',
   const payApiSrc = fs.readFileSync(new URL('../src/app/api/manual-payment/route.js', import.meta.url), 'utf8');
   const notifSrc = fs.readFileSync(new URL('../src/lib/notifications.js', import.meta.url), 'utf8');
 
-  assert.ok(rwSrc.includes("status: 'awaiting_payment'"), 'Manual booking creation must start in awaiting_payment');
+  assert.ok(rwSrc.includes("status: isInternalStaff ? 'confirmed' : 'awaiting_payment'"), 'Regular manual booking creation must start in awaiting_payment (or confirmed if Internal Staff)');
   assert.ok(rwSrc.includes('Payment Waiting') && rwSrc.includes('Cancel (Payment Issue)'), 'Workspace must show Payment Waiting badge & Cancel (Payment Issue) action');
-  assert.ok(rwSrc.includes("r.status === 'awaiting_payment' ? (") && rwSrc.includes('cancelForPaymentIssue'), 'awaiting_payment rows/cards must hide Seat & normal actions');
+  assert.ok(rwSrc.includes("r.status === 'awaiting_payment' ? (") && rwSrc.includes('openPasscodeCancel'), 'awaiting_payment rows/cards must hide Seat & normal actions and gate cancel with passcode');
   assert.ok(rwSrc.includes('triggerManualBookingPaymentNotifications'), 'Manual booking must trigger SMS & Email payment link');
   assert.ok(payPageSrc.includes('/api/manual-payment') && payPageSrc.includes('confirmCardPayment'), '/pay page must confirm payment with Stripe');
   assert.ok(payApiSrc.includes("status: 'confirmed'") && payApiSrc.includes("paymentStatus: 'paid'"), '/api/manual-payment must transition paid hold to confirmed');
   assert.ok(notifSrc.includes('triggerManualBookingPaymentNotifications'), 'notifications.js must isolate manual payment link SMS to its dedicated function');
+});
+
+test('Manual Booking Account Linking, Customer Setup Invite, Super Admin Customers Directory & Passcode-Gated Overrides', async () => {
+  const { normalizeCustomerEmail } = await import('../src/lib/customerAccounts.js');
+  assert.equal(normalizeCustomerEmail('  Guest@Example.COM  '), 'guest@example.com');
+
+  const { buildManualPaymentLinkEmail } = await import('../src/lib/emailTemplates.js');
+  const emailWithoutAccount = buildManualPaymentLinkEmail({
+    guestName: 'Ayesha',
+    franchiseName: 'Mississauga',
+    date: '2026-08-15',
+    timeRange: '7:00 PM – 9:00 PM',
+    partySize: 4,
+    tableDisplay: 'T4',
+    depositAmount: 40,
+    bookingRef: 'MAN-LINK1',
+    paymentLink: 'https://example.com/pay?res=1&token=abc',
+    accountSetupLink: 'https://example.com/reservations?setup=1&email=ayesha%40example.com'
+  });
+  assert.ok(emailWithoutAccount.html.includes('Set Up Your KarachiXpress Account'), 'Manual payment email must invite unlinked customers to set up an account');
+  assert.ok(emailWithoutAccount.text.includes('reservations?setup=1'), 'Plain text fallback must include account setup link when customer has no account');
+
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const ROOT = process.cwd();
+
+  const rwSrc = readFileSync(join(ROOT, 'src/components/admin/ReservationWorkspace.jsx'), 'utf8');
+  const adminSrc = readFileSync(join(ROOT, 'src/app/admin/page.jsx'), 'utf8');
+  const paySrc = readFileSync(join(ROOT, 'src/app/pay/page.jsx'), 'utf8');
+  const resSrc = readFileSync(join(ROOT, 'src/app/reservations/page.jsx'), 'utf8');
+  const homeSrc = readFileSync(join(ROOT, 'src/app/page.jsx'), 'utf8');
+  const passcodeApiSrc = readFileSync(join(ROOT, 'src/app/api/verify-passcode/route.js'), 'utf8');
+  const acctSrc = readFileSync(join(ROOT, 'src/lib/customerAccounts.js'), 'utf8');
+
+  assert.ok(acctSrc.includes('findCustomerUidByEmail') && acctSrc.includes('claimUnlinkedReservationsForUser'), 'customerAccounts helper must support UID lookup and reservation claiming');
+  assert.ok(rwSrc.includes('findCustomerUidByEmail') && rwSrc.includes('accountSetupLink'), 'Manual booking must link existing accounts and send setup link for new guests');
+  assert.ok(homeSrc.includes('claimUnlinkedReservationsForUser') && resSrc.includes('claimUnlinkedReservationsForUser') && paySrc.includes('claimUnlinkedReservationsForUser'), 'Signup/login across home, /reservations, and /pay must auto-claim unlinked manual reservations');
+  assert.ok(paySrc.includes('hasAccount') && resSrc.includes("searchParams.get('setup')") && resSrc.includes("awaiting_payment"), '/pay must offer optional account creation and /reservations must support setup=1 & awaiting_payment');
+
+  assert.ok(adminSrc.includes("case 'customers'") && adminSrc.includes('CustomersTab') && adminSrc.includes("user?.role === 'super_admin'"), 'Super Admin dashboard must include Customers tab restricted to super_admin');
+  assert.ok(adminSrc.includes('adminPasscodeInput') && adminSrc.includes('hasAdminPasscode'), 'SettingsTab must allow setting Global Super Admin and Branch Admin passcodes');
+  assert.ok(passcodeApiSrc.includes("franchiseSecrets', 'hq'") && passcodeApiSrc.includes("scope: 'super_admin'") && passcodeApiSrc.includes("scope: 'franchise'"), 'verify-passcode API must check both Global HQ passcode and Branch passcode');
+
+  assert.ok(rwSrc.includes('/api/verify-passcode') && rwSrc.includes('openPasscodeCancel') && rwSrc.includes('openPasscodeInternalStaff'), 'ReservationWorkspace must gate booking cancellations and Internal Staff mode behind passcode verification');
+  assert.ok(rwSrc.includes('isInternalStaff') && rwSrc.includes("paymentStatus: isInternalStaff ? 'internal_staff' : 'awaiting_payment'") && rwSrc.includes('advancePrice: resolvedDeposit'), 'Internal Staff checkbox must book at $0 deposit without Stripe link');
 });

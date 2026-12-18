@@ -3,10 +3,14 @@ import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { loadStripe } from '@stripe/stripe-js';
+import { createUserWithEmailAndPassword } from 'firebase/auth';
+import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { auth, db } from '../../firebase';
+import { claimUnlinkedReservationsForUser } from '../../lib/customerAccounts';
 import { triggerReservationNotifications } from '../../lib/notifications';
 import { formatAssignedTables, formatBookingTimeRange } from '../../lib/floorPlanPresets';
 import { formatTorontoDate } from '../../lib/timezone';
-import { CheckCircle, Clock, ShieldCheck, AlertCircle, CreditCard, MapPin, Phone } from 'lucide-react';
+import { CheckCircle, Clock, ShieldCheck, AlertCircle, CreditCard, MapPin, Phone, UserPlus } from 'lucide-react';
 
 function ManualPaymentContent() {
   const searchParams = useSearchParams();
@@ -22,6 +26,13 @@ function ManualPaymentContent() {
   const [stripeInstance, setStripeInstance] = useState(null);
   const [cardElement, setCardElement] = useState(null);
   const [paying, setPaying] = useState(false);
+
+  // Optional 1-click customer account setup so manual reservations sync to My Reservations
+  const [setupEmail, setSetupEmail] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [settingUpAccount, setSettingUpAccount] = useState(false);
+  const [accountCreated, setAccountCreated] = useState(false);
+  const [accountSetupError, setAccountSetupError] = useState('');
 
   useEffect(() => {
     if (!reservationId || !token) {
@@ -48,7 +59,10 @@ function ManualPaymentContent() {
         const data = await res.json();
         if (!mounted) return;
 
-        if (data.reservation) setReservation(data.reservation);
+        if (data.reservation) {
+          setReservation(data.reservation);
+          if (data.reservation.email) setSetupEmail(data.reservation.email);
+        }
         if (data.franchise) setFranchise(data.franchise);
 
         if (!res.ok) {
@@ -186,6 +200,43 @@ function ManualPaymentContent() {
       setError(err.message || 'Unexpected payment error.');
     } finally {
       setPaying(false);
+    }
+  };
+
+  const handleCreateAccountFromPay = async (e) => {
+    e.preventDefault();
+    const cleanEmail = String(setupEmail || reservation?.email || '').trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      return setAccountSetupError('Please enter a valid email address.');
+    }
+    if (!setupPassword || setupPassword.length < 6) {
+      return setAccountSetupError('Password must be at least 6 characters.');
+    }
+    setSettingUpAccount(true);
+    setAccountSetupError('');
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, setupPassword);
+      if (cred.user) {
+        await setDoc(doc(db, 'users', cred.user.uid), {
+          name: reservation?.name || cleanEmail.split('@')[0],
+          email: cleanEmail,
+          emailLower: cleanEmail.toLowerCase(),
+          phone: reservation?.phone || '',
+          createdAt: serverTimestamp()
+        }, { merge: true });
+        await claimUnlinkedReservationsForUser(db, cred.user.uid, cleanEmail);
+        setAccountCreated(true);
+        setReservation((prev) => prev ? { ...prev, hasAccount: true, email: cleanEmail } : prev);
+      }
+    } catch (err) {
+      console.error(err);
+      if (err.code === 'auth/email-already-in-use') {
+        setAccountSetupError('An account with this email already exists — sign in on the Reservations Portal to see your booking.');
+      } else {
+        setAccountSetupError(err.message?.replace('Firebase:', '').trim() || 'Could not create account.');
+      }
+    } finally {
+      setSettingUpAccount(false);
     }
   };
 
@@ -362,6 +413,69 @@ function ManualPaymentContent() {
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
                 <Phone size={13} /> {reservation.franchisePhone}
               </span>
+            )}
+          </div>
+        )}
+
+        {!isCancelled && !reservation.hasAccount && (
+          <div style={{
+            marginTop: '1.5rem',
+            padding: '1.15rem 1.25rem',
+            borderRadius: '12px',
+            background: 'var(--subtle-bg)',
+            border: '1px solid var(--color-border)'
+          }}>
+            {accountCreated ? (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div style={{ color: '#16a34a', fontWeight: 700, fontSize: '0.92rem' }}>
+                  ✓ Account created and linked to your booking!
+                </div>
+                <Link href="/reservations" className="btn btn-primary" style={{ textDecoration: 'none', padding: '0.45rem 0.9rem', fontSize: '0.84rem' }}>
+                  View in My Reservations →
+                </Link>
+              </div>
+            ) : (
+              <form onSubmit={handleCreateAccountFromPay} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, fontSize: '0.95rem' }}>
+                  <UserPlus size={16} color="var(--color-primary)" />
+                  <span>Set Up Your KarachiXpress Account (Optional)</span>
+                </div>
+                <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--color-text-muted)', lineHeight: 1.45 }}>
+                  You can pay without an account above. Create a password anytime to link this reservation to your account and track it under My Reservations.
+                </p>
+                {accountSetupError && (
+                  <div style={{ color: 'var(--color-error)', fontSize: '0.8rem', fontWeight: 600 }}>
+                    {accountSetupError}
+                  </div>
+                )}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '0.65rem' }}>
+                  <input
+                    type="email"
+                    required
+                    className="form-control"
+                    placeholder="you@email.com"
+                    value={setupEmail}
+                    onChange={(e) => setSetupEmail(e.target.value)}
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    className="form-control"
+                    placeholder="Choose a password (6+ chars)"
+                    value={setupPassword}
+                    onChange={(e) => setSetupPassword(e.target.value)}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem' }}>
+                  <Link href={`/reservations?setup=1&email=${encodeURIComponent(setupEmail || '')}`} style={{ fontSize: '0.8rem', color: 'var(--color-primary)', fontWeight: 600 }}>
+                    Or sign in / set up on Reservations Portal →
+                  </Link>
+                  <button type="submit" className="btn btn-outline" disabled={settingUpAccount} style={{ padding: '0.45rem 0.95rem', fontSize: '0.84rem' }}>
+                    {settingUpAccount ? 'Creating Account...' : 'Create Account & Link Booking'}
+                  </button>
+                </div>
+              </form>
             )}
           </div>
         )}

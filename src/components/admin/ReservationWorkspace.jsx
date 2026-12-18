@@ -18,6 +18,7 @@ import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { resolveAdminBranchAccess } from '../../lib/adminAccess';
 import { getTorontoDateStr, addDaysToTorontoDateStr, getTorontoYearMonth, formatTorontoDate, getTorontoTimeHHMM, addMinutesToHHMM } from '../../lib/timezone';
 import { saveTableReservationBlock } from '../../lib/tableReservations';
+import { findCustomerUidByEmail } from '../../lib/customerAccounts';
 import {
   getAllTablesFromFloorPlan,
   getCombinableTablesForPrimary,
@@ -47,7 +48,8 @@ import {
   Bell,
   ChevronLeft,
   ChevronRight,
-  RotateCcw
+  RotateCcw,
+  KeyRound
 } from 'lucide-react';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -93,7 +95,8 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
   const [assignModal, setAssignModal] = useState(null); // { res, table1, extraTables, combine }
   const [manualTableFallback, setManualTableFallback] = useState('');
   const [inspectTableModal, setInspectTableModal] = useState(null); // { table, bookings, conflictWarning }
-  const [manualBookModal, setManualBookModal] = useState(null); // { table, date, fromTime, toTime, partySize, name, phone, email, blockCustomerSlots }
+  const [manualBookModal, setManualBookModal] = useState(null); // { table, date, fromTime, toTime, partySize, name, phone, email, blockCustomerSlots, isInternalStaff }
+  const [passcodeModal, setPasscodeModal] = useState(null); // { mode: 'cancel_booking' | 'unlock_internal_staff', reservation, passcode, reason, error, verifying }
   const [toastMsg, setToastMsg] = useState('');
   const [processingId, setProcessingId] = useState(null);
 
@@ -537,17 +540,77 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     }
   };
 
-  const cancelForPaymentIssue = async (res) => {
+  const openPasscodeCancel = (res, defaultReason = '') => {
     if (!res || processingId === res.id) return;
-    const reason = window.prompt(
-      `Cancel ${res.name}'s hold (${res.bookingRef}) and release the table(s)?\nOptional reason:`,
-      'Payment not received / Payment issue'
-    );
-    if (reason === null) return;
+    setPasscodeModal({
+      mode: 'cancel_booking',
+      reservation: res,
+      passcode: '',
+      reason: defaultReason || (res.status === 'awaiting_payment' ? 'Payment not received / Payment issue' : 'Cancelled by Admin'),
+      error: '',
+      verifying: false
+    });
+  };
 
-    setProcessingId(res.id);
+  const openPasscodeInternalStaff = () => {
+    setPasscodeModal({
+      mode: 'unlock_internal_staff',
+      reservation: null,
+      passcode: '',
+      reason: '',
+      error: '',
+      verifying: false
+    });
+  };
+
+  const handlePasscodeSubmit = async (e) => {
+    e.preventDefault();
+    if (!passcodeModal || passcodeModal.verifying) return;
+    const code = String(passcodeModal.passcode || '').trim();
+    if (!code) {
+      setPasscodeModal((prev) => (prev ? { ...prev, error: 'Please enter an Admin or Branch Passcode.' } : prev));
+      return;
+    }
+
+    const res = passcodeModal.reservation;
+    const targetFranchiseId =
+      passcodeModal.mode === 'cancel_booking'
+        ? (res?.franchiseId || selectedBranchId)
+        : selectedBranchId;
+
+    setPasscodeModal((prev) => (prev ? { ...prev, verifying: true, error: '' } : prev));
     try {
-      if (res.paymentIntentId) {
+      const verifyResp = await fetch('/api/verify-passcode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: code, franchiseId: targetFranchiseId })
+      });
+      const verifyData = await verifyResp.json().catch(() => ({}));
+      if (!verifyResp.ok || !verifyData.valid) {
+        setPasscodeModal((prev) =>
+          prev
+            ? { ...prev, verifying: false, error: verifyData.error || 'Invalid Admin or Branch Passcode.' }
+            : prev
+        );
+        return;
+      }
+
+      if (passcodeModal.mode === 'unlock_internal_staff') {
+        setManualBookModal((prev) => (prev ? { ...prev, isInternalStaff: true, depositAmount: 0 } : prev));
+        setPasscodeModal(null);
+        showToast(
+          `Internal Staff booking unlocked (${verifyData.scope === 'super_admin' ? 'Global' : 'Branch'} Passcode).`
+        );
+        return;
+      }
+
+      if (!res) {
+        setPasscodeModal(null);
+        return;
+      }
+
+      setProcessingId(res.id);
+      if (res.paymentIntentId && ['authorized', 'awaiting_payment'].includes(res.paymentStatus)) {
         await fetch('/api/cancel-payment', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -556,16 +619,17 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
             franchiseId: res.franchiseId,
             reservationId: res.id,
           }),
-        }).catch((e) => console.warn('Stripe cancel error:', e));
+        }).catch((err) => console.warn('Stripe cancel error:', err));
       }
 
-      const cancelReason = reason.trim() || 'Cancelled due to payment issue';
+      const cancelReason = String(passcodeModal.reason || '').trim() || 'Cancelled by Admin';
       const payload = {
         status: 'cancelled',
         paymentStatus: 'void',
         cancelReason,
         cancelledAt: serverTimestamp(),
-        previousStatus: res.status || 'awaiting_payment',
+        cancelledByPasscodeScope: verifyData.scope || 'franchise',
+        previousStatus: res.status || 'confirmed',
         previousTable: res.table || '',
         previousTables: Array.isArray(res.tables) ? res.tables : [],
         previousIsCombined: Boolean(res.isCombined),
@@ -576,11 +640,21 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
 
       await updateDoc(doc(db, 'reservations', res.id), payload);
 
-      try {
-        const fDoc = franchises.find((f) => f.id === res.franchiseId) || activeFranchise;
-        triggerReservationNotifications({ ...res, ...payload }, fDoc);
-      } catch (e) {
-        console.warn(e);
+      if (res.waitlistId) {
+        await updateDoc(doc(db, 'waitlist', res.waitlistId), {
+          status: 'cancelled',
+          table: '',
+          tables: []
+        }).catch(() => {});
+      }
+
+      if (!res.isWalkinBlock && !res.isInternalStaff) {
+        try {
+          const fDoc = franchises.find((f) => f.id === res.franchiseId) || activeFranchise;
+          triggerReservationNotifications({ ...res, ...payload }, fDoc);
+        } catch (err) {
+          console.warn(err);
+        }
       }
 
       if (inspectTableModal) {
@@ -588,10 +662,14 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
           prev ? { ...prev, bookings: prev.bookings.filter((b) => b.id !== res.id) } : null
         );
       }
-      showToast(`Cancelled ${res.name}'s booking & released table(s).`);
+
+      setPasscodeModal(null);
+      showToast(`Cancelled ${res.name}'s booking (${verifyData.scope === 'super_admin' ? 'Global' : 'Branch'} Passcode) & released table(s).`);
     } catch (err) {
       console.error(err);
-      alert('Failed to cancel booking: ' + err.message);
+      setPasscodeModal((prev) =>
+        prev ? { ...prev, verifying: false, error: err.message || 'Passcode verification failed.' } : prev
+      );
     } finally {
       setProcessingId(null);
     }
@@ -908,14 +986,15 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       name: '',
       phone: '',
       email: '',
-      blockCustomerSlots: true
+      blockCustomerSlots: true,
+      isInternalStaff: false
     });
   };
 
   const handleSaveManualTableBooking = async (e) => {
     e.preventDefault();
     if (!manualBookModal || !activeFranchise) return;
-    const { table, combine, extraTables, date, fromTime, toTime, partySize, depositAmount, name, phone, email, blockCustomerSlots } = manualBookModal;
+    const { table, combine, extraTables, date, fromTime, toTime, partySize, depositAmount, name, phone, email, blockCustomerSlots, isInternalStaff } = manualBookModal;
 
     if (!name.trim() || !phone.trim() || !date || !fromTime || !toTime) {
       return alert('Please enter date, From time, To time, customer name, and phone number.');
@@ -935,36 +1014,55 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     }
 
     const tablesToBook = [table.label, ...cleanExtras];
-    const resolvedDeposit = Math.max(1, Number(depositAmount) || computeDefaultDeposit(partySize));
-    const paymentToken =
-      typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID().replace(/-/g, '')
-        : Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const resolvedDeposit = isInternalStaff ? 0 : Math.max(1, Number(depositAmount) || computeDefaultDeposit(partySize));
+    const paymentToken = !isInternalStaff
+      ? (typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID().replace(/-/g, '')
+          : Math.random().toString(36).slice(2) + Date.now().toString(36))
+      : '';
 
     setProcessingId('manual_' + table.label);
     try {
+      const cleanEmail = email.trim();
+      const matchedUid = cleanEmail ? await findCustomerUidByEmail(db, cleanEmail) : null;
+
       const saved = await saveTableReservationBlock({
         db,
         franchise: activeFranchise,
         reservations: branchReservations,
+        userId: matchedUid || (isInternalStaff ? 'internal_staff' : 'admin_manual'),
         name: name.trim(),
         phone: phone.trim(),
-        email: email.trim(),
+        email: cleanEmail,
         partySize,
         date,
         fromTime,
         toTime,
         tablesToBook,
         source: 'manual',
-        status: 'awaiting_payment',
-        paymentStatus: 'awaiting_payment',
+        status: isInternalStaff ? 'confirmed' : 'awaiting_payment',
+        paymentStatus: isInternalStaff ? 'internal_staff' : 'awaiting_payment',
         advancePrice: resolvedDeposit,
         paymentToken,
+        isInternalStaff: Boolean(isInternalStaff),
         blockCustomerSlots: Boolean(blockCustomerSlots)
       });
 
+      if (isInternalStaff) {
+        setManualBookModal(null);
+        showToast(
+          tablesToBook.length > 1
+            ? `Internal staff booking confirmed (${formatAssignedTables(tablesToBook)}) — $0 deposit, no payment link sent.`
+            : `Internal staff booking confirmed for Table ${table.label} — $0 deposit, no payment link sent.`
+        );
+        return;
+      }
+
       const origin = typeof window !== 'undefined' ? window.location.origin : 'https://thekarachitable.ca';
       const paymentLink = `${origin}/pay?res=${encodeURIComponent(saved.id)}&token=${encodeURIComponent(saved.paymentToken || paymentToken)}`;
+      const accountSetupLink = !matchedUid
+        ? `${origin}/reservations?setup=1${cleanEmail ? `&email=${encodeURIComponent(cleanEmail)}` : ''}&name=${encodeURIComponent(name.trim())}&phone=${encodeURIComponent(phone.trim())}`
+        : '';
 
       triggerManualBookingPaymentNotifications({
         reservation: {
@@ -973,14 +1071,15 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
           timeRange: formatBookingTimeRange({ time: fromTime, endTime: toTime })
         },
         franchise: activeFranchise,
-        paymentLink
+        paymentLink,
+        accountSetupLink
       });
 
       setManualBookModal(null);
       showToast(
-        tablesToBook.length > 1
-          ? `Hold created for ${formatAssignedTables(tablesToBook)} (Payment Waiting) — Payment link sent via SMS & Email!`
-          : `Table ${table.label} held (Payment Waiting) — Payment link sent via SMS & Email!`
+        matchedUid
+          ? `${tablesToBook.length > 1 ? formatAssignedTables(tablesToBook) : `Table ${table.label}`} held & linked to customer account — Payment link sent!`
+          : `${tablesToBook.length > 1 ? formatAssignedTables(tablesToBook) : `Table ${table.label}`} held (Payment Waiting) — Payment & account setup link sent!`
       );
     } catch (err) {
       console.error('Manual booking failed:', err);
@@ -1464,6 +1563,16 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                           WALK-IN
                         </span>
                       )}
+                      {r.isInternalStaff && (
+                        <span style={{ fontFamily: 'inherit', fontSize: '0.6rem', background: 'rgba(16, 185, 129, 0.16)', color: '#10b981', padding: '1px 5px', borderRadius: '4px', fontWeight: 800 }}>
+                          STAFF $0
+                        </span>
+                      )}
+                      {r.isManual && !r.isWalkinBlock && !r.isInternalStaff && (
+                        <span style={{ fontFamily: 'inherit', fontSize: '0.6rem', background: 'rgba(245, 158, 11, 0.16)', color: '#d97706', padding: '1px 5px', borderRadius: '4px', fontWeight: 800 }}>
+                          MANUAL
+                        </span>
+                      )}
                     </span>
                     <strong style={{ color: 'var(--color-primary)' }}>{formatBookingTimeRange(r, true)}</strong>
                   </div>
@@ -1510,7 +1619,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                           className="btn btn-outline"
                           disabled={processingId === r.id}
                           style={{ flex: 1, padding: '0.26rem 0.45rem', fontSize: '0.7rem', color: 'var(--color-error)', borderColor: 'rgba(239,68,68,0.4)' }}
-                          onClick={() => cancelForPaymentIssue(r)}
+                          onClick={() => openPasscodeCancel(r, 'Cancelled due to payment issue')}
                         >
                           Cancel (Payment Issue)
                         </button>
@@ -1589,6 +1698,18 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                               <RotateCcw size={11} /> Revert
                             </button>
                           </>
+                        )}
+                        {['pending', 'confirmed', 'seated'].includes(r.status) && (
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            disabled={processingId === r.id}
+                            title="Cancel booking (requires Admin Passcode)"
+                            style={{ padding: '0.26rem 0.42rem', fontSize: '0.7rem', color: 'var(--color-error)', borderColor: 'rgba(239,68,68,0.4)' }}
+                            onClick={() => openPasscodeCancel(r)}
+                          >
+                            Cancel
+                          </button>
                         )}
                       </>
                     )}
@@ -2007,7 +2128,12 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                             WALK-IN
                           </span>
                         )}
-                        {r.isManual && !r.isWalkinBlock && <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>MANUAL</span>}
+                        {r.isInternalStaff && (
+                          <span className="badge" style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#10b981', fontSize: '0.68rem', fontWeight: 700 }}>
+                            INTERNAL STAFF ($0)
+                          </span>
+                        )}
+                        {r.isManual && !r.isWalkinBlock && !r.isInternalStaff && <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>MANUAL</span>}
                       </div>
                       <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
                         {r.email || r.phone}
@@ -2046,7 +2172,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                             type="button"
                             className="action-btn action-cancel"
                             disabled={processingId === r.id}
-                            onClick={() => cancelForPaymentIssue(r)}
+                            onClick={() => openPasscodeCancel(r, 'Cancelled due to payment issue')}
                           >
                             Cancel (Payment Issue)
                           </button>
@@ -2059,6 +2185,9 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                           </button>
                           <button className="action-btn action-cancel" onClick={() => updateStatus(r, 'declined')}>
                             Decline
+                          </button>
+                          <button type="button" className="action-btn action-cancel" onClick={() => openPasscodeCancel(r)}>
+                            Cancel Booking
                           </button>
                         </>
                       )}
@@ -2088,25 +2217,33 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                             <button className="action-btn action-cancel" onClick={() => updateStatus(r, 'no-show')}>
                               No Show
                             </button>
+                            <button type="button" className="action-btn action-cancel" onClick={() => openPasscodeCancel(r)}>
+                              Cancel Booking
+                            </button>
                           </>
                         );
                       })()}
                       {r.status === 'seated' && (
-                        <button
-                          type="button"
-                          className="action-btn action-seat"
-                          disabled={processingId === r.id}
-                          onClick={() => clearAndMakeTableAvailable(r)}
-                          title="Guest done billing — clear and make table available"
-                          style={{
-                            background: 'rgba(52, 199, 89, 0.16)',
-                            color: '#15803d',
-                            border: '1px solid rgba(52, 199, 89, 0.45)',
-                            fontWeight: 700
-                          }}
-                        >
-                          ✓ Clear Table
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="action-btn action-seat"
+                            disabled={processingId === r.id}
+                            onClick={() => clearAndMakeTableAvailable(r)}
+                            title="Guest done billing — clear and make table available"
+                            style={{
+                              background: 'rgba(52, 199, 89, 0.16)',
+                              color: '#15803d',
+                              border: '1px solid rgba(52, 199, 89, 0.45)',
+                              fontWeight: 700
+                            }}
+                          >
+                            ✓ Clear Table
+                          </button>
+                          <button type="button" className="action-btn action-cancel" onClick={() => openPasscodeCancel(r)}>
+                            Cancel Booking
+                          </button>
+                        </>
                       )}
                       {['seated', 'completed', 'no-show', 'declined', 'cancelled'].includes(r.status) && (
                         <button
@@ -2632,7 +2769,12 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                               WALK-IN
                             </span>
                           )}
-                          {b.isManual && !b.isWalkinBlock && <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>MANUAL</span>}
+                          {b.isInternalStaff && (
+                            <span className="badge" style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#10b981', fontSize: '0.68rem', fontWeight: 700 }}>
+                              INTERNAL STAFF ($0)
+                            </span>
+                          )}
+                          {b.isManual && !b.isWalkinBlock && !b.isInternalStaff && <span className="badge badge-warning" style={{ fontSize: '0.68rem' }}>MANUAL</span>}
                           {renderBadge(b.status)}
                         </div>
                       </div>
@@ -2664,7 +2806,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                             type="button"
                             className="action-btn action-cancel"
                             disabled={processingId === b.id}
-                            onClick={() => cancelForPaymentIssue(b)}
+                            onClick={() => openPasscodeCancel(b, 'Cancelled due to payment issue')}
                           >
                             Cancel (Payment Issue)
                           </button>
@@ -2709,6 +2851,13 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                             >
                               No-Show
                             </button>
+                            <button
+                              type="button"
+                              className="action-btn action-cancel"
+                              onClick={() => openPasscodeCancel(b)}
+                            >
+                              Cancel Booking
+                            </button>
                           </div>
                         );
                       })()}
@@ -2744,6 +2893,13 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                             }}
                           >
                             <RotateCcw size={12} /> Revert to Confirmed
+                          </button>
+                          <button
+                            type="button"
+                            className="action-btn action-cancel"
+                            onClick={() => openPasscodeCancel(b)}
+                          >
+                            Cancel Booking
                           </button>
                         </div>
                       )}
@@ -3013,21 +3169,64 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                 </div>
               </div>
 
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.3rem' }}>
-                  <span>Deposit Amount ($ CAD)</span>
-                  <span style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', fontWeight: 500 }}>Sent via SMS &amp; Email Stripe link</span>
-                </label>
+              <label style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '0.6rem',
+                padding: '0.75rem 0.85rem',
+                borderRadius: '10px',
+                background: manualBookModal.isInternalStaff ? 'rgba(16, 185, 129, 0.12)' : 'var(--subtle-bg)',
+                border: manualBookModal.isInternalStaff ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid var(--color-border)',
+                fontSize: '0.82rem',
+                lineHeight: 1.45,
+                cursor: 'pointer'
+              }}>
                 <input
-                  type="number"
-                  min="1"
-                  step="1"
-                  required
-                  className="form-control"
-                  value={manualBookModal.depositAmount ?? ''}
-                  onChange={(e) => setManualBookModal({ ...manualBookModal, depositAmount: e.target.value })}
+                  type="checkbox"
+                  checked={Boolean(manualBookModal.isInternalStaff)}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      openPasscodeInternalStaff();
+                    } else {
+                      setManualBookModal({
+                        ...manualBookModal,
+                        isInternalStaff: false,
+                        depositAmount: computeDefaultDeposit(manualBookModal.partySize)
+                      });
+                    }
+                  }}
+                  style={{ marginTop: '0.18rem', accentColor: '#10b981' }}
                 />
-              </div>
+                <span>
+                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <KeyRound size={13} color={manualBookModal.isInternalStaff ? '#10b981' : 'var(--color-primary)'} />
+                    Internal Staff / Complimentary Booking ($0 — No Stripe Link)
+                  </strong>
+                  <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: '0.15rem' }}>
+                    {manualBookModal.isInternalStaff
+                      ? '✓ Unlocked with Admin Passcode — table will be confirmed immediately with $0 deposit and no payment SMS/Email.'
+                      : 'Requires Admin or Branch Override Passcode when checked.'}
+                  </span>
+                </span>
+              </label>
+
+              {!manualBookModal.isInternalStaff && (
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.3rem' }}>
+                    <span>Deposit Amount ($ CAD)</span>
+                    <span style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', fontWeight: 500 }}>Sent via SMS &amp; Email Stripe link</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    required
+                    className="form-control"
+                    value={manualBookModal.depositAmount ?? ''}
+                    onChange={(e) => setManualBookModal({ ...manualBookModal, depositAmount: e.target.value })}
+                  />
+                </div>
+              )}
 
               <label style={{
                 display: 'flex',
@@ -3060,9 +3259,14 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
                   type="submit"
                   className="btn btn-primary"
                   disabled={processingId === 'manual_' + manualBookModal.table.label}
+                  style={manualBookModal.isInternalStaff ? { background: '#10b981', borderColor: '#10b981' } : undefined}
                 >
                   {processingId === 'manual_' + manualBookModal.table.label
-                    ? 'Sending Payment Link...'
+                    ? (manualBookModal.isInternalStaff ? 'Confirming Staff Booking...' : 'Sending Payment Link...')
+                    : manualBookModal.isInternalStaff
+                    ? (manualBookModal.combine && selectedExtras.length > 0
+                        ? `Confirm Internal Staff (${formatAssignedTables(manualLabels)})`
+                        : 'Confirm Internal Staff Booking ($0)')
                     : manualBookModal.combine && selectedExtras.length > 0
                     ? `Book & Send Link (${formatAssignedTables(manualLabels)})`
                     : 'Book & Send Payment Link'}
@@ -3071,6 +3275,83 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
             </form>
           );
         })()}
+      </AdminModal>
+
+      {/* Admin / Branch Override Passcode Verification Modal */}
+      <AdminModal
+        open={Boolean(passcodeModal)}
+        onClose={() => !passcodeModal?.verifying && setPasscodeModal(null)}
+        title={passcodeModal?.mode === 'unlock_internal_staff' ? 'Unlock Internal Staff Booking ($0)' : 'Cancel Booking — Admin Passcode'}
+        subtitle={
+          passcodeModal?.mode === 'unlock_internal_staff'
+            ? 'Enter the Global Super Admin Passcode or this branch’s Override Passcode to confirm a complimentary $0 internal booking.'
+            : passcodeModal?.reservation
+            ? `${passcodeModal.reservation.name} • ${passcodeModal.reservation.bookingRef} • ${passcodeModal.reservation.date} ${formatBookingTimeRange(passcodeModal.reservation)}`
+            : ''
+        }
+        maxWidth={440}
+      >
+        {passcodeModal && (
+          <form onSubmit={handlePasscodeSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            {passcodeModal.mode === 'cancel_booking' && (
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Cancellation Reason</label>
+                <input
+                  type="text"
+                  className="form-control"
+                  value={passcodeModal.reason}
+                  onChange={(e) => setPasscodeModal({ ...passcodeModal, reason: e.target.value })}
+                  placeholder="Reason for cancellation"
+                />
+              </div>
+            )}
+
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Admin / Branch Override Passcode</label>
+              <input
+                type="password"
+                required
+                autoFocus
+                className="form-control"
+                value={passcodeModal.passcode}
+                onChange={(e) => setPasscodeModal({ ...passcodeModal, passcode: e.target.value, error: '' })}
+                placeholder="Enter passcode set in Settings"
+              />
+              <span style={{ display: 'block', fontSize: '0.74rem', color: 'var(--color-text-muted)', marginTop: '0.3rem' }}>
+                Global Super Admin passcode works on every branch; Branch passcode works on this branch only.
+              </span>
+            </div>
+
+            {passcodeModal.error && (
+              <div style={{ padding: '0.6rem 0.8rem', borderRadius: '8px', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)', color: '#ef4444', fontSize: '0.82rem', fontWeight: 600 }}>
+                {passcodeModal.error}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+              <button
+                type="button"
+                className="btn btn-outline"
+                disabled={passcodeModal.verifying}
+                onClick={() => setPasscodeModal(null)}
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={passcodeModal.verifying}
+                style={passcodeModal.mode === 'cancel_booking' ? { background: '#ef4444', borderColor: '#ef4444' } : { background: '#10b981', borderColor: '#10b981' }}
+              >
+                {passcodeModal.verifying
+                  ? 'Verifying...'
+                  : passcodeModal.mode === 'unlock_internal_staff'
+                  ? 'Unlock Internal Staff ($0)'
+                  : 'Verify & Cancel Booking'}
+              </button>
+            </div>
+          </form>
+        )}
       </AdminModal>
     </div>
   );

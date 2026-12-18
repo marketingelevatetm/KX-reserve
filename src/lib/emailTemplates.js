@@ -731,7 +731,7 @@ ${branchPhone}`;
 /**
  * Build Manual Table Booking Payment Link Email (Awaiting Deposit)
  */
-export function buildManualPaymentLinkEmail({ reservation, franchise, paymentLink }) {
+export function buildManualPaymentLinkEmail({ reservation, franchise, paymentLink, accountSetupLink = '' }) {
   const branchName = franchise?.name || reservation?.franchiseName || 'KarachiXpress';
   const branchLocation = franchise?.location || '';
   const branchPhone = franchise?.phone || '';
@@ -743,6 +743,10 @@ export function buildManualPaymentLinkEmail({ reservation, franchise, paymentLin
   const tableDisplay = reservation?.tableDisplay || reservation?.table || '';
 
   const subject = `Complete Your Reservation Deposit - ${branchName}`;
+
+  const setupTextBlock = accountSetupLink
+    ? `\nWant to view and manage your reservations online? Set up your free KarachiXpress account anytime (you can pay right away without an account):\n${accountSetupLink}\n`
+    : '';
 
   const text = `Hello ${customerName},
 
@@ -758,11 +762,23 @@ Kindly complete your secure deposit payment using the link below:
 ${paymentLink}
 
 Once paid, your reservation will be confirmed automatically. Your deposit will be applied toward your final food bill.
-
+${setupTextBlock}
 ---
 ${branchName}
 ${branchLocation}
 ${branchPhone}`;
+
+  const setupHtmlBlock = accountSetupLink ? `
+    <div style="background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px 16px; margin: 20px 0 6px; text-align: center;">
+      <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #111827;">Set Up Your KarachiXpress Account</p>
+      <p style="margin: 0 0 10px; font-size: 12px; color: #475569; line-height: 1.5;">
+        You can complete payment right away without an account. To view and track all your bookings in My Reservations, create your free account with this email:
+      </p>
+      <a href="${escapeHtml(accountSetupLink)}" target="_blank" style="display: inline-block; background-color: #1e293b; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 12px; padding: 8px 16px; border-radius: 6px;">
+        Set Up Account &amp; View Bookings &rarr;
+      </a>
+    </div>
+  ` : '';
 
   const contentHtml = `
     <p style="margin: 0 0 14px; font-size: 15px; font-weight: 600; color: #111827;">Hello ${escapeHtml(customerName)},</p>
@@ -785,7 +801,9 @@ ${branchPhone}`;
       </a>
     </div>
 
-    <p style="margin: 0; font-size: 13px; color: #6b7280; text-align: center;">
+    ${setupHtmlBlock}
+
+    <p style="margin: 12px 0 0; font-size: 13px; color: #6b7280; text-align: center;">
       If the button does not work, copy and paste this link into your browser:<br>
       <a href="${escapeHtml(paymentLink)}" style="color: #D32F2F; word-break: break-all;">${escapeHtml(paymentLink)}</a>
     </p>

@@ -23,6 +23,12 @@ function sanitizeReservationSummary(resData, fData) {
     status: resData.status || 'awaiting_payment',
     paymentStatus: resData.paymentStatus || 'awaiting_payment',
     cancelReason: resData.cancelReason || '',
+    hasAccount: Boolean(
+      resData.userId &&
+      resData.userId !== 'admin_manual' &&
+      resData.userId !== 'anonymous' &&
+      resData.userId !== 'walkin_guest'
+    ),
   };
 }
 

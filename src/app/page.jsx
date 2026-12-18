@@ -5,6 +5,7 @@ import { db, auth } from '../firebase';
 import { collection, addDoc, serverTimestamp, query, where, getDocs, onSnapshot, updateDoc, doc, getDoc, setDoc } from 'firebase/firestore';
 import { triggerReservationNotifications } from '../lib/notifications';
 import { formatPhoneNumber } from '../lib/phoneUtils';
+import { claimUnlinkedReservationsForUser } from '../lib/customerAccounts';
 import { getTorontoDateStr, parseTorontoDateTimeMs, formatTorontoDate } from '../lib/timezone';
 import { slotsOverlapBooking } from '../lib/floorPlanPresets';
 import {
@@ -231,10 +232,12 @@ export default function Home() {
         if (userCred.user) {
           await setDoc(doc(db, 'users', userCred.user.uid), {
             name: authName || authEmail.split('@')[0],
-            email: authEmail,
+            email: authEmail.trim(),
+            emailLower: authEmail.trim().toLowerCase(),
             phone: cleanPhone,
             createdAt: serverTimestamp()
           });
+          await claimUnlinkedReservationsForUser(db, userCred.user.uid, authEmail.trim());
           if (cleanPhone) {
             setFormData(prev => ({ ...prev, phone: cleanPhone }));
           }

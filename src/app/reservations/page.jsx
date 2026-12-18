@@ -1,6 +1,6 @@
 "use client";
-import React, { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useState, useEffect, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { db, auth } from '../../firebase';
 import { collection, query, where, onSnapshot, updateDoc, doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
@@ -15,21 +15,28 @@ import {
   reauthenticateWithCredential
 } from 'firebase/auth';
 import { triggerReservationNotifications } from '../../lib/notifications';
+import { claimUnlinkedReservationsForUser } from '../../lib/customerAccounts';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { parseTorontoDateTimeMs } from '../../lib/timezone';
 import { Users, LogOut, Clock, CalendarDays, MapPin, ShieldCheck, ChevronRight, Sparkles, Settings, KeyRound, Phone, Mail, Check } from 'lucide-react';
 
-export default function ReservationsPage() {
+function ReservationsPortalContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
 
+  const setupModeParam = searchParams.get('setup') === '1';
+  const setupEmailParam = searchParams.get('email') || '';
+  const setupNameParam = searchParams.get('name') || '';
+  const setupPhoneParam = searchParams.get('phone') || '';
+
   // Auth form states
-  const [isLogin, setIsLogin] = useState(true);
-  const [authEmail, setAuthEmail] = useState('');
+  const [isLogin, setIsLogin] = useState(!setupModeParam);
+  const [authEmail, setAuthEmail] = useState(setupEmailParam);
   const [authPassword, setAuthPassword] = useState('');
-  const [authName, setAuthName] = useState('');
-  const [authPhone, setAuthPhone] = useState('');
+  const [authName, setAuthName] = useState(setupNameParam);
+  const [authPhone, setAuthPhone] = useState(setupPhoneParam);
   const [authError, setAuthError] = useState('');
   const [authNotice, setAuthNotice] = useState('');
 
@@ -90,6 +97,11 @@ export default function ReservationsPage() {
       })
       .catch((err) => console.warn('Could not load customer profile:', err));
 
+    // Automatically claim any unlinked manual bookings matching customer's email onto their account
+    if (user.email) {
+      claimUnlinkedReservationsForUser(db, user.uid, user.email);
+    }
+
     const q1 = query(collection(db, 'waitlist'), where('email', '==', user.email));
     const unsub1 = onSnapshot(q1, (snap) => {
       let active = null;
@@ -106,7 +118,7 @@ export default function ReservationsPage() {
       const past = [];
       snap.forEach(doc => {
         const d = { id: doc.id, ...doc.data() };
-        if (['pending', 'confirmed'].includes(d.status)) {
+        if (['pending', 'confirmed', 'awaiting_payment'].includes(d.status)) {
           active.push(d);
         } else {
           past.push(d);
@@ -169,17 +181,23 @@ export default function ReservationsPage() {
     setAuthNotice('');
     try {
       if (isLogin) {
-        await signInWithEmailAndPassword(auth, authEmail, authPassword);
+        const signInCred = await signInWithEmailAndPassword(auth, authEmail.trim(), authPassword);
+        if (signInCred.user) {
+          await claimUnlinkedReservationsForUser(db, signInCred.user.uid, signInCred.user.email || authEmail.trim());
+        }
       } else {
         const cleanPhone = authPhone ? formatPhoneNumber(authPhone) : '';
-        const userCred = await createUserWithEmailAndPassword(auth, authEmail, authPassword);
+        const cleanEmail = authEmail.trim();
+        const userCred = await createUserWithEmailAndPassword(auth, cleanEmail, authPassword);
         if (userCred.user) {
           await setDoc(doc(db, 'users', userCred.user.uid), {
-            name: authName || authEmail.split('@')[0],
-            email: authEmail,
+            name: authName || cleanEmail.split('@')[0],
+            email: cleanEmail,
+            emailLower: cleanEmail.toLowerCase(),
             phone: cleanPhone,
             createdAt: serverTimestamp()
           });
+          await claimUnlinkedReservationsForUser(db, userCred.user.uid, cleanEmail);
         }
       }
     } catch (err) {
@@ -213,6 +231,7 @@ export default function ReservationsPage() {
       await setDoc(doc(db, 'users', user.uid), {
         name: profileName.trim() || user.email?.split('@')[0] || '',
         email: user.email || '',
+        emailLower: String(user.email || '').trim().toLowerCase(),
         phone: formattedPhone,
         updatedAt: serverTimestamp()
       }, { merge: true });
@@ -608,8 +627,8 @@ export default function ReservationsPage() {
                                   </span>
                                 )}
                               </div>
-                              <span className={`badge ${r.status === 'confirmed' ? 'badge-success' : 'badge-warning'}`}>
-                                {r.status.toUpperCase()}
+                              <span className={`badge ${r.status === 'confirmed' ? 'badge-success' : r.status === 'awaiting_payment' ? 'badge-warning' : 'badge-warning'}`}>
+                                {r.status === 'awaiting_payment' ? 'PAYMENT WAITING' : r.status.toUpperCase()}
                               </span>
                             </div>
 
@@ -641,14 +660,25 @@ export default function ReservationsPage() {
                               )}
                             </div>
 
-                            <button
-                              type="button"
-                              className="btn btn-outline"
-                              style={{ width: '100%', borderColor: 'rgba(239, 68, 68, 0.5)', color: 'var(--color-error)', borderRadius: '10px', fontSize: '0.88rem' }}
-                              onClick={() => handleCancelReservation(r.id, r.date, r.time)}
-                            >
-                              Cancel Reservation
-                            </button>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                              {r.status === 'awaiting_payment' && r.paymentToken && (
+                                <Link
+                                  href={`/pay?res=${encodeURIComponent(r.id)}&token=${encodeURIComponent(r.paymentToken)}`}
+                                  className="btn btn-primary"
+                                  style={{ width: '100%', textDecoration: 'none', borderRadius: '10px', fontSize: '0.88rem', textAlign: 'center' }}
+                                >
+                                  Complete Deposit Payment (${Number(r.advancePrice || 0).toFixed(2)} CAD) →
+                                </Link>
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn-outline"
+                                style={{ width: '100%', borderColor: 'rgba(239, 68, 68, 0.5)', color: 'var(--color-error)', borderRadius: '10px', fontSize: '0.88rem' }}
+                                onClick={() => handleCancelReservation(r.id, r.date, r.time)}
+                              >
+                                Cancel Reservation
+                              </button>
+                            </div>
                           </div>
                         ))}
                         {userReservations.length === 0 && (
@@ -862,5 +892,13 @@ export default function ReservationsPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function ReservationsPage() {
+  return (
+    <Suspense fallback={<div style={{ padding: '4rem', textAlign: 'center' }}>Loading Reservations Portal...</div>}>
+      <ReservationsPortalContent />
+    </Suspense>
   );
 }

@@ -318,6 +318,7 @@ export default function AdminDashboard() {
     const uRole = user?.role || 'staff';
     switch (activeTab) {
       case 'franchises': return <FranchisesTab currentUser={user} />;
+      case 'customers': return user?.role === 'super_admin' ? <CustomersTab /> : null;
       case 'ramadan': return <RamadanTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} isSuperAdmin={user?.role === 'super_admin'} />;
       case 'waitlist': return <WaitlistTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} />;
       case 'reservations': return <ReservationsTab userFranchiseId={fId} userFranchiseIds={fIds} userRole={uRole} />;
@@ -383,6 +384,11 @@ export default function AdminDashboard() {
           {(user.role === 'super_admin' || user.role === 'franchise_owner') && (
             <button className={`admin-nav-item ${activeTab==='franchises'?'active':''}`} onClick={()=>{setActiveTab('franchises'); setSidebarOpen(false);}}>
               <Building size={20}/> {user.role === 'super_admin' ? 'Franchises & Staff' : 'Branch Staff'}
+            </button>
+          )}
+          {user.role === 'super_admin' && (
+            <button className={`admin-nav-item ${activeTab==='customers'?'active':''}`} onClick={()=>{setActiveTab('customers'); setSidebarOpen(false);}}>
+              <Users size={20}/> Customers
             </button>
           )}
           <button className={`admin-nav-item ${activeTab==='ramadan'?'active':''}`} onClick={()=>{setActiveTab('ramadan'); setSidebarOpen(false);}} style={{color: '#f59e0b'}}><Moon size={20}/> 🌙 Ramadan Buffet</button>
@@ -3096,6 +3102,8 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
   const [hasPlatformSecretKeyLive, setHasPlatformSecretKeyLive] = useState(false);
   const [hasPlatformSecretKeyTest, setHasPlatformSecretKeyTest] = useState(false);
   const [globalLinks, setGlobalLinks] = useState({ terms: '', policies: '', cancel: '' });
+  const [adminPasscodeInput, setAdminPasscodeInput] = useState("");
+  const [hasAdminPasscode, setHasAdminPasscode] = useState(false);
   
   const accessibleFranchises = React.useMemo(
     () => access.filterAccessibleBranches(franchises),
@@ -3174,12 +3182,15 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
             const secData = secretSnap.data();
             setHasSecretKeyLive(!!secData.stripeSecretKeyLive);
             setHasSecretKeyTest(!!secData.stripeSecretKeyTest);
+            setHasAdminPasscode(!!secData.adminPasscode);
           } else {
             setHasSecretKeyLive(false);
             setHasSecretKeyTest(false);
+            setHasAdminPasscode(false);
           }
           setStripeSecretKeyLive("");
           setStripeSecretKeyTest("");
+          setAdminPasscodeInput("");
         } catch (err) {
           console.error("Error loading secret config:", err);
         }
@@ -3290,7 +3301,15 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
           }
         }
       }
-      
+
+      if (adminPasscodeInput.trim() && (userRole === 'super_admin' || userRole === 'franchise_owner')) {
+        await setDoc(doc(db, 'franchiseSecrets', target), {
+          adminPasscode: adminPasscodeInput.trim()
+        }, { merge: true });
+        setHasAdminPasscode(true);
+        setAdminPasscodeInput("");
+      }
+
       await updateDoc(doc(db, 'franchises', target), updateData);
       alert('Settings saved successfully!');
     } catch(err) {
@@ -4017,6 +4036,33 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
                     <label className="form-label">Cancellation Policy URL</label>
                     <input type="url" className="form-control" value={globalLinks.cancel} onChange={e => setGlobalLinks({...globalLinks, cancel: e.target.value})} placeholder="https://..." />
                   </div>
+                </div>
+              </div>
+            )}
+
+            {(userRole === 'super_admin' || userRole === 'franchise_owner') && (
+              <div style={{ marginTop: '2.5rem', marginBottom: '2.25rem', borderTop: '1px solid var(--color-border)', paddingTop: '2rem', maxWidth: '600px' }}>
+                <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <KeyRound size={18} color="var(--color-primary)" />
+                  {selectedBranchId === 'hq' ? 'Global Super Admin Override Passcode' : 'Branch Admin Override Passcode'}
+                </h3>
+                <p style={{ color: 'var(--color-text-muted)', fontSize: '0.84rem', marginBottom: '1rem', lineHeight: 1.5 }}>
+                  {selectedBranchId === 'hq'
+                    ? 'Not linked to any staff login. Unlocks cancelling any reservation at any time and Internal Staff ($0) manual bookings across ALL franchises.'
+                    : 'Not linked to any staff login. Unlocks cancelling reservations and Internal Staff ($0) manual bookings for THIS franchise only.'}
+                </p>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">
+                    Override Passcode {hasAdminPasscode && <span style={{ color: 'var(--color-success)', fontWeight: 600, fontSize: '0.8rem' }}>(✓ Configured)</span>}
+                  </label>
+                  <input
+                    type="password"
+                    className="form-control"
+                    autoComplete="new-password"
+                    value={adminPasscodeInput}
+                    onChange={e => setAdminPasscodeInput(e.target.value)}
+                    placeholder={hasAdminPasscode ? '•••••••• (Type new passcode to update)' : 'Enter a secret branch/admin passcode...'}
+                  />
                 </div>
               </div>
             )}
@@ -6639,6 +6685,320 @@ function RamadanTab({ userFranchiseId, userFranchiseIds, userRole, isSuperAdmin 
             </div>
           );
         })()}
+      </AdminModal>
+    </div>
+  );
+}
+
+function CustomersTab() {
+  const [customers, setCustomers] = useState([]);
+  const [reservations, setReservations] = useState([]);
+  const [waitlist, setWaitlist] = useState([]);
+  const [franchises, setFranchises] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [activityFilter, setActivityFilter] = useState('all'); // 'all' | 'with_bookings' | 'repeat' | 'no_bookings'
+  const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [resetNotice, setResetNotice] = useState('');
+
+  useEffect(() => {
+    const unsubUsers = onSnapshot(collection(db, 'users'), (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      list.sort((a, b) => {
+        const am = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+        const bm = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+        return bm - am;
+      });
+      setCustomers(list);
+      setLoading(false);
+    });
+    const unsubRes = onSnapshot(collection(db, 'reservations'), (snap) => {
+      setReservations(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    });
+    const unsubWait = onSnapshot(collection(db, 'waitlist'), (snap) => {
+      setWaitlist(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    });
+    const unsubF = onSnapshot(collection(db, 'franchises'), (snap) => {
+      setFranchises(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    });
+    return () => {
+      unsubUsers();
+      unsubRes();
+      unsubWait();
+      unsubF();
+    };
+  }, []);
+
+  const enrichedCustomers = React.useMemo(() => {
+    return customers.map((c) => {
+      const cEmail = String(c.emailLower || c.email || '').trim().toLowerCase();
+      const matchedRes = reservations.filter((r) => {
+        if (r.isWalkinBlock) return false;
+        const rEmail = String(r.emailLower || r.email || '').trim().toLowerCase();
+        return r.userId === c.id || (cEmail && rEmail === cEmail);
+      });
+      const matchedWait = waitlist.filter((w) => {
+        const wEmail = String(w.email || '').trim().toLowerCase();
+        return (cEmail && wEmail === cEmail);
+      });
+      const branchSet = new Set();
+      let totalCovers = 0;
+      let totalSpent = 0;
+      let lastDate = '';
+
+      matchedRes.forEach((r) => {
+        if (r.franchiseId) branchSet.add(r.franchiseId);
+        if (!['cancelled', 'declined'].includes((r.status || '').toLowerCase())) {
+          totalCovers += Number(r.partySize) || 0;
+        }
+        if (['confirmed', 'seated', 'completed', 'paid'].includes((r.status || '').toLowerCase()) || r.paymentStatus === 'paid') {
+          totalSpent += Number(r.advancePrice) || 0;
+        }
+        if (r.date && r.date > lastDate) lastDate = r.date;
+      });
+
+      matchedWait.forEach((w) => {
+        if (w.franchiseId) branchSet.add(w.franchiseId);
+        if (w.status === 'seated') totalCovers += Number(w.partySize) || 0;
+      });
+
+      return {
+        ...c,
+        matchedRes,
+        matchedWait,
+        resCount: matchedRes.length,
+        waitCount: matchedWait.length,
+        totalVisits: matchedRes.length + matchedWait.length,
+        totalCovers,
+        totalSpent,
+        lastDate,
+        branches: Array.from(branchSet)
+      };
+    });
+  }, [customers, reservations, waitlist]);
+
+  const filteredCustomers = React.useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return enrichedCustomers.filter((c) => {
+      if (activityFilter === 'with_bookings' && c.totalVisits === 0) return false;
+      if (activityFilter === 'repeat' && c.totalVisits < 2) return false;
+      if (activityFilter === 'no_bookings' && c.totalVisits > 0) return false;
+      if (!q) return true;
+      return (
+        (c.name || '').toLowerCase().includes(q) ||
+        (c.email || '').toLowerCase().includes(q) ||
+        (c.phone || '').toLowerCase().includes(q)
+      );
+    });
+  }, [enrichedCustomers, searchTerm, activityFilter]);
+
+  const totalCustomers = enrichedCustomers.length;
+  const activeBookers = enrichedCustomers.filter((c) => c.totalVisits > 0).length;
+  const repeatCustomers = enrichedCustomers.filter((c) => c.totalVisits >= 2).length;
+  const totalCustomerRevenue = enrichedCustomers.reduce((s, c) => s + c.totalSpent, 0);
+
+  const handleSendResetEmail = async (customer) => {
+    if (!customer?.email) return;
+    try {
+      await sendPasswordResetEmail(auth, customer.email.trim());
+      setResetNotice(`Password reset email sent to ${customer.email}.`);
+      setTimeout(() => setResetNotice(''), 4000);
+    } catch (err) {
+      alert('Failed to send reset email: ' + (err.message || err));
+    }
+  };
+
+  return (
+    <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+      <div className="dashboard-header" style={{ flexWrap: 'wrap', gap: '0.85rem' }}>
+        <div>
+          <h1 className="dashboard-title">Registered Customers</h1>
+          <p style={{ color: 'var(--color-text-muted)', margin: 0 }}>
+            All customer accounts, linked reservations, walk-in history, and account controls (Super Admin).
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            type="search"
+            className="form-control"
+            style={{ width: '240px', padding: '0.45rem 0.75rem', fontSize: '0.85rem' }}
+            placeholder="Search name, email, phone..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+          <select
+            className="form-control"
+            style={{ width: 'auto', padding: '0.45rem 0.75rem', fontSize: '0.85rem' }}
+            value={activityFilter}
+            onChange={(e) => setActivityFilter(e.target.value)}
+          >
+            <option value="all">All Customers ({totalCustomers})</option>
+            <option value="with_bookings">With Bookings ({activeBookers})</option>
+            <option value="repeat">Repeat Guests 2+ ({repeatCustomers})</option>
+            <option value="no_bookings">No Bookings Yet ({totalCustomers - activeBookers})</option>
+          </select>
+        </div>
+      </div>
+
+      {resetNotice && (
+        <div style={{ background: 'rgba(52, 199, 89, 0.14)', border: '1px solid rgba(52, 199, 89, 0.45)', borderRadius: '10px', padding: '0.7rem 1rem', fontSize: '0.88rem', fontWeight: 600 }}>
+          ✓ {resetNotice}
+        </div>
+      )}
+
+      <div className="waitlist-kpi-grid">
+        <div className="waitlist-kpi-card">
+          <span className="waitlist-kpi-label">Total Accounts</span>
+          <span className="waitlist-kpi-value">{totalCustomers}</span>
+        </div>
+        <div className="waitlist-kpi-card">
+          <span className="waitlist-kpi-label">Active Bookers</span>
+          <span className="waitlist-kpi-value" style={{ color: 'var(--color-primary)' }}>{activeBookers}</span>
+        </div>
+        <div className="waitlist-kpi-card">
+          <span className="waitlist-kpi-label">Repeat Customers</span>
+          <span className="waitlist-kpi-value" style={{ color: 'var(--color-success)' }}>{repeatCustomers}</span>
+        </div>
+        <div className="waitlist-kpi-card">
+          <span className="waitlist-kpi-label">Linked Deposits</span>
+          <span className="waitlist-kpi-value">${totalCustomerRevenue.toLocaleString()}</span>
+        </div>
+      </div>
+
+      <div className="data-table-container">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Customer</th>
+              <th>Phone</th>
+              <th>Joined</th>
+              <th>Reservations</th>
+              <th>Walk-ins</th>
+              <th>Total Covers</th>
+              <th>Branches</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loading ? (
+              <tr><td colSpan="8" style={{ textAlign: 'center', padding: '2rem' }}>Loading customer directory...</td></tr>
+            ) : filteredCustomers.length === 0 ? (
+              <tr><td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--color-text-muted)' }}>No registered customers match this filter.</td></tr>
+            ) : (
+              filteredCustomers.map((c) => {
+                const joinedStr = c.createdAt?.toMillis
+                  ? formatTorontoDate(getTorontoDateStr(c.createdAt.toMillis()), { month: 'short', day: 'numeric', year: 'numeric' })
+                  : '—';
+                return (
+                  <tr key={c.id}>
+                    <td>
+                      <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        <span>{c.name || 'Guest'}</span>
+                        {c.totalVisits >= 2 && <Star size={13} color="#ff9500" fill="#ff9500" title="Repeat Guest" />}
+                      </div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>{c.email}</div>
+                    </td>
+                    <td style={{ fontSize: '0.84rem' }}>{c.phone || '—'}</td>
+                    <td style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>{joinedStr}</td>
+                    <td><strong>{c.resCount}</strong></td>
+                    <td><strong>{c.waitCount}</strong></td>
+                    <td>{c.totalCovers}</td>
+                    <td>
+                      {c.branches.length > 0 ? (
+                        <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
+                          {c.branches.map((bid) => (
+                            <span key={bid} className="badge badge-warning" style={{ fontSize: '0.7rem' }}>
+                              {franchises.find((f) => f.id === bid)?.name?.replace('KarachiXpress ', '') || bid}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span style={{ color: 'var(--color-text-muted)' }}>—</span>
+                      )}
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="action-btn action-seat"
+                          style={{ background: 'var(--color-primary)' }}
+                          onClick={() => setSelectedCustomer(c)}
+                        >
+                          History ({c.totalVisits})
+                        </button>
+                        {c.email && (
+                          <button
+                            type="button"
+                            className="action-btn"
+                            style={{ background: 'var(--subtle-bg)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                            onClick={() => handleSendResetEmail(c)}
+                            title="Send password reset link"
+                          >
+                            Reset PW
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <AdminModal
+        open={Boolean(selectedCustomer)}
+        onClose={() => setSelectedCustomer(null)}
+        title={selectedCustomer ? `${selectedCustomer.name || 'Customer'} — Booking History` : ''}
+        subtitle={selectedCustomer ? `${selectedCustomer.email}${selectedCustomer.phone ? ` • ${selectedCustomer.phone}` : ''}` : ''}
+        maxWidth="620px"
+      >
+        {selectedCustomer && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', maxHeight: '65vh', overflowY: 'auto' }}>
+            <div>
+              <h4 style={{ margin: '0 0 0.5rem', fontSize: '0.92rem' }}>Reservations ({selectedCustomer.matchedRes.length})</h4>
+              {selectedCustomer.matchedRes.length === 0 ? (
+                <p style={{ fontSize: '0.84rem', color: 'var(--color-text-muted)', margin: 0 }}>No reservations linked.</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {selectedCustomer.matchedRes.map((r) => (
+                    <div key={r.id} style={{ padding: '0.7rem 0.85rem', borderRadius: '10px', border: '1px solid var(--color-border)', background: 'var(--subtle-bg)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>
+                          {r.date} • {r.time} {r.endTime ? `– ${r.endTime}` : ''} ({r.partySize} Guests)
+                        </div>
+                        <div style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)' }}>
+                          {franchises.find((f) => f.id === r.franchiseId)?.name || r.franchiseId} • Ref: {r.bookingRef || r.id}
+                          {r.table ? ` • T-${r.table}` : ''}
+                        </div>
+                      </div>
+                      <span className={`badge ${['confirmed', 'seated', 'completed'].includes(r.status) ? 'badge-success' : r.status === 'cancelled' || r.status === 'declined' ? 'badge-error' : 'badge-warning'}`}>
+                        {r.status === 'awaiting_payment' ? 'PAYMENT WAITING' : String(r.status || '').toUpperCase()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {selectedCustomer.matchedWait.length > 0 && (
+              <div>
+                <h4 style={{ margin: '0 0 0.5rem', fontSize: '0.92rem' }}>Walk-in Visits ({selectedCustomer.matchedWait.length})</h4>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {selectedCustomer.matchedWait.map((w) => (
+                    <div key={w.id} style={{ padding: '0.65rem 0.85rem', borderRadius: '10px', border: '1px solid var(--color-border)', background: 'var(--subtle-bg)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+                      <div style={{ fontSize: '0.84rem' }}>
+                        <strong>{w.partySize} Guests</strong> — {franchises.find((f) => f.id === w.franchiseId)?.name || w.franchiseId}
+                      </div>
+                      <span className={`badge ${w.status === 'seated' ? 'badge-success' : 'badge-warning'}`}>{String(w.status || '').toUpperCase()}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </AdminModal>
     </div>
   );

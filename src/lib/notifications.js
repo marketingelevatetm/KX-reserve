@@ -514,7 +514,7 @@ export const triggerThankYouReviewNotifications = async ({ guest, franchise }) =
   })().catch(err => console.error("[ThankYou Review Notifications] Error in background dispatch:", err));
 };
 
-export const triggerManualBookingPaymentNotifications = async ({ reservation, franchise, paymentLink }) => {
+export const triggerManualBookingPaymentNotifications = async ({ reservation, franchise, paymentLink, accountSetupLink = '' }) => {
   // ONLY for manual table bookings awaiting deposit payment (no changes to any other SMS flows)
   (async () => {
     if (!reservation || !paymentLink) return;
@@ -548,7 +548,8 @@ export const triggerManualBookingPaymentNotifications = async ({ reservation, fr
       const emailPayload = buildManualPaymentLinkEmail({
         reservation: enriched,
         franchise,
-        paymentLink
+        paymentLink,
+        accountSetupLink
       });
       tasks.push(
         sendNotification({
@@ -564,7 +565,8 @@ export const triggerManualBookingPaymentNotifications = async ({ reservation, fr
     }
 
     if (formattedPhone) {
-      const smsBody = `KarachiXpress (${branchName}): Hello ${customerName}, your table reservation for ${reservation.partySize || 2} guests on ${formattedDate} is held awaiting deposit ($${amount} CAD). Complete payment to confirm: ${paymentLink}`;
+      const setupSuffix = accountSetupLink ? ` Create account to track: ${accountSetupLink}` : '';
+      const smsBody = `KarachiXpress (${branchName}): Hello ${customerName}, your table reservation for ${reservation.partySize || 2} guests on ${formattedDate} is held awaiting deposit ($${amount} CAD). Complete payment to confirm: ${paymentLink}${setupSuffix}`;
       tasks.push(
         sendNotification({
           type: 'sms',
