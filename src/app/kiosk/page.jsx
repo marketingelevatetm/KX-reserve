@@ -874,6 +874,20 @@ function CustomerQueuePass({ partyId, isDemo = false, demoBranchId = '' }) {
           <span className="badge badge-success" style={{ fontSize: '0.74rem' }}>Live Sync</span>
         </div>
 
+        <div style={{
+          background: 'var(--subtle-bg)',
+          border: '1px solid var(--color-border)',
+          borderLeft: '3px solid var(--color-primary)',
+          borderRadius: '10px',
+          padding: '0.75rem 0.95rem',
+          marginBottom: '1rem',
+          fontSize: '0.84rem',
+          lineHeight: 1.5,
+          color: 'var(--color-text-muted)'
+        }}>
+          Guests are seated based on arrival time and suitable table availability. Parties arriving later may be seated earlier if a table appropriate for their group size becomes available first. Thank you for your patience and understanding.
+        </div>
+
         <div className="customer-pass-brackets-grid">
           {branchBrackets.map((b) => {
             const subLanes = getBracketEffectiveLanes(b);

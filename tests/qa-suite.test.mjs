@@ -1035,4 +1035,10 @@ test('Manual Booking Account Linking, Customer Setup Invite, Super Admin Custome
 
   assert.ok(rwSrc.includes('/api/verify-passcode') && rwSrc.includes('openPasscodeCancel') && rwSrc.includes('openPasscodeInternalStaff'), 'ReservationWorkspace must gate booking cancellations and Internal Staff mode behind passcode verification');
   assert.ok(rwSrc.includes('isInternalStaff') && rwSrc.includes("paymentStatus: isInternalStaff ? 'internal_staff' : 'awaiting_payment'") && rwSrc.includes('advancePrice: resolvedDeposit'), 'Internal Staff checkbox must book at $0 deposit without Stripe link');
+
+  const kioskSrc = readFileSync(join(ROOT, 'src/app/kiosk/page.jsx'), 'utf8');
+  assert.ok(
+    kioskSrc.includes('Guests are seated based on arrival time and suitable table availability. Parties arriving later may be seated earlier if a table appropriate for their group size becomes available first. Thank you for your patience and understanding.'),
+    'Customer queue pass must display the table-size priority & arrival seating policy notice'
+  );
 });
