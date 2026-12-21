@@ -1042,3 +1042,32 @@ test('Manual Booking Account Linking, Customer Setup Invite, Super Admin Custome
     'Customer queue pass must display the table-size priority & arrival seating policy notice'
   );
 });
+
+test('Branch Enable/Disable Toggle: hides disabled branches from customer booking pages while keeping admin access', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const ROOT = process.cwd();
+
+  const adminSrc = readFileSync(join(ROOT, 'src/app/admin/page.jsx'), 'utf8');
+  const homeSrc = readFileSync(join(ROOT, 'src/app/page.jsx'), 'utf8');
+  const ramadanSrc = readFileSync(join(ROOT, 'src/app/ramadan/page.jsx'), 'utf8');
+
+  assert.ok(
+    adminSrc.includes('handleToggleFranchiseDisabled') &&
+      adminSrc.includes('Disable on Customer Site') &&
+      adminSrc.includes('branchDisabled') &&
+      adminSrc.includes('Disable Branch for Customers'),
+    'Admin must support disabling/enabling branches in both Franchises directory and Branch Settings'
+  );
+  assert.ok(
+    homeSrc.includes("const enabledFranchises = franchises.filter(f => f.id !== 'hq' && !f.disabled)") &&
+      homeSrc.includes('enabledFranchises.map') &&
+      homeSrc.includes('selectedTarget.disabled'),
+    'Main reservation page must filter out disabled branches and block booking submission on disabled branches'
+  );
+  assert.ok(
+    ramadanSrc.includes("filter(f => f.id !== 'hq' && !f.disabled)") &&
+      ramadanSrc.includes('selectedBranchObj.disabled'),
+    'Ramadan reservation page must exclude disabled branches and block booking submission if disabled'
+  );
+});

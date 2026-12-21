@@ -57,11 +57,14 @@ export default function RamadanBuffetPage() {
   // Fetch Franchises & Global Ramadan Config
   useEffect(() => {
     const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(f => f.id !== 'hq');
+      const list = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter(f => f.id !== 'hq' && !f.disabled);
       setFranchises(list);
-      if (list.length > 0 && !franchiseId) {
-        setFranchiseId(list[0].id);
-      }
+      setFranchiseId(prev => {
+        if (prev && list.some(f => f.id === prev)) return prev;
+        return list.length > 0 ? list[0].id : '';
+      });
     });
 
     const unsubGlobal = onSnapshot(doc(db, 'ramadanConfig', 'global'), docSnap => {
@@ -264,6 +267,9 @@ export default function RamadanBuffetPage() {
   const handleCreateRamadanBooking = async (e) => {
     e.preventDefault();
     if (loading) return;
+    if (!franchiseId || !selectedBranchObj || selectedBranchObj.disabled) {
+      return alert("This branch is currently not accepting online reservations. Please select an available branch.");
+    }
     if (!hasAdult || adultsCount < 1) {
       return alert("At least 1 adult is required for a Ramadan Iftar reservation.");
     }
@@ -419,7 +425,7 @@ export default function RamadanBuffetPage() {
                 <div className="reserve-metric-label">Early Arrival</div>
               </div>
               <div>
-                <div className="reserve-metric-value">{franchises.length || 2}+</div>
+                <div className="reserve-metric-value">{franchises.length}</div>
                 <div className="reserve-metric-label">Branches</div>
               </div>
             </div>
@@ -488,6 +494,11 @@ export default function RamadanBuffetPage() {
 
                   <div className="form-group" style={{ marginBottom: '1.2rem' }}>
                     <label className="form-label">Select Branch</label>
+                    {franchises.length === 0 ? (
+                      <div style={{ padding: '1.1rem', borderRadius: '12px', border: '1px dashed var(--color-border)', color: 'var(--color-text-muted)', fontSize: '0.88rem', textAlign: 'center' }}>
+                        No branches are currently accepting online Ramadan reservations.
+                      </div>
+                    ) : (
                     <div className="branch-grid">
                       {franchises.map(f => {
                         const isSelected = franchiseId === f.id;
@@ -514,6 +525,7 @@ export default function RamadanBuffetPage() {
                         );
                       })}
                     </div>
+                    )}
                   </div>
 
                   <div className="form-group" style={{ marginBottom: 0 }}>

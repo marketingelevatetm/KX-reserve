@@ -2430,7 +2430,7 @@ function FranchisesTab({ currentUser }) {
   const [loading, setLoading] = useState(true);
   
   const [showAddFranchise, setShowAddFranchise] = useState(false);
-  const [newFranchise, setNewFranchise] = useState({ name: '', location: '', phone: '', email: '' });
+  const [newFranchise, setNewFranchise] = useState({ name: '', location: '', phone: '', email: '', disabled: false });
   
   const defaultStaffDraft = React.useCallback(() => ({
     email: '',
@@ -2499,21 +2499,40 @@ function FranchisesTab({ currentUser }) {
           name: newFranchise.name,
           location: newFranchise.location,
           phone: newFranchise.phone || '',
-          email: newFranchise.email || ''
+          email: newFranchise.email || '',
+          disabled: Boolean(newFranchise.disabled)
         });
         alert(`Branch "${newFranchise.name}" updated successfully.`);
       } else {
         await addDoc(collection(db, 'franchises'), {
           ...newFranchise,
+          disabled: Boolean(newFranchise.disabled),
           createdAt: serverTimestamp()
         });
         alert(`Branch "${newFranchise.name}" added successfully.`);
       }
-      setNewFranchise({name: '', location: '', phone: '', email: ''});
+      setNewFranchise({name: '', location: '', phone: '', email: '', disabled: false});
       setShowAddFranchise(false);
     } catch(err) {
       console.error(err);
       alert('Failed to save franchise: ' + err.message);
+    }
+  };
+
+  const handleToggleFranchiseDisabled = async (franchise) => {
+    if (!franchise || franchise.id === 'hq') return;
+    const nextDisabled = !Boolean(franchise.disabled);
+    const actionWord = nextDisabled ? 'disable' : 'enable';
+    if (!window.confirm(`${nextDisabled ? 'Disable' : 'Enable'} "${franchise.name}" on customer reservation pages?`)) {
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'franchises', franchise.id), {
+        disabled: nextDisabled
+      });
+    } catch (err) {
+      console.error(err);
+      alert(`Failed to ${actionWord} branch: ` + err.message);
     }
   };
 
@@ -2524,7 +2543,7 @@ function FranchisesTab({ currentUser }) {
     try {
       await deleteDoc(doc(db, 'franchises', franchise.id));
       if (newFranchise.id === franchise.id) {
-        setNewFranchise({ name: '', location: '', phone: '', email: '' });
+        setNewFranchise({ name: '', location: '', phone: '', email: '', disabled: false });
         setShowAddFranchise(false);
       }
       alert(`Branch "${franchise.name}" has been deleted.`);
@@ -2732,6 +2751,26 @@ function FranchisesTab({ currentUser }) {
             <label className="form-label">Contact Email</label>
             <input type="email" className="form-control" placeholder="e.g. info@kx.com" value={newFranchise.email} onChange={e=>setNewFranchise({...newFranchise, email: e.target.value})}/>
           </div>
+          <label style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+            padding: '0.62rem 0.75rem',
+            borderRadius: '8px',
+            border: '1px solid var(--color-border)',
+            background: newFranchise.disabled ? 'rgba(239, 68, 68, 0.08)' : 'var(--subtle-bg)',
+            fontSize: '0.84rem',
+            fontWeight: 600,
+            cursor: 'pointer'
+          }}>
+            <input
+              type="checkbox"
+              checked={Boolean(newFranchise.disabled)}
+              onChange={e => setNewFranchise({ ...newFranchise, disabled: e.target.checked })}
+              style={{ accentColor: 'var(--color-error)' }}
+            />
+            <span>Disable on Customer Site</span>
+          </label>
           <div style={{display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center'}}>
             <button type="submit" className="btn btn-primary" style={{flex: '1 1 120px'}}>
               {newFranchise.id ? 'Update Branch' : 'Save Branch'}
@@ -2740,7 +2779,7 @@ function FranchisesTab({ currentUser }) {
               type="button" 
               className="btn btn-outline" 
               onClick={() => {
-                setNewFranchise({name: '', location: '', phone: '', email: ''});
+                setNewFranchise({name: '', location: '', phone: '', email: '', disabled: false});
                 setShowAddFranchise(false);
               }}
               style={{flex: '1 1 80px'}}
@@ -2897,7 +2936,9 @@ function FranchisesTab({ currentUser }) {
         {isSuperAdmin && (
         <div>
            <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem'}}>
-             <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>Active Branches ({franchises.length})</h3>
+             <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', margin: 0 }}>
+               Branches ({franchises.filter(f => f.id !== 'hq' && !f.disabled).length} active / {franchises.length} total)
+             </h3>
            </div>
            <div className="data-table-container">
              <table className="data-table" style={{whiteSpace: 'nowrap'}}>
@@ -2912,17 +2953,43 @@ function FranchisesTab({ currentUser }) {
                </thead>
                <tbody>
                  {franchises.map(f => (
-                   <tr key={f.id}>
+                   <tr key={f.id} style={{ opacity: f.disabled ? 0.68 : 1 }}>
                      <td style={{fontWeight: 600}}>
-                       {f.name}
+                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                         <span>{f.name}</span>
+                         {f.id !== 'hq' && (
+                           <span
+                             className={`badge ${f.disabled ? 'badge-error' : 'badge-success'}`}
+                             style={{ fontSize: '0.68rem' }}
+                           >
+                             {f.disabled ? 'DISABLED' : 'LIVE'}
+                           </span>
+                         )}
+                       </div>
                      </td>
                      <td>{f.location}</td>
                      <td>{f.phone || '-'}</td>
                      <td>{f.email || '-'}</td>
                      <td>
                        <div style={{display: 'flex', gap: '0.4rem', alignItems: 'center'}}>
+                         {f.id !== 'hq' && (
+                           <button
+                             type="button"
+                             className="action-btn"
+                             style={{
+                               background: f.disabled ? 'rgba(52, 199, 89, 0.14)' : 'rgba(245, 158, 11, 0.14)',
+                               color: f.disabled ? '#15803d' : '#b45309',
+                               border: f.disabled ? '1px solid rgba(52, 199, 89, 0.45)' : '1px solid rgba(245, 158, 11, 0.45)',
+                               fontWeight: 700
+                             }}
+                             onClick={() => handleToggleFranchiseDisabled(f)}
+                             title={f.disabled ? 'Make branch visible to customers' : 'Hide branch from customer booking pages'}
+                           >
+                             {f.disabled ? 'Enable' : 'Disable'}
+                           </button>
+                         )}
                          <button className="action-btn action-seat" style={{background: 'var(--color-primary)'}} onClick={() => {
-                            setNewFranchise(f);
+                            setNewFranchise({ ...f, disabled: Boolean(f.disabled) });
                             setShowAddFranchise(true);
                             setShowAddStaff(false);
                             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3077,6 +3144,7 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
   const [notifs, setNotifs] = useState({ emailEnabled: true, smsEnabled: true });
   const [customMessage, setCustomMessage] = useState("");
   const [reviewLink, setReviewLink] = useState("");
+  const [branchDisabled, setBranchDisabled] = useState(false);
   const [stripeMode, setStripeMode] = useState("test"); // 'test' | 'live'
   
   // Connection type: 'connect' (OAuth) vs 'manual' (Custom API keys)
@@ -3147,6 +3215,7 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
         else setNotifs({ emailEnabled: true, smsEnabled: true });
         setCustomMessage(data.customMessage || "");
         setReviewLink(data.reviewLink || data.googleReviewLink || "");
+        setBranchDisabled(Boolean(data.disabled));
         setStripeMode(data.stripeMode || "test");
         setStripeConnectionType(data.stripeConnectionType || "manual");
         setStripePublishableKeyLive(data.stripePublishableKeyLive || "");
@@ -3249,6 +3318,7 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
           setHasPlatformSecretKeyTest(true);
         }
       } else {
+        updateData.disabled = Boolean(branchDisabled);
         updateData.stripeMode = stripeMode;
         updateData.stripeConnectionType = stripeConnectionType;
 
@@ -3515,6 +3585,42 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
 
         {(selectedBranchId || !access.isMultiBranch) ? (
           <div>
+            {(access.isMultiBranch ? selectedBranchId : access.primaryBranchId) !== 'hq' && (
+              <div style={{
+                marginBottom: '1.5rem',
+                padding: '1rem 1.2rem',
+                borderRadius: '12px',
+                border: branchDisabled ? '1px solid rgba(239, 68, 68, 0.45)' : '1px solid var(--color-border)',
+                background: branchDisabled ? 'rgba(239, 68, 68, 0.08)' : 'var(--subtle-bg)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '0.85rem'
+              }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '0.96rem', color: 'var(--color-text)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <span>Customer Online Booking Visibility</span>
+                    <span className={`badge ${branchDisabled ? 'badge-error' : 'badge-success'}`} style={{ fontSize: '0.68rem' }}>
+                      {branchDisabled ? 'DISABLED (HIDDEN)' : 'LIVE ON FRONTEND'}
+                    </span>
+                  </div>
+                  <p style={{ margin: '0.2rem 0 0', fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+                    When disabled, customers will not see or be able to reserve this branch on the frontend booking pages.
+                  </p>
+                </div>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600, fontSize: '0.85rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={branchDisabled}
+                    onChange={e => setBranchDisabled(e.target.checked)}
+                    style={{ accentColor: 'var(--color-error)', width: '16px', height: '16px' }}
+                  />
+                  Disable Branch for Customers
+                </label>
+              </div>
+            )}
+
             {/* Section 1: Reservation Party Size Brackets */}
             <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem', flexWrap: 'wrap', gap: '0.5rem'}}>
               <div>

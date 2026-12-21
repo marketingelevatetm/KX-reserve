@@ -61,7 +61,17 @@ export default function Home() {
 
   useEffect(() => {
     const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
-      setFranchises(snap.docs.map(d => ({id: d.id, ...d.data()})));
+      const list = snap.docs.map(d => ({id: d.id, ...d.data()}));
+      setFranchises(list);
+      setFormData(prev => {
+        if (!prev.franchiseId) return prev;
+        const sel = list.find(f => f.id === prev.franchiseId);
+        if (!sel || sel.disabled || sel.id === 'hq') {
+          setStep(0);
+          return { ...prev, franchiseId: '' };
+        }
+        return prev;
+      });
     });
 
     const unsubC = onSnapshot(doc(db, 'ramadanConfig', 'global'), docSnap => {
@@ -381,6 +391,15 @@ export default function Home() {
     setStripeError('');
 
     try {
+      const selectedTarget = franchises.find(f => f.id === formData.franchiseId);
+      if (!selectedTarget || selectedTarget.disabled) {
+        alert("This branch is currently disabled and not accepting online reservations. Please choose another branch.");
+        setFormData(prev => ({ ...prev, franchiseId: '' }));
+        setStep(0);
+        setLoading(false);
+        return;
+      }
+
       const formattedPhone = formatPhoneNumber(formData.phone);
 
       // Confirm the card payment (creates authorization only)
@@ -478,7 +497,8 @@ export default function Home() {
     return `${hour12}:${mStr} ${period}`;
   };
 
-  const selectedBranchObj = franchises.find(f => f.id === formData.franchiseId);
+  const enabledFranchises = franchises.filter(f => f.id !== 'hq' && !f.disabled);
+  const selectedBranchObj = enabledFranchises.find(f => f.id === formData.franchiseId);
 
   const LeftHero = (
     <div className="reserve-showcase">
@@ -546,7 +566,7 @@ export default function Home() {
               <div className="reserve-metric-label">Guest Rating</div>
             </div>
             <div>
-              <div className="reserve-metric-value">{franchises.length || 2}+</div>
+              <div className="reserve-metric-value">{enabledFranchises.length}</div>
               <div className="reserve-metric-label">Locations</div>
             </div>
           </div>
@@ -689,9 +709,13 @@ export default function Home() {
             <p className="reserve-step-caption">Select the KarachiXpress dining room you would like to visit.</p>
             {franchises.length === 0 ? (
               <p style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem' }}>Loading branches...</p>
+            ) : enabledFranchises.length === 0 ? (
+              <div style={{ padding: '1.25rem', borderRadius: '12px', border: '1px dashed var(--color-border)', color: 'var(--color-text-muted)', fontSize: '0.9rem', textAlign: 'center' }}>
+                No branches are currently accepting online reservations. Please check back shortly.
+              </div>
             ) : (
               <div className="branch-grid">
-                {franchises.map(f => {
+                {enabledFranchises.map(f => {
                   const isSelected = formData.franchiseId === f.id;
                   return (
                     <button
