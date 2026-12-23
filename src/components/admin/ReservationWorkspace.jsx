@@ -20,6 +20,12 @@ import { getTorontoDateStr, addDaysToTorontoDateStr, getTorontoYearMonth, format
 import { saveTableReservationBlock } from '../../lib/tableReservations';
 import { findCustomerUidByEmail } from '../../lib/customerAccounts';
 import {
+  resolveBranchTimingPolicies,
+  getManualHoldExpiryStatus,
+  formatRemainingDurationShort,
+  formatTorontoDeadline
+} from '../../lib/reservationPolicies';
+import {
   getAllTablesFromFloorPlan,
   getCombinableTablesForPrimary,
   getReservationTableLabels,
@@ -182,6 +188,23 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
     const id = access.isMultiBranch ? selectedBranchId : access.primaryBranchId;
     return franchises.find((f) => f.id === id) || null;
   }, [franchises, selectedBranchId, access]);
+  const hqFranchise = useMemo(() => franchises.find((f) => f.id === 'hq') || null, [franchises]);
+
+  // Periodically sweep expired unpaid manual bookings while admin workspace is open
+  useEffect(() => {
+    const branchId = activeFranchise?.id || selectedBranchId;
+    if (!branchId) return;
+    const runSweep = () => {
+      fetch('/api/expire-manual-bookings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ franchiseId: branchId === 'all' ? '' : branchId }),
+      }).catch(() => {});
+    };
+    runSweep();
+    const timer = setInterval(runSweep, 60000);
+    return () => clearInterval(timer);
+  }, [activeFranchise?.id, selectedBranchId]);
 
   const floorPlan = activeFranchise?.floorPlan;
   const hasFloorPlan = Boolean(floorPlan?.enabled && Array.isArray(floorPlan?.zones) && floorPlan.zones.length > 0);
@@ -974,6 +997,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
   const openManualBookForTable = (tableEl, targetDate) => {
     setInspectTableModal(null);
     const defaultSize = Number(tableEl?.seats) || 4;
+    const { manualPaymentTimeoutHours } = resolveBranchTimingPolicies(activeFranchise, hqFranchise);
     setManualBookModal({
       table: tableEl,
       combine: false,
@@ -983,6 +1007,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
       toTime: '19:00',
       partySize: defaultSize,
       depositAmount: computeDefaultDeposit(defaultSize),
+      paymentWindowHours: manualPaymentTimeoutHours,
       name: '',
       phone: '',
       email: '',
@@ -994,7 +1019,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
   const handleSaveManualTableBooking = async (e) => {
     e.preventDefault();
     if (!manualBookModal || !activeFranchise) return;
-    const { table, combine, extraTables, date, fromTime, toTime, partySize, depositAmount, name, phone, email, blockCustomerSlots, isInternalStaff } = manualBookModal;
+    const { table, combine, extraTables, date, fromTime, toTime, partySize, depositAmount, paymentWindowHours, name, phone, email, blockCustomerSlots, isInternalStaff } = manualBookModal;
 
     if (!name.trim() || !phone.trim() || !date || !fromTime || !toTime) {
       return alert('Please enter date, From time, To time, customer name, and phone number.');
@@ -1044,6 +1069,7 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
         paymentStatus: isInternalStaff ? 'internal_staff' : 'awaiting_payment',
         advancePrice: resolvedDeposit,
         paymentToken,
+        paymentWindowHours: Math.max(1, Number(paymentWindowHours) || 24),
         isInternalStaff: Boolean(isInternalStaff),
         blockCustomerSlots: Boolean(blockCustomerSlots)
       });
@@ -1589,7 +1615,16 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
                     <span>{r.date}</span>
-                    {assignedTbls.length > 0 ? (
+                    {r.status === 'awaiting_payment' ? (
+                      (() => {
+                        const exp = getManualHoldExpiryStatus(r);
+                        return (
+                          <span style={{ color: '#a855f7', fontWeight: 700 }}>
+                            {exp.remainingMs !== null ? `⏳ ${formatRemainingDurationShort(exp.remainingMs)}` : '⏳ Payment Waiting'}
+                          </span>
+                        );
+                      })()
+                    ) : assignedTbls.length > 0 ? (
                       <span style={{ color: 'var(--color-success)', fontWeight: 700 }}>
                         {formatAssignedTables(assignedTbls)}
                       </span>
@@ -3211,20 +3246,37 @@ export default function ReservationWorkspace({ userFranchiseId, userFranchiseIds
               </label>
 
               {!manualBookModal.isInternalStaff && (
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.3rem' }}>
-                    <span>Deposit Amount ($ CAD)</span>
-                    <span style={{ fontSize: '0.76rem', color: 'var(--color-text-muted)', fontWeight: 500 }}>Sent via SMS &amp; Email Stripe link</span>
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    required
-                    className="form-control"
-                    value={manualBookModal.depositAmount ?? ''}
-                    onChange={(e) => setManualBookModal({ ...manualBookModal, depositAmount: e.target.value })}
-                  />
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '0.75rem' }}>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.3rem' }}>
+                      <span>Deposit Amount ($ CAD)</span>
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      required
+                      className="form-control"
+                      value={manualBookModal.depositAmount ?? ''}
+                      onChange={(e) => setManualBookModal({ ...manualBookModal, depositAmount: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label">Payment Window (Hours)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="336"
+                      step="1"
+                      required
+                      className="form-control"
+                      value={manualBookModal.paymentWindowHours ?? 24}
+                      onChange={(e) => setManualBookModal({ ...manualBookModal, paymentWindowHours: e.target.value })}
+                    />
+                    <span style={{ display: 'block', fontSize: '0.7rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
+                      Auto-cancels &amp; notifies guest if unpaid within {Math.max(1, Number(manualBookModal.paymentWindowHours) || 24)}h.
+                    </span>
+                  </div>
                 </div>
               )}
 

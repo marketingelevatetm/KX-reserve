@@ -3145,6 +3145,8 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
   const [customMessage, setCustomMessage] = useState("");
   const [reviewLink, setReviewLink] = useState("");
   const [branchDisabled, setBranchDisabled] = useState(false);
+  const [cancellationWindowHours, setCancellationWindowHours] = useState(4);
+  const [manualPaymentTimeoutHours, setManualPaymentTimeoutHours] = useState(24);
   const [stripeMode, setStripeMode] = useState("test"); // 'test' | 'live'
   
   // Connection type: 'connect' (OAuth) vs 'manual' (Custom API keys)
@@ -3216,6 +3218,16 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
         setCustomMessage(data.customMessage || "");
         setReviewLink(data.reviewLink || data.googleReviewLink || "");
         setBranchDisabled(Boolean(data.disabled));
+        setCancellationWindowHours(
+          data.cancellationWindowHours !== undefined && data.cancellationWindowHours !== '' && Number.isFinite(Number(data.cancellationWindowHours))
+            ? Number(data.cancellationWindowHours)
+            : 4
+        );
+        setManualPaymentTimeoutHours(
+          data.manualPaymentTimeoutHours !== undefined && data.manualPaymentTimeoutHours !== '' && Number.isFinite(Number(data.manualPaymentTimeoutHours))
+            ? Number(data.manualPaymentTimeoutHours)
+            : 24
+        );
         setStripeMode(data.stripeMode || "test");
         setStripeConnectionType(data.stripeConnectionType || "manual");
         setStripePublishableKeyLive(data.stripePublishableKeyLive || "");
@@ -3299,6 +3311,11 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
         customMessage: customMessage,
         reviewLink: reviewLink.trim()
       };
+
+      if (userRole === 'super_admin' || userRole === 'franchise_owner') {
+        updateData.cancellationWindowHours = Math.max(0, Number(cancellationWindowHours) || 0);
+        updateData.manualPaymentTimeoutHours = Math.max(1, Number(manualPaymentTimeoutHours) || 24);
+      }
 
       if (target === 'hq') {
         updateData.globalLinks = globalLinks;
@@ -4141,6 +4158,50 @@ function SettingsTab({ userFranchiseId, userFranchiseIds, userRole, callbackBran
                   <div className="form-group" style={{margin: 0}}>
                     <label className="form-label">Cancellation Policy URL</label>
                     <input type="url" className="form-control" value={globalLinks.cancel} onChange={e => setGlobalLinks({...globalLinks, cancel: e.target.value})} placeholder="https://..." />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {(userRole === 'super_admin' || userRole === 'franchise_owner') && (
+              <div style={{ marginTop: '2.5rem', borderTop: '1px solid var(--color-border)', paddingTop: '2rem', maxWidth: '640px' }}>
+                <h3 style={{ fontSize: '1.15rem', fontWeight: 600, color: 'var(--color-text)', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <Clock size={18} color="var(--color-primary)" />
+                  {selectedBranchId === 'hq' ? 'Global Booking & Payment Timeframes (Default)' : 'Booking & Payment Timeframes'}
+                </h3>
+                <p style={{ color: 'var(--color-text-muted)', fontSize: '0.84rem', marginBottom: '1rem', lineHeight: 1.5 }}>
+                  Adjust how far in advance guests can cancel standard reservations and how long manual booking payment links stay active before auto-cancelling.
+                </p>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label">Reservation Cancellation Window (Hours)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="168"
+                      step="1"
+                      className="form-control"
+                      value={cancellationWindowHours}
+                      onChange={e => setCancellationWindowHours(e.target.value)}
+                    />
+                    <span style={{ display: 'block', fontSize: '0.74rem', color: 'var(--color-text-muted)', marginTop: '0.25rem' }}>
+                      Default: 4 hours before reservation time.
+                    </span>
+                  </div>
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label">Manual Payment Link Expiry (Hours)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="336"
+                      step="1"
+                      className="form-control"
+                      value={manualPaymentTimeoutHours}
+                      onChange={e => setManualPaymentTimeoutHours(e.target.value)}
+                    />
+                    <span style={{ display: 'block', fontSize: '0.74rem', color: 'var(--color-text-muted)', marginTop: '0.25rem' }}>
+                      Default: 24 hours. Unpaid holds auto-cancel &amp; notify guest when expired.
+                    </span>
                   </div>
                 </div>
               </div>

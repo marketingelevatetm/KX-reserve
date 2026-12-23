@@ -731,7 +731,14 @@ ${branchPhone}`;
 /**
  * Build Manual Table Booking Payment Link Email (Awaiting Deposit)
  */
-export function buildManualPaymentLinkEmail({ reservation, franchise, paymentLink, accountSetupLink = '' }) {
+export function buildManualPaymentLinkEmail({
+  reservation,
+  franchise,
+  paymentLink,
+  accountSetupLink = '',
+  paymentWindowHours = null,
+  paymentDeadlineText = ''
+}) {
   const branchName = franchise?.name || reservation?.franchiseName || 'KarachiXpress';
   const branchLocation = franchise?.location || '';
   const branchPhone = franchise?.phone || '';
@@ -741,6 +748,10 @@ export function buildManualPaymentLinkEmail({ reservation, franchise, paymentLin
   const partySize = reservation?.partySize || 2;
   const amount = Number(reservation?.advancePrice || 0).toFixed(2);
   const tableDisplay = reservation?.tableDisplay || reservation?.table || '';
+  const windowHrs = Number(paymentWindowHours || reservation?.paymentWindowHours || 24);
+  const deadlineSentence = paymentDeadlineText
+    ? `Please complete your deposit within ${windowHrs} hour${windowHrs === 1 ? '' : 's'} (by ${paymentDeadlineText}), or this hold will be automatically cancelled.`
+    : `Please complete your deposit within ${windowHrs} hour${windowHrs === 1 ? '' : 's'}, or this hold will be automatically cancelled.`;
 
   const subject = `Complete Your Reservation Deposit - ${branchName}`;
 
@@ -757,8 +768,9 @@ Date: ${date}
 Time: ${timeRange}
 Party Size: ${partySize} Guests${tableDisplay ? `\nTable(s): ${tableDisplay}` : ''}
 Deposit Amount: $${amount} CAD
+Payment Window: ${deadlineSentence}
 
-Kindly complete your secure deposit payment using the link below:
+Kindly complete your secure deposit payment using the link below (or cancel from the same page if your plans change):
 ${paymentLink}
 
 Once paid, your reservation will be confirmed automatically. Your deposit will be applied toward your final food bill.
@@ -792,8 +804,13 @@ ${branchPhone}`;
       { label: 'Time', value: timeRange },
       { label: 'Guests', value: `${partySize} Guests` },
       ...(tableDisplay ? [{ label: 'Table(s)', value: tableDisplay }] : []),
-      { label: 'Deposit Due', value: `$${amount} CAD (applied to your bill)` }
+      { label: 'Deposit Due', value: `$${amount} CAD (applied to your bill)` },
+      { label: 'Payment Deadline', value: paymentDeadlineText ? `Within ${windowHrs}h (${paymentDeadlineText})` : `Within ${windowHrs} hour(s)` }
     ])}
+
+    <div style="background-color: #fffbeb; border: 1px solid #fde68a; border-left: 4px solid #d97706; border-radius: 6px; padding: 12px 15px; margin: 16px 0; font-size: 13px; color: #92400e; line-height: 1.5;">
+      <strong>Payment Timeframe:</strong> ${escapeHtml(deadlineSentence)}
+    </div>
 
     <div style="text-align: center; margin: 24px 0;">
       <a href="${escapeHtml(paymentLink)}" target="_blank" style="display: inline-block; background-color: #D32F2F; color: #ffffff; text-decoration: none; font-weight: 700; font-size: 15px; padding: 13px 28px; border-radius: 8px; box-shadow: 0 3px 10px rgba(211,47,47,0.3);">
@@ -804,7 +821,7 @@ ${branchPhone}`;
     ${setupHtmlBlock}
 
     <p style="margin: 12px 0 0; font-size: 13px; color: #6b7280; text-align: center;">
-      If the button does not work, copy and paste this link into your browser:<br>
+      If you wish to pay or cancel this booking, open the link below:<br>
       <a href="${escapeHtml(paymentLink)}" style="color: #D32F2F; word-break: break-all;">${escapeHtml(paymentLink)}</a>
     </p>
   `;
@@ -814,6 +831,62 @@ ${branchPhone}`;
     badgeText: 'PAYMENT WAITING',
     badgeColor: '#b45309',
     badgeBg: '#fef3c7',
+    contentHtml,
+    footerData: { name: branchName, location: branchLocation, phone: branchPhone }
+  });
+
+  return { subject, text, html };
+}
+
+/**
+ * Build Auto-Expired Unpaid Manual Hold Email
+ */
+export function buildManualPaymentExpiredEmail({ reservation, franchise }) {
+  const branchName = franchise?.name || reservation?.franchiseName || 'KarachiXpress';
+  const branchLocation = franchise?.location || '';
+  const branchPhone = franchise?.phone || '';
+  const customerName = reservation?.name || 'Guest';
+  const date = reservation?.formattedDate || reservation?.date || '';
+  const timeRange = reservation?.timeRange || reservation?.time || '';
+  const partySize = reservation?.partySize || 2;
+  const windowHrs = Number(reservation?.paymentWindowHours || 24);
+
+  const subject = `Reservation Hold Cancelled (Payment Window Expired) - ${branchName}`;
+  const text = `Hello ${customerName},
+
+Your temporary table hold (${reservation?.bookingRef || ''}) at ${branchName} for ${date}${timeRange ? ` at ${timeRange}` : ''} (${partySize} guests) has been automatically cancelled because the ${windowHrs}-hour deposit payment window elapsed without payment.
+
+No payment was charged. If you would still like to dine with us, please book a new reservation or call ${branchPhone || branchName}.
+
+---
+${branchName}
+${branchLocation}
+${branchPhone}`;
+
+  const contentHtml = `
+    <p style="margin: 0 0 14px; font-size: 15px; font-weight: 600; color: #111827;">Hello ${escapeHtml(customerName)},</p>
+    <p style="margin: 0 0 16px;">
+      Your temporary table hold at <strong>${escapeHtml(branchName)}</strong> has been automatically cancelled because the <strong>${windowHrs}-hour</strong> deposit payment window expired before payment was completed. No charge was made.
+    </p>
+
+    ${renderDetailsBox([
+      { label: 'Reference', value: reservation?.bookingRef || '' },
+      { label: 'Date', value: date },
+      ...(timeRange ? [{ label: 'Time', value: timeRange }] : []),
+      { label: 'Guests', value: `${partySize} Guests` },
+      { label: 'Status', value: 'CANCELLED (PAYMENT EXPIRED)' }
+    ])}
+
+    <p style="margin: 16px 0 0; font-size: 13px; color: #4b5563; line-height: 1.55;">
+      If you still plan to visit us, please submit a new reservation online or reach out directly to ${escapeHtml(branchName)}${branchPhone ? ` at ${escapeHtml(branchPhone)}` : ''}.
+    </p>
+  `;
+
+  const html = wrapHtmlEmail({
+    title: subject,
+    badgeText: 'HOLD EXPIRED & CANCELLED',
+    badgeColor: '#b91c1c',
+    badgeBg: '#fee2e2',
     contentHtml,
     footerData: { name: branchName, location: branchLocation, phone: branchPhone }
   });

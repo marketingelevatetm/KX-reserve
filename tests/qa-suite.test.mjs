@@ -524,7 +524,8 @@ test('Manual Table Booking From-To Duration & Customer Slot Blocking', () => {
   assert.ok(rwSrc.includes('blockCustomerSlots'), 'Manual booking modal must expose blockCustomerSlots option');
   assert.ok(rwSrc.includes('Combine with other tables'), 'Manual booking modal must expose combine table option');
   assert.ok(rwSrc.includes('const tablesToBook = [table.label, ...cleanExtras];'), 'Manual booking must store & conflict-check all combined tables');
-  assert.ok(homeSrc.includes('slotsOverlapBooking(s.time, r)'), 'Customer page must check slotsOverlapBooking against manual/active bookings');
+  const slotAvailSrc = fs.readFileSync(new URL('../src/lib/slotAvailability.js', import.meta.url), 'utf8');
+  assert.ok(homeSrc.includes('getRemainingSlotCapacity') && slotAvailSrc.includes('slotsOverlapBooking(slotTime, r)'), 'Customer page must check slotsOverlapBooking (via getRemainingSlotCapacity) against manual/active bookings');
 });
 
 test('Customer Account Settings, Phone Update & Password Reset', () => {
@@ -1070,4 +1071,121 @@ test('Branch Enable/Disable Toggle: hides disabled branches from customer bookin
       ramadanSrc.includes('selectedBranchObj.disabled'),
     'Ramadan reservation page must exclude disabled branches and block booking submission if disabled'
   );
+});
+
+test('Slot Capacity Edit Lock, 24h Manual Hold Auto-Expiry, /pay Cancel Action & Configurable Settings Timeframes', async () => {
+  const {
+    countSlotBookings,
+    getRemainingSlotCapacity,
+    validateCapacityEditAgainstBookings,
+  } = await import('../src/lib/slotAvailability.js');
+  const {
+    resolveBranchTimingPolicies,
+    getManualHoldExpiryStatus,
+    DEFAULT_MANUAL_PAYMENT_TIMEOUT_HOURS,
+    DEFAULT_CANCELLATION_WINDOW_HOURS,
+  } = await import('../src/lib/reservationPolicies.js');
+  const { buildManualPaymentExpiredEmail } = await import('../src/lib/emailTemplates.js');
+
+  assert.equal(DEFAULT_MANUAL_PAYMENT_TIMEOUT_HOURS, 24);
+  assert.equal(DEFAULT_CANCELLATION_WINDOW_HOURS, 4);
+
+  // 1. Slot occupancy counts pending + confirmed + seated + awaiting_payment, prevents 3 -> 1 edit & 4th booking
+  const brackets = [
+    { id: 'small', name: 'Small Group', minSize: 2, maxSize: 4 },
+    { id: 'large', name: 'Large Group', minSize: 5, maxSize: 10 },
+  ];
+  const reservations = [
+    { id: 'r1', franchiseId: 'br1', date: '2026-12-25', time: '18:00', bracket: 'small', partySize: 4, status: 'pending' },
+    { id: 'r2', franchiseId: 'br1', date: '2026-12-25', time: '18:00', bracket: 'small', partySize: 3, status: 'confirmed' },
+    { id: 'r3', franchiseId: 'br1', date: '2026-12-25', time: '18:00', bracket: 'small', partySize: 2, status: 'awaiting_payment' },
+    { id: 'r4', franchiseId: 'br1', date: '2026-12-25', time: '18:00', bracket: 'small', partySize: 4, status: 'cancelled' },
+  ];
+
+  const counts = countSlotBookings({
+    reservations,
+    franchiseId: 'br1',
+    date: '2026-12-25',
+    slotTime: '18:00',
+    bracketId: 'small',
+    brackets,
+  });
+  assert.equal(counts.booked, 3, 'Must count pending + confirmed + awaiting_payment and exclude cancelled');
+
+  // Even if slot capacity is stored as 1, 1 - 3 must clamp to 0 remaining so a 4th booking is impossible
+  const rem = getRemainingSlotCapacity({
+    slot: { date: '2026-12-25', time: '18:00', franchiseId: 'br1', capacities: { small: 1, large: 2 } },
+    reservations,
+    franchiseId: 'br1',
+    bracketId: 'small',
+    brackets,
+  });
+  assert.equal(rem.remaining, 0, 'Remaining capacity must be 0 when active bookings >= slot capacity');
+
+  const editValidation = validateCapacityEditAgainstBookings({
+    requestedCaps: { small: 1, large: 2 },
+    slotTime: '18:00',
+    date: '2026-12-25',
+    franchiseId: 'br1',
+    reservations,
+    brackets,
+  });
+  assert.equal(editValidation.valid, false, 'Must block reducing capacity from 3 to 1 when 3 active bookings exist');
+  assert.equal(editValidation.violations[0].activeBooked, 3);
+  assert.equal(editValidation.safeCaps.small, 3, 'Safe cap must preserve existing booking floor');
+
+  // 2. Branch policy overrides & 24h manual payment deadline boundaries
+  assert.deepEqual(resolveBranchTimingPolicies(null, null), {
+    manualPaymentTimeoutHours: 24,
+    cancellationWindowHours: 4,
+  });
+  assert.deepEqual(
+    resolveBranchTimingPolicies({ cancellationWindowHours: 0 }, { manualPaymentTimeoutHours: 12, cancellationWindowHours: 6 }),
+    { manualPaymentTimeoutHours: 12, cancellationWindowHours: 0 }
+  );
+
+  const nowMs = Date.UTC(2026, 11, 23, 18, 0, 0);
+  const unpaidHold = {
+    status: 'awaiting_payment',
+    isInternalStaff: false,
+    paymentWindowHours: 24,
+    paymentDeadlineMs: nowMs + 60000,
+  };
+  assert.equal(getManualHoldExpiryStatus(unpaidHold, nowMs).expired, false);
+  assert.equal(getManualHoldExpiryStatus(unpaidHold, nowMs + 60000).expired, true);
+  assert.equal(
+    getManualHoldExpiryStatus({ status: 'confirmed', paymentDeadlineMs: nowMs - 1000 }, nowMs).expired,
+    false,
+    'Paid/confirmed bookings must never auto-expire'
+  );
+
+  const expEmail = buildManualPaymentExpiredEmail({
+    reservation: { name: 'Zainab', bookingRef: 'MAN-EXP99', date: 'Dec 25', timeRange: '6:00 PM – 8:00 PM', partySize: 4, paymentWindowHours: 24 },
+    franchise: { name: 'KarachiXpress Mississauga', phone: '+14165550101', location: 'Mississauga, ON' }
+  });
+  assert.ok(expEmail.html.includes('24-hour') && expEmail.text.includes('automatically cancelled'));
+
+  // 3. Static source wiring across ScheduleStudio, Home, Manual Payment API/UI, Expiry API & Settings
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const ROOT = process.cwd();
+
+  const studioSrc = readFileSync(join(ROOT, 'src/components/admin/ScheduleStudio.jsx'), 'utf8');
+  const homeSrc = readFileSync(join(ROOT, 'src/app/page.jsx'), 'utf8');
+  const payApiSrc = readFileSync(join(ROOT, 'src/app/api/manual-payment/route.js'), 'utf8');
+  const expireApiSrc = readFileSync(join(ROOT, 'src/app/api/expire-manual-bookings/route.js'), 'utf8');
+  const expireLibSrc = readFileSync(join(ROOT, 'src/lib/manualExpiryServer.js'), 'utf8');
+  const payPageSrc = readFileSync(join(ROOT, 'src/app/pay/page.jsx'), 'utf8');
+  const adminSrc = readFileSync(join(ROOT, 'src/app/admin/page.jsx'), 'utf8');
+  const resPageSrc = readFileSync(join(ROOT, 'src/app/reservations/page.jsx'), 'utf8');
+  const rwSrc = readFileSync(join(ROOT, 'src/components/admin/ReservationWorkspace.jsx'), 'utf8');
+
+  assert.ok(studioSrc.includes('validateCapacityEditAgainstBookings') && studioSrc.includes('getSlotBookingSummary'), 'ScheduleStudio must lock booked slots from shrink/deletion/overwrite');
+  assert.ok(homeSrc.includes('getRemainingSlotCapacity') && homeSrc.includes('liveAvailability.remaining <= 0'), 'Home page must use shared availability logic & re-check right before payment');
+  assert.ok(payApiSrc.includes("action === 'cancel'") && payApiSrc.includes('expireSingleManualBooking'), '/api/manual-payment must handle customer cancel action and auto-expire elapsed links');
+  assert.ok(expireApiSrc.includes('sweepExpiredManualBookings') && expireLibSrc.includes('autoExpiredNotified'), 'Expiry endpoint and server sweeper must cancel unpaid expired holds and notify guest once');
+  assert.ok(payPageSrc.includes('handleCustomerCancelBooking') && payPageSrc.includes('Cancel Booking'), '/pay must offer Cancel Booking button for awaiting_payment holds');
+  assert.ok(adminSrc.includes('cancellationWindowHours') && adminSrc.includes('manualPaymentTimeoutHours'), 'Admin Settings must allow Super Admin & Franchise Owner to adjust both timeframes');
+  assert.ok(resPageSrc.includes('cancellationWindowHours') && homeSrc.includes('cancellationWindowHours'), 'Customer cancellation must use branch/HQ configurable cancellationWindowHours');
+  assert.ok(rwSrc.includes('/api/expire-manual-bookings') && rwSrc.includes('paymentWindowHours'), 'ReservationWorkspace must pass paymentWindowHours and sweep expired manual holds automatically');
 });

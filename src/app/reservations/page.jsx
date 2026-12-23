@@ -18,6 +18,7 @@ import { triggerReservationNotifications } from '../../lib/notifications';
 import { claimUnlinkedReservationsForUser } from '../../lib/customerAccounts';
 import { formatPhoneNumber } from '../../lib/phoneUtils';
 import { parseTorontoDateTimeMs } from '../../lib/timezone';
+import { resolveBranchTimingPolicies } from '../../lib/reservationPolicies';
 import { Users, LogOut, Clock, CalendarDays, MapPin, ShieldCheck, ChevronRight, Sparkles, Settings, KeyRound, Phone, Mail, Check } from 'lucide-react';
 
 function ReservationsPortalContent() {
@@ -63,6 +64,7 @@ function ReservationsPortalContent() {
     const unsubF = onSnapshot(collection(db, 'franchises'), snap => {
       setFranchises(snap.docs.map(d => ({id: d.id, ...d.data()})));
     });
+    fetch('/api/expire-manual-bookings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
     return () => unsubF();
   }, []);
 
@@ -134,11 +136,16 @@ function ReservationsPortalContent() {
   }, [user]);
 
   const handleCancelReservation = async (id, targetDate, targetTime) => {
+    const resDoc = userReservations.find(r => r.id === id) || userHistory.find(r => r.id === id);
+    const fDocForPolicy = franchises.find(f => f.id === resDoc?.franchiseId);
+    const hqDocForPolicy = franchises.find(f => f.id === 'hq');
+    const { cancellationWindowHours } = resolveBranchTimingPolicies(fDocForPolicy, hqDocForPolicy);
+
     const targetMs = parseTorontoDateTimeMs(targetDate, targetTime);
     const diffHours = (targetMs - Date.now()) / (1000 * 60 * 60);
     
-    if (diffHours < 4) {
-      return alert("Sorry! Cancellations must occur at least 4 hours before the reserved time block.");
+    if (diffHours < cancellationWindowHours) {
+      return alert(`Sorry! Cancellations must occur at least ${cancellationWindowHours} hour(s) before the reserved time block.`);
     }
 
     if (confirm('Are you sure you want to cancel this reservation request?')) {
@@ -319,8 +326,8 @@ function ReservationsPortalContent() {
             </p>
             <div className="reserve-pillars">
               <span className="reserve-pillar-chip"><Clock size={13} /> Live Waitlist Tracker</span>
-              <span className="reserve-pillar-chip"><CalendarDays size={13} /> Active & Past Bookings</span>
-              <span className="reserve-pillar-chip"><ShieldCheck size={13} /> 4-Hour Hold Voiding</span>
+              <span className="reserve-pillar-chip"><CalendarDays size={13} /> Active &amp; Past Bookings</span>
+              <span className="reserve-pillar-chip"><ShieldCheck size={13} /> Flexible Hold Voiding</span>
             </div>
           </div>
         </div>
@@ -328,7 +335,7 @@ function ReservationsPortalContent() {
         <div className="reserve-story-card">
           <h3 className="reserve-story-title">Flavors Await You</h3>
           <p style={{ fontSize: '0.94rem', color: 'rgba(249, 247, 242, 0.82)', lineHeight: 1.6, margin: 0 }}>
-            We prepare every table with attentive hospitality. Cancellations made 4+ hours prior automatically void any authorized card hold.
+            We prepare every table with attentive hospitality. Cancellations made within the branch cancellation window automatically void authorized card holds.
           </p>
           <div className="reserve-metrics">
             <div>
@@ -340,7 +347,7 @@ function ReservationsPortalContent() {
               <div className="reserve-metric-label">Past Visits</div>
             </div>
             <div>
-              <div className="reserve-metric-value">4h</div>
+              <div className="reserve-metric-value">{resolveBranchTimingPolicies(franchises.find(f => f.id === userReservations[0]?.franchiseId), franchises.find(f => f.id === 'hq')).cancellationWindowHours}h</div>
               <div className="reserve-metric-label">Free Cancel</div>
             </div>
           </div>

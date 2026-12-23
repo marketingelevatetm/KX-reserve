@@ -3,6 +3,7 @@ import { collection, addDoc, getDoc, doc, query, where, getDocs } from 'firebase
 import { buildCustomerEmail, buildStaffAlertEmail, buildThankYouReviewEmail, buildManualPaymentLinkEmail } from './emailTemplates';
 import { formatPhoneNumber } from './phoneUtils';
 import { formatTorontoDate } from './timezone';
+import { formatTorontoDeadline } from './reservationPolicies';
 
 export const sendNotification = async ({ type, recipientId, role, subject, message, email, phone, html }) => {
   // type: 'email' | 'sms' | 'fcm'
@@ -541,6 +542,8 @@ export const triggerManualBookingPaymentNotifications = async ({ reservation, fr
       ...reservation,
       formattedDate
     };
+    const windowHrs = Number(reservation.paymentWindowHours || franchise?.manualPaymentTimeoutHours || 24);
+    const deadlineText = reservation.paymentDeadlineMs ? formatTorontoDeadline(reservation.paymentDeadlineMs) : '';
 
     const tasks = [];
 
@@ -549,7 +552,9 @@ export const triggerManualBookingPaymentNotifications = async ({ reservation, fr
         reservation: enriched,
         franchise,
         paymentLink,
-        accountSetupLink
+        accountSetupLink,
+        paymentWindowHours: windowHrs,
+        paymentDeadlineText: deadlineText
       });
       tasks.push(
         sendNotification({
@@ -565,8 +570,9 @@ export const triggerManualBookingPaymentNotifications = async ({ reservation, fr
     }
 
     if (formattedPhone) {
-      const setupSuffix = accountSetupLink ? ` Create account to track: ${accountSetupLink}` : '';
-      const smsBody = `KarachiXpress (${branchName}): Hello ${customerName}, your table reservation for ${reservation.partySize || 2} guests on ${formattedDate} is held awaiting deposit ($${amount} CAD). Complete payment to confirm: ${paymentLink}${setupSuffix}`;
+      const deadlineSuffix = deadlineText ? ` (expires in ${windowHrs}h at ${deadlineText})` : ` within ${windowHrs}h`;
+      const setupSuffix = accountSetupLink ? ` Track booking: ${accountSetupLink}` : '';
+      const smsBody = `KarachiXpress (${branchName}): Hello ${customerName}, your table reservation for ${reservation.partySize || 2} guests on ${formattedDate} is held awaiting deposit ($${amount} CAD). Complete payment${deadlineSuffix} or cancel here: ${paymentLink}${setupSuffix}`;
       tasks.push(
         sendNotification({
           type: 'sms',

@@ -44,6 +44,8 @@ export async function saveTableReservationBlock({
   advancePrice = null,
   paymentStatus = null,
   paymentToken = null,
+  paymentWindowHours = null,
+  paymentDeadlineMs = null,
   userId = null,
   isInternalStaff = false
 }) {
@@ -108,6 +110,19 @@ export async function saveTableReservationBlock({
         ? Math.max(1, Number(advancePrice) || 0)
         : (Number(matchedBracket?.advancePrice) || pSize * 10));
 
+  const resolvedWindowHours =
+    Number.isFinite(Number(paymentWindowHours)) && Number(paymentWindowHours) >= 1
+      ? Number(paymentWindowHours)
+      : Number.isFinite(Number(franchise?.manualPaymentTimeoutHours)) && Number(franchise.manualPaymentTimeoutHours) >= 1
+      ? Number(franchise.manualPaymentTimeoutHours)
+      : 24;
+  const resolvedDeadlineMs =
+    status === 'awaiting_payment' && !isInternalStaff
+      ? (Number.isFinite(Number(paymentDeadlineMs)) && Number(paymentDeadlineMs) > 0
+          ? Number(paymentDeadlineMs)
+          : Date.now() + resolvedWindowHours * 3600 * 1000)
+      : null;
+
   const cleanEmail = String(email || '').trim();
   const emailLower = cleanEmail.toLowerCase();
 
@@ -138,6 +153,7 @@ export async function saveTableReservationBlock({
     paymentStatus: paymentStatus || (isWalkin ? 'walkin' : (isInternalStaff ? 'internal_staff' : (status === 'awaiting_payment' ? 'awaiting_payment' : 'manual_admin'))),
     ...(isWalkin ? {} : { advancePrice: resolvedAdvancePrice }),
     ...(effectiveToken ? { paymentToken: effectiveToken } : {}),
+    ...(resolvedDeadlineMs ? { paymentWindowHours: resolvedWindowHours, paymentDeadlineMs: resolvedDeadlineMs } : {}),
     timestamp: existingDoc?.timestamp || Date.now()
   };
 

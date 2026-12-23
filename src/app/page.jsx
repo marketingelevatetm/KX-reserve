@@ -7,7 +7,8 @@ import { triggerReservationNotifications } from '../lib/notifications';
 import { formatPhoneNumber } from '../lib/phoneUtils';
 import { claimUnlinkedReservationsForUser } from '../lib/customerAccounts';
 import { getTorontoDateStr, parseTorontoDateTimeMs, formatTorontoDate } from '../lib/timezone';
-import { slotsOverlapBooking } from '../lib/floorPlanPresets';
+import { getRemainingSlotCapacity, doesReservationMatchFranchise } from '../lib/slotAvailability';
+import { resolveBranchTimingPolicies } from '../lib/reservationPolicies';
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -119,37 +120,32 @@ export default function Home() {
       const slotSnap = await getDocs(query(collection(db, 'slots'), where('date', '>=', todayStr)));
       const resSnap = await getDocs(query(collection(db, 'reservations'), where('date', '>=', todayStr)));
 
+      const targetFranchise = franchises.find(f => f.id === formData.franchiseId);
+      const activeBrackets = targetFranchise?.partyBrackets || [];
+
       const daySlots = [];
-      slotSnap.forEach(doc => {
-        const d = doc.data();
-        if (d.franchiseId === formData.franchiseId || d.franchiseId === 'hq' || d.franchiseId === 'all' || !d.franchiseId) daySlots.push({ id: doc.id, ...d });
+      slotSnap.forEach(docSnap => {
+        const d = docSnap.data();
+        if (doesReservationMatchFranchise(d, formData.franchiseId)) daySlots.push({ id: docSnap.id, ...d });
       });
 
       const dayRes = [];
-      resSnap.forEach(doc => {
-        const d = doc.data();
-        if (['confirmed', 'seated', 'awaiting_payment'].includes(d.status) && (d.franchiseId === formData.franchiseId || d.franchiseId === 'hq' || d.franchiseId === 'all' || !d.franchiseId)) dayRes.push(d);
+      resSnap.forEach(docSnap => {
+        const d = docSnap.data();
+        if (doesReservationMatchFranchise(d, formData.franchiseId)) dayRes.push(d);
       });
 
       const groupedOptions = {};
       const nowMs = Date.now();
       
       daySlots.forEach(s => {
-        let cap = 0;
-        if (s.capacities && s.capacities[formData.bracket] !== undefined) {
-          cap = s.capacities[formData.bracket];
-        } else {
-          // Fallback legacy support
-          if (formData.bracket === 'small') cap = s.capSmall || 0;
-          else if (formData.bracket === 'large') cap = s.capLarge || 0;
-        }
-
-        const overlappingRes = dayRes.filter(r => r.date === s.date && slotsOverlapBooking(s.time, r));
-        const isBlockedByAdmin = overlappingRes.some(r => r.blockCustomerSlots === true);
-
-        const booked = overlappingRes
-          .filter(r => r.bracket === formData.bracket)
-          .reduce((acc, r) => acc + ((Array.isArray(r.tables) && r.tables.length > 1) ? r.tables.length : 1), 0);
+        const availability = getRemainingSlotCapacity({
+          slot: s,
+          reservations: dayRes,
+          franchiseId: formData.franchiseId,
+          bracketId: formData.bracket,
+          brackets: activeBrackets
+        });
 
         // Evaluate slot availability strictly in restaurant Toronto timezone (America/Toronto)
         const targetMs = parseTorontoDateTimeMs(s.date, s.time);
@@ -157,7 +153,7 @@ export default function Home() {
 
         if (diffHours >= 0) {
           if (!groupedOptions[s.date]) groupedOptions[s.date] = { available: [], blocked: [] };
-          if (!isBlockedByAdmin && cap - booked > 0) {
+          if (!availability.isBlockedByAdmin && availability.remaining > 0) {
             if (!groupedOptions[s.date].available.includes(s.time)) {
               groupedOptions[s.date].available.push(s.time);
             }
@@ -184,14 +180,19 @@ export default function Home() {
       setAvailableSlots(finalOptions);
     };
     if (formData.franchiseId) fetchSlots();
-  }, [formData.date, formData.bracket, formData.franchiseId]);
+  }, [formData.date, formData.bracket, formData.franchiseId, franchises]);
 
   const handleCancelReservation = async (id, targetDate, targetTime) => {
+    const resDoc = userReservations.find(r => r.id === id) || userHistory.find(r => r.id === id);
+    const fDocForPolicy = franchises.find(f => f.id === resDoc?.franchiseId);
+    const hqDocForPolicy = franchises.find(f => f.id === 'hq');
+    const { cancellationWindowHours } = resolveBranchTimingPolicies(fDocForPolicy, hqDocForPolicy);
+
     const targetMs = parseTorontoDateTimeMs(targetDate, targetTime);
     const diffHours = (targetMs - Date.now()) / (1000 * 60 * 60);
     
-    if (diffHours < 4) {
-      return alert("Sorry! Cancellations must occur at least 4 hours before the reserved time block dynamically representing structural constraints.");
+    if (diffHours < cancellationWindowHours) {
+      return alert(`Sorry! Cancellations must occur at least ${cancellationWindowHours} hour(s) before the reserved time block.`);
     }
 
     if (confirm('Are you sure you want to cancel this request?')) {
@@ -396,6 +397,36 @@ export default function Home() {
         alert("This branch is currently disabled and not accepting online reservations. Please choose another branch.");
         setFormData(prev => ({ ...prev, franchiseId: '' }));
         setStep(0);
+        setLoading(false);
+        return;
+      }
+
+      // Live re-verification right before Stripe payment so simultaneous or edited full slots cannot overbook
+      const liveSlotsSnap = await getDocs(query(collection(db, 'slots'), where('date', '==', formData.date)));
+      const liveResSnap = await getDocs(query(collection(db, 'reservations'), where('date', '==', formData.date)));
+      const liveDayRes = [];
+      liveResSnap.forEach(dSnap => {
+        const d = dSnap.data();
+        if (doesReservationMatchFranchise(d, formData.franchiseId)) liveDayRes.push(d);
+      });
+      let matchingLiveSlot = null;
+      liveSlotsSnap.forEach(sSnap => {
+        const sd = { id: sSnap.id, ...sSnap.data() };
+        if (sd.time === formData.time && doesReservationMatchFranchise(sd, formData.franchiseId)) {
+          matchingLiveSlot = sd;
+        }
+      });
+      const liveAvailability = getRemainingSlotCapacity({
+        slot: matchingLiveSlot,
+        reservations: liveDayRes,
+        franchiseId: formData.franchiseId,
+        bracketId: formData.bracket,
+        brackets: selectedTarget?.partyBrackets || []
+      });
+      if (!matchingLiveSlot || liveAvailability.isBlockedByAdmin || liveAvailability.remaining <= 0) {
+        alert("Sorry, this time slot just filled up or was updated by the restaurant. Please choose another available time.");
+        setFormData(prev => ({ ...prev, time: '' }));
+        setStep(2);
         setLoading(false);
         return;
       }

@@ -9,6 +9,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { getAllTablesFromFloorPlan } from '../../lib/floorPlanPresets';
+import { countSlotBookings, validateCapacityEditAgainstBookings } from '../../lib/slotAvailability';
 import { getTorontoDateStr, getTorontoYearMonth, getTorontoDayOfWeek, formatTorontoDate } from '../../lib/timezone';
 import {
   Calendar as CalendarIcon,
@@ -171,7 +172,17 @@ export default function ScheduleStudio({
     return cells;
   }, [viewDate]);
 
-  // Write/upsert generated slots cleanly without duplicating existing date+time entries
+  const getSlotBookingSummary = (dateStr, timeStr) =>
+    countSlotBookings({
+      reservations,
+      franchiseId: branchId,
+      date: dateStr,
+      slotTime: timeStr,
+      bracketId: null,
+      brackets: activeBrackets,
+    });
+
+  // Write/upsert generated slots cleanly without resetting/overbooking slots that already have reservations
   const upsertSlotsForDates = async (dates, ranges, capsMap) => {
     if (!branchId) return alert('Select a branch first.');
     if (dates.length === 0) return;
@@ -192,10 +203,34 @@ export default function ScheduleStudio({
       cleanCaps[b.id] = Math.max(0, parseInt(capsMap[b.id] ?? 0, 10) || 0);
     });
 
+    // Check existing slots with active bookings first
+    const bookedConflicts = [];
+    for (const dateStr of dates) {
+      const existingForDay = slotsByDate[dateStr] || [];
+      for (const t of times) {
+        const match = existingForDay.find((s) => s.time === t);
+        if (!match) continue;
+        const summary = getSlotBookingSummary(dateStr, t);
+        if (summary.totalBooked > 0) {
+          bookedConflicts.push({ dateStr, time: t, match, summary });
+        }
+      }
+    }
+
+    let skipBookedSlots = true;
+    if (bookedConflicts.length > 0) {
+      const proceed = window.confirm(
+        `${bookedConflicts.length} existing slot(s) already have active reservations (for example, ${bookedConflicts[0].dateStr} at ${formatTime12h(bookedConflicts[0].time)} has ${bookedConflicts[0].summary.totalBooked} booking(s)).\n\nExisting booked slots will be kept untouched so active bookings and full-slot locks are NOT reset or overbooked.\n\nClick OK to save/update only unbooked slots, or Cancel to abort.`
+      );
+      if (!proceed) return;
+      skipBookedSlots = true;
+    }
+
     setBusy(true);
     try {
       let batch = writeBatch(db);
       let ops = 0;
+      let protectedCount = 0;
 
       const commitIfFull = async () => {
         if (ops >= 420) {
@@ -210,7 +245,20 @@ export default function ScheduleStudio({
         for (const t of times) {
           const match = existingForDay.find((s) => s.time === t);
           if (match) {
-            batch.update(doc(db, 'slots', match.id), { capacities: cleanCaps });
+            const summary = getSlotBookingSummary(dateStr, t);
+            if (summary.totalBooked > 0 && skipBookedSlots) {
+              protectedCount++;
+              continue;
+            }
+            const validated = validateCapacityEditAgainstBookings({
+              requestedCaps: cleanCaps,
+              slotTime: t,
+              date: dateStr,
+              franchiseId: branchId,
+              reservations,
+              brackets: activeBrackets,
+            });
+            batch.update(doc(db, 'slots', match.id), { capacities: validated.safeCaps });
           } else {
             const newRef = doc(collection(db, 'slots'));
             batch.set(newRef, {
@@ -225,7 +273,11 @@ export default function ScheduleStudio({
         }
       }
       if (ops > 0) await batch.commit();
-      notify(`Saved ${times.length} time slots across ${dates.length} day(s).`);
+      notify(
+        protectedCount > 0
+          ? `Saved slots across ${dates.length} day(s) (${protectedCount} booked slot(s) preserved).`
+          : `Saved ${times.length} time slots across ${dates.length} day(s).`
+      );
     } catch (err) {
       console.error(err);
       alert('Error updating slots: ' + err.message);
@@ -241,6 +293,14 @@ export default function ScheduleStudio({
   const handleClearDay = async (dateStr = selectedDate) => {
     const existing = slotsByDate[dateStr] || [];
     if (existing.length === 0) return;
+
+    const bookedOnDay = existing.filter((s) => getSlotBookingSummary(dateStr, s.time).totalBooked > 0);
+    if (bookedOnDay.length > 0) {
+      return alert(
+        `Cannot close ${dateStr}: ${bookedOnDay.length} slot(s) already have active reservations (${bookedOnDay.map((s) => formatTime12h(s.time)).join(', ')}). Cancel or move those reservations first.`
+      );
+    }
+
     if (!confirm(`Close ${dateStr} and remove all ${existing.length} time slots for this day?`)) return;
 
     setBusy(true);
@@ -294,11 +354,17 @@ export default function ScheduleStudio({
     try {
       let batch = writeBatch(db);
       let ops = 0;
+      let protectedCount = 0;
       for (const dStr of targetDates) {
         const existing = slotsByDate[dStr] || [];
         for (const srcSlot of selectedDaySlots) {
           const match = existing.find((s) => s.time === srcSlot.time);
           if (match) {
+            const summary = getSlotBookingSummary(dStr, srcSlot.time);
+            if (summary.totalBooked > 0) {
+              protectedCount++;
+              continue;
+            }
             batch.update(doc(db, 'slots', match.id), { capacities: srcSlot.capacities });
           } else {
             batch.set(doc(collection(db, 'slots')), {
@@ -317,7 +383,11 @@ export default function ScheduleStudio({
         }
       }
       if (ops > 0) await batch.commit();
-      notify(`Copied schedule to ${targetDates.length} day(s).`);
+      notify(
+        protectedCount > 0
+          ? `Copied schedule to ${targetDates.length} day(s) (${protectedCount} already-booked slot(s) preserved).`
+          : `Copied schedule to ${targetDates.length} day(s).`
+      );
     } catch (err) {
       console.error(err);
       alert('Copy failed: ' + err.message);
@@ -368,6 +438,8 @@ export default function ScheduleStudio({
         for (const t of timesSet) {
           const match = existing.find((s) => s.time === t);
           if (match) {
+            const summary = getSlotBookingSummary(dStr, t);
+            if (summary.totalBooked > 0) continue; // Never overwrite booked slots via blueprint
             batch.update(doc(db, 'slots', match.id), { capacities: cleanCaps });
           } else {
             batch.set(doc(collection(db, 'slots')), {
@@ -400,8 +472,28 @@ export default function ScheduleStudio({
 
   const adjustSlotBracketCap = async (slot, bracketId, delta) => {
     const currentCaps = { ...(slot.capacities || {}) };
-    const nextVal = Math.max(0, (Number(currentCaps[bracketId]) || 0) + delta);
+    const curVal = Number(currentCaps[bracketId] ?? (bracketId === 'small' ? slot.capSmall : bracketId === 'large' ? slot.capLarge : 0)) || 0;
+    const nextVal = Math.max(0, curVal + delta);
     currentCaps[bracketId] = nextVal;
+
+    if (delta < 0) {
+      const check = validateCapacityEditAgainstBookings({
+        requestedCaps: currentCaps,
+        slotTime: slot.time,
+        date: slot.date,
+        franchiseId: branchId,
+        reservations,
+        brackets: activeBrackets,
+      });
+      if (!check.valid) {
+        const v = check.violations.find((item) => item.bracketId === bracketId) || check.violations[0];
+        alert(
+          `Cannot reduce ${v.bracketName} tables to ${nextVal} at ${formatTime12h(slot.time)} on ${slot.date}.\n\n${v.activeBooked} active booking(s) already exist for this slot. Cancel or reassign those bookings first.`
+        );
+        return;
+      }
+    }
+
     try {
       await updateDoc(doc(db, 'slots', slot.id), { capacities: currentCaps });
     } catch (err) {
@@ -409,7 +501,17 @@ export default function ScheduleStudio({
     }
   };
 
-  const removeSingleSlot = async (slotId) => {
+  const removeSingleSlot = async (slot) => {
+    const slotId = typeof slot === 'string' ? slot : slot?.id;
+    const slotObj = typeof slot === 'object' ? slot : selectedDaySlots.find((s) => s.id === slotId);
+    if (slotObj) {
+      const summary = getSlotBookingSummary(slotObj.date, slotObj.time);
+      if (summary.totalBooked > 0) {
+        return alert(
+          `Cannot delete ${formatTime12h(slotObj.time)} on ${slotObj.date}: ${summary.totalBooked} active booking(s) already exist for this slot.`
+        );
+      }
+    }
     try {
       await deleteDoc(doc(db, 'slots', slotId));
     } catch (err) {
@@ -968,7 +1070,9 @@ export default function ScheduleStudio({
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '320px', overflowY: 'auto', paddingRight: '0.25rem' }}>
-                {selectedDaySlots.map((slot) => (
+                {selectedDaySlots.map((slot) => {
+                  const slotSummary = getSlotBookingSummary(slot.date, slot.time);
+                  return (
                   <div
                     key={slot.id}
                     style={{
@@ -980,25 +1084,38 @@ export default function ScheduleStudio({
                       padding: '0.55rem 0.75rem',
                       borderRadius: '10px',
                       background: 'var(--subtle-card-bg)',
-                      border: '1px solid var(--color-border)'
+                      border: slotSummary.totalBooked > 0 ? '1px solid rgba(245, 158, 11, 0.45)' : '1px solid var(--color-border)'
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, fontSize: '0.9rem', color: 'var(--color-primary)' }}>
                       <Clock size={14} /> {formatTime12h(slot.time)}
+                      {slotSummary.totalBooked > 0 && (
+                        <span style={{ fontSize: '0.68rem', padding: '0.1rem 0.42rem', borderRadius: '999px', background: 'rgba(245, 158, 11, 0.16)', color: '#d97706', fontWeight: 700 }}>
+                          {slotSummary.totalBooked} booked
+                        </span>
+                      )}
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
                       {activeBrackets.map((b) => {
                         const val = slot.capacities?.[b.id] ?? (b.id === 'small' ? slot.capSmall : b.id === 'large' ? slot.capLarge : 0) ?? 0;
+                        const bookedForB = slotSummary.byBracket[b.id] || 0;
+                        const atFloor = val <= bookedForB && bookedForB > 0;
                         return (
-                          <div key={b.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.76rem', background: 'var(--color-background)', padding: '0.18rem 0.4rem', borderRadius: '6px', border: '1px solid var(--color-border)' }}>
+                          <div key={b.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.76rem', background: 'var(--color-background)', padding: '0.18rem 0.4rem', borderRadius: '6px', border: bookedForB >= val && bookedForB > 0 ? '1px solid rgba(239, 68, 68, 0.45)' : '1px solid var(--color-border)' }}>
                             <span style={{ color: 'var(--color-text-muted)' }}>{b.name.split(' ')[0]}:</span>
                             <button
                               type="button"
                               onClick={() => adjustSlotBracketCap(slot, b.id, -1)}
-                              style={{ background: 'none', border: 'none', color: 'var(--color-text)', cursor: 'pointer', fontWeight: 700, padding: '0 0.2rem' }}
+                              title={atFloor ? `${bookedForB} already booked — cannot lower further` : 'Decrease capacity'}
+                              style={{ background: 'none', border: 'none', color: atFloor ? 'var(--color-text-muted)' : 'var(--color-text)', opacity: atFloor ? 0.45 : 1, cursor: 'pointer', fontWeight: 700, padding: '0 0.2rem' }}
                             >−</button>
                             <strong style={{ minWidth: '16px', textAlign: 'center' }}>{val}</strong>
+                            {bookedForB > 0 && (
+                              <span style={{ fontSize: '0.66rem', color: bookedForB >= val ? '#ef4444' : '#f59e0b', fontWeight: 700 }}>
+                                ({bookedForB} bkd)
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={() => adjustSlotBracketCap(slot, b.id, 1)}
@@ -1010,15 +1127,26 @@ export default function ScheduleStudio({
 
                       <button
                         type="button"
-                        onClick={() => removeSingleSlot(slot.id)}
-                        title="Remove time slot"
-                        style={{ background: 'rgba(255,59,48,0.1)', border: 'none', color: 'var(--color-error)', borderRadius: '6px', padding: '0.3rem', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+                        onClick={() => removeSingleSlot(slot)}
+                        title={slotSummary.totalBooked > 0 ? `${slotSummary.totalBooked} booking(s) exist — locked` : 'Remove time slot'}
+                        style={{
+                          background: 'rgba(255,59,48,0.1)',
+                          border: 'none',
+                          color: 'var(--color-error)',
+                          opacity: slotSummary.totalBooked > 0 ? 0.4 : 1,
+                          borderRadius: '6px',
+                          padding: '0.3rem',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center'
+                        }}
                       >
                         <Trash2 size={14} />
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

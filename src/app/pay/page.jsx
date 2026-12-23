@@ -10,7 +10,8 @@ import { claimUnlinkedReservationsForUser } from '../../lib/customerAccounts';
 import { triggerReservationNotifications } from '../../lib/notifications';
 import { formatAssignedTables, formatBookingTimeRange } from '../../lib/floorPlanPresets';
 import { formatTorontoDate } from '../../lib/timezone';
-import { CheckCircle, Clock, ShieldCheck, AlertCircle, CreditCard, MapPin, Phone, UserPlus } from 'lucide-react';
+import { getManualHoldExpiryStatus, formatRemainingDurationShort, formatTorontoDeadline } from '../../lib/reservationPolicies';
+import { CheckCircle, Clock, ShieldCheck, AlertCircle, CreditCard, MapPin, Phone, UserPlus, XCircle } from 'lucide-react';
 
 function ManualPaymentContent() {
   const searchParams = useSearchParams();
@@ -26,6 +27,9 @@ function ManualPaymentContent() {
   const [stripeInstance, setStripeInstance] = useState(null);
   const [cardElement, setCardElement] = useState(null);
   const [paying, setPaying] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
 
   // Optional 1-click customer account setup so manual reservations sync to My Reservations
   const [setupEmail, setSetupEmail] = useState('');
@@ -240,6 +244,54 @@ function ManualPaymentContent() {
     }
   };
 
+  const handleCustomerCancelBooking = async () => {
+    if (!reservationId || !token || cancelling || paying) return;
+    setCancelling(true);
+    setError('');
+    try {
+      const cancelRes = await fetch('/api/manual-payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'cancel',
+          reservationId,
+          token,
+          reason: cancelReason,
+        }),
+      });
+      const cancelData = await cancelRes.json();
+      if (!cancelRes.ok) {
+        setError(cancelData.error || 'Could not cancel reservation.');
+        setCancelling(false);
+        return;
+      }
+
+      setReservation(cancelData.reservation);
+      if (cancelData.franchise) setFranchise(cancelData.franchise);
+      setShowCancelConfirm(false);
+
+      if (!cancelData.alreadyResolved) {
+        try {
+          triggerReservationNotifications(
+            {
+              id: reservationId,
+              ...cancelData.reservation,
+              status: 'cancelled',
+              paymentStatus: 'void',
+            },
+            cancelData.franchise || franchise
+          );
+        } catch (notifErr) {
+          console.warn('Cancel notification warning:', notifErr);
+        }
+      }
+    } catch (err) {
+      setError(err.message || 'Failed to cancel booking.');
+    } finally {
+      setCancelling(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="container" style={{ maxWidth: '620px', padding: '4rem 1.25rem', textAlign: 'center' }}>
@@ -351,6 +403,34 @@ function ManualPaymentContent() {
           </div>
         ) : (
           <form onSubmit={handlePayNow} style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+            {(() => {
+              const expiryInfo = getManualHoldExpiryStatus(reservation);
+              if (!expiryInfo.deadlineMs) return null;
+              return (
+                <div style={{
+                  background: 'rgba(168, 85, 247, 0.08)',
+                  border: '1px solid rgba(168, 85, 247, 0.35)',
+                  borderRadius: '10px',
+                  padding: '0.75rem 0.95rem',
+                  fontSize: '0.82rem',
+                  lineHeight: 1.5,
+                  color: 'var(--color-text)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '0.5rem'
+                }}>
+                  <span>
+                    ⏳ <strong>Payment Window ({expiryInfo.windowHours}h):</strong> Complete by <strong>{formatTorontoDeadline(expiryInfo.deadlineMs)}</strong> or this hold auto-cancels.
+                  </span>
+                  <span style={{ fontWeight: 800, color: '#a855f7', fontSize: '0.78rem' }}>
+                    {formatRemainingDurationShort(expiryInfo.remainingMs)}
+                  </span>
+                </div>
+              );
+            })()}
+
             <div style={{
               background: 'rgba(245, 158, 11, 0.08)',
               border: '1px solid rgba(245, 158, 11, 0.3)',
@@ -390,15 +470,74 @@ function ManualPaymentContent() {
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={paying || !clientSecret}
+              disabled={paying || cancelling || !clientSecret}
               style={{ width: '100%', padding: '0.9rem', fontSize: '1rem', fontWeight: 700 }}
             >
               {paying ? 'Processing Payment...' : `Pay $${Number(reservation.advancePrice).toFixed(2)} CAD & Confirm Reservation`}
             </button>
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
-              <ShieldCheck size={14} /> Instant confirmation once card payment succeeds.
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.65rem' }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
+                <ShieldCheck size={14} /> Instant confirmation once card payment succeeds.
+              </div>
+              {!showCancelConfirm && (
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  disabled={paying || cancelling}
+                  onClick={() => setShowCancelConfirm(true)}
+                  style={{ padding: '0.4rem 0.85rem', fontSize: '0.8rem', color: 'var(--color-error)', borderColor: 'rgba(239, 68, 68, 0.4)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                >
+                  <XCircle size={14} /> Cancel Booking
+                </button>
+              )}
             </div>
+
+            {showCancelConfirm && (
+              <div style={{
+                background: 'rgba(239, 68, 68, 0.08)',
+                border: '1px solid rgba(239, 68, 68, 0.35)',
+                borderRadius: '10px',
+                padding: '0.9rem 1rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.6rem'
+              }}>
+                <strong style={{ fontSize: '0.88rem', color: 'var(--color-error)' }}>
+                  Cancel this table hold?
+                </strong>
+                <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--color-text-muted)', lineHeight: 1.45 }}>
+                  Cancelling releases the reserved table(s) immediately and sends a cancellation confirmation. No payment will be charged.
+                </p>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="Optional reason (e.g., plans changed)"
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                />
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    disabled={cancelling}
+                    onClick={() => setShowCancelConfirm(false)}
+                    style={{ padding: '0.4rem 0.85rem', fontSize: '0.82rem' }}
+                  >
+                    Keep Hold
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={cancelling}
+                    onClick={handleCustomerCancelBooking}
+                    style={{ padding: '0.4rem 0.9rem', fontSize: '0.82rem', background: '#ef4444', borderColor: '#ef4444' }}
+                  >
+                    {cancelling ? 'Cancelling...' : 'Confirm Cancel Booking'}
+                  </button>
+                </div>
+              </div>
+            )}
           </form>
         )}
 
