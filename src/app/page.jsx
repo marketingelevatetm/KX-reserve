@@ -597,7 +597,7 @@ export default function Home() {
               <div className="reserve-metric-label">Guest Rating</div>
             </div>
             <div>
-              <div className="reserve-metric-value">{enabledFranchises.length}</div>
+              <div className="reserve-metric-value">5</div>
               <div className="reserve-metric-label">Locations</div>
             </div>
           </div>
