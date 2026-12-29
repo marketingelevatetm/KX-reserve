@@ -874,18 +874,44 @@ function CustomerQueuePass({ partyId, isDemo = false, demoBranchId = '' }) {
           <span className="badge badge-success" style={{ fontSize: '0.74rem' }}>Live Sync</span>
         </div>
 
-        <div style={{
-          background: 'var(--subtle-bg)',
-          border: '1px solid var(--color-border)',
-          borderLeft: '3px solid var(--color-primary)',
-          borderRadius: '10px',
-          padding: '0.75rem 0.95rem',
-          marginBottom: '1rem',
-          fontSize: '0.84rem',
-          lineHeight: 1.5,
-          color: 'var(--color-text-muted)'
-        }}>
-          Guests are seated based on arrival time and suitable table availability. Parties arriving later may be seated earlier if a table appropriate for their group size becomes available first. Thank you for your patience and understanding.
+        <div
+          role="note"
+          aria-label="Seating Policy"
+          style={{
+            background: 'linear-gradient(135deg, rgba(255, 149, 0, 0.16), rgba(255, 65, 6, 0.1))',
+            border: '1.5px solid rgba(255, 149, 0, 0.55)',
+            borderLeft: '5px solid var(--color-primary)',
+            borderRadius: '12px',
+            padding: '0.9rem 1.1rem',
+            marginBottom: '1.15rem',
+            boxShadow: '0 4px 14px rgba(255, 107, 0, 0.12)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.3rem'
+          }}
+        >
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.45rem',
+            fontSize: '0.76rem',
+            fontWeight: 800,
+            letterSpacing: '0.06em',
+            textTransform: 'uppercase',
+            color: 'var(--color-primary)'
+          }}>
+            <span aria-hidden="true">ℹ️</span>
+            <span>Seating Policy</span>
+          </div>
+          <p style={{
+            margin: 0,
+            fontSize: '0.92rem',
+            fontWeight: 600,
+            lineHeight: 1.55,
+            color: 'var(--color-text)'
+          }}>
+            Guests are seated based on arrival time and suitable table availability. Parties arriving later may be seated earlier if a table appropriate for their group size becomes available first. Thank you for your patience and understanding.
+          </p>
         </div>
 
         <div className="customer-pass-brackets-grid">
